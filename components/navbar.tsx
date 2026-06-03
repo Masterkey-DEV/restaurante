@@ -1,20 +1,20 @@
-"use client"
+"use client";
 
-import Link from "next/link"
-import { usePathname } from "next/navigation"
-import { Calendar, Utensils, ChefHat, Package, BarChart3 } from "lucide-react"
-import { cn } from "@/lib/utils"
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { Calendar, Utensils, ChefHat, Package, BarChart3 } from "lucide-react";
+import { cn } from "@/lib/utils";
 
 const navItems = [
-  { href: "/sales", label: "Sales", icon: Calendar },
-  { href: "/tables", label: "Tables", icon: Utensils },
-  { href: "/kitchen", label: "Kitchen", icon: ChefHat },
-  { href: "/inventory", label: "Inventory", icon: Package },
-  { href: "/reports", label: "Reports", icon: BarChart3 },
-]
+  { href: "/sales", label: "Ventas", icon: Calendar },
+  { href: "/tables", label: "Mesas", icon: Utensils },
+  { href: "/kitchen", label: "Cocina", icon: ChefHat },
+  { href: "/inventory", label: "Inventario", icon: Package },
+  { href: "/reports", label: "Reportes", icon: BarChart3 },
+];
 
 export function Navbar() {
-  const pathname = usePathname()
+  const pathname = usePathname();
 
   return (
     <header className="sticky top-0 z-50 w-full border-b border-border bg-card">
@@ -29,8 +29,9 @@ export function Navbar() {
 
           <nav className="hidden md:flex items-center gap-1">
             {navItems.map((item) => {
-              const Icon = item.icon
-              const isActive = pathname === item.href || pathname.startsWith(item.href + "/")
+              const Icon = item.icon;
+              const isActive =
+                pathname === item.href || pathname.startsWith(item.href + "/");
               return (
                 <Link
                   key={item.href}
@@ -39,13 +40,13 @@ export function Navbar() {
                     "flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors",
                     isActive
                       ? "text-primary"
-                      : "text-muted-foreground hover:text-foreground"
+                      : "text-muted-foreground hover:text-foreground",
                   )}
                 >
                   <Icon className="h-4 w-4" />
                   {item.label}
                 </Link>
-              )
+              );
             })}
           </nav>
         </div>
@@ -53,10 +54,12 @@ export function Navbar() {
         <div className="flex items-center gap-4">
           <div className="rounded-lg bg-primary px-4 py-2 text-sm">
             <span className="text-primary-foreground/80">Caja:</span>
-            <span className="ml-1 font-medium text-primary-foreground">Abierta</span>
+            <span className="ml-1 font-medium text-primary-foreground">
+              Abierta
+            </span>
           </div>
         </div>
       </div>
     </header>
-  )
+  );
 }

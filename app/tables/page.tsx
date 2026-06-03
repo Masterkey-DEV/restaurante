@@ -1,27 +1,41 @@
-"use client"
+"use client";
 
-import { useState } from "react"
-import { Users, Clock, Check, ArrowLeftRight, ArrowUpDown, Plus } from "lucide-react"
-import { cn } from "@/lib/utils"
-import { Button } from "@/components/ui/button"
-import Link from "next/link"
+import { useState } from "react";
+import {
+  Users,
+  Clock,
+  Check,
+  ArrowLeftRight,
+  ArrowUpDown,
+  Plus,
+} from "lucide-react";
+import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import Link from "next/link";
 
-type TableStatus = "libre" | "ocupada" | "reservada" | "cobro"
+type TableStatus = "libre" | "ocupada" | "reservada" | "cobro";
 
-interface Table {
-  id: number
-  number: number
-  capacity: number
-  status: TableStatus
-  time?: string
-  waiter?: string
+interface Mesa {
+  id: number;
+  number: number;
+  capacity: number;
+  status: TableStatus;
+  time?: string;
+  waiter?: string;
 }
 
-const zones = ["Salón Principal", "Terraza", "Barra"]
+const zones = ["Salón Principal", "Terraza", "Barra"];
 
-const initialTables: Table[] = [
+const initialTables: Mesa[] = [
   { id: 1, number: 1, capacity: 4, status: "libre" },
-  { id: 2, number: 2, capacity: 2, status: "ocupada", time: "45m", waiter: "JP" },
+  {
+    id: 2,
+    number: 2,
+    capacity: 2,
+    status: "ocupada",
+    time: "45m",
+    waiter: "JP",
+  },
   { id: 3, number: 3, capacity: 6, status: "reservada", time: "20:30" },
   { id: 4, number: 4, capacity: 2, status: "libre" },
   { id: 5, number: 5, capacity: 4, status: "cobro", waiter: "MR" },
@@ -29,25 +43,48 @@ const initialTables: Table[] = [
   { id: 7, number: 7, capacity: 4, status: "libre" },
   { id: 8, number: 8, capacity: 4, status: "libre" },
   { id: 9, number: 9, capacity: 4, status: "ocupada" },
-]
+];
 
-const statusConfig: Record<TableStatus, { label: string; bgColor: string; textColor: string; dotColor: string }> = {
-  libre: { label: "Libre", bgColor: "bg-card", textColor: "text-foreground", dotColor: "bg-gray-300" },
-  ocupada: { label: "Ocupada", bgColor: "bg-[#fce4d6]", textColor: "text-[#c75a00]", dotColor: "bg-[#fca574]" },
-  reservada: { label: "Reservada", bgColor: "bg-[#b8860b]", textColor: "text-white", dotColor: "bg-[#b8860b]" },
-  cobro: { label: "Cobro", bgColor: "bg-[#3b82f6]", textColor: "text-white", dotColor: "bg-[#3b82f6]" },
-}
+const statusConfig: Record<
+  TableStatus,
+  { label: string; bgColor: string; textColor: string; dotColor: string }
+> = {
+  libre: {
+    label: "Libre",
+    bgColor: "bg-card",
+    textColor: "text-foreground",
+    dotColor: "bg-gray-300",
+  },
+  ocupada: {
+    label: "Ocupada",
+    bgColor: "bg-[#fce4d6]",
+    textColor: "text-[#c75a00]",
+    dotColor: "bg-[#fca574]",
+  },
+  reservada: {
+    label: "Reservada",
+    bgColor: "bg-[#b8860b]",
+    textColor: "text-white",
+    dotColor: "bg-[#b8860b]",
+  },
+  cobro: {
+    label: "Cobro",
+    bgColor: "bg-[#3b82f6]",
+    textColor: "text-white",
+    dotColor: "bg-[#3b82f6]",
+  },
+};
 
 export default function TablesPage() {
-  const [selectedZone, setSelectedZone] = useState("Salón Principal")
-  const [tables] = useState<Table[]>(initialTables)
-  const [selectedTable, setSelectedTable] = useState<Table | null>(tables[3])
+  const [selectedZone, setSelectedZone] = useState("Salón Principal");
+  const [tables] = useState<Mesa[]>(initialTables);
+  const [selectedTable, setSelectedTable] = useState<Mesa | null>(tables[3]);
 
   return (
     <div className="flex h-[calc(100vh-4rem)]">
-      {/* Main Content */}
+      {/* Contenido Principal */}
       <div className="flex-1 p-6 overflow-auto">
-        {/* Zone Tabs and Legend */}
+        {/* Pestañas de Zonas y Leyenda */}
         <div className="flex items-center justify-between mb-6">
           <div className="flex gap-2">
             {zones.map((zone) => (
@@ -58,7 +95,7 @@ export default function TablesPage() {
                   "px-4 py-2 rounded-full text-sm font-medium transition-colors",
                   selectedZone === zone
                     ? "bg-primary text-primary-foreground"
-                    : "bg-card text-foreground border border-border hover:bg-accent"
+                    : "bg-card text-foreground border border-border hover:bg-accent",
                 )}
               >
                 {zone}
@@ -70,17 +107,19 @@ export default function TablesPage() {
             {Object.entries(statusConfig).map(([key, config]) => (
               <div key={key} className="flex items-center gap-2">
                 <span className={cn("w-3 h-3 rounded-full", config.dotColor)} />
-                <span className="text-sm text-muted-foreground">{config.label}</span>
+                <span className="text-sm text-muted-foreground">
+                  {config.label}
+                </span>
               </div>
             ))}
           </div>
         </div>
 
-        {/* Tables Grid */}
+        {/* Cuadrícula de Mesas */}
         <div className="grid grid-cols-6 gap-4">
           {tables.map((table) => {
-            const config = statusConfig[table.status]
-            const isSelected = selectedTable?.id === table.id
+            const config = statusConfig[table.status];
+            const isSelected = selectedTable?.id === table.id;
             return (
               <button
                 key={table.id}
@@ -89,11 +128,13 @@ export default function TablesPage() {
                   "relative p-4 rounded-lg border-2 transition-all min-h-[120px] flex flex-col",
                   config.bgColor,
                   config.textColor,
-                  isSelected ? "border-primary ring-2 ring-primary/20" : "border-transparent",
-                  "hover:shadow-md"
+                  isSelected
+                    ? "border-primary ring-2 ring-primary/20"
+                    : "border-transparent",
+                  "hover:shadow-md",
                 )}
               >
-                {/* Capacity */}
+                {/* Capacidad */}
                 <div className="flex items-center justify-between text-xs opacity-80">
                   <div className="flex items-center gap-1">
                     <Users className="h-3 w-3" />
@@ -106,7 +147,7 @@ export default function TablesPage() {
                   )}
                 </div>
 
-                {/* Table Number */}
+                {/* Número de Mesa */}
                 <div className="flex-1 flex items-center justify-center">
                   <span className="text-4xl font-bold">{table.number}</span>
                 </div>
@@ -127,30 +168,34 @@ export default function TablesPage() {
                   ) : null}
                 </div>
 
-                {/* Selection indicator */}
+                {/* Indicador de Selección */}
                 {isSelected && (
                   <div className="absolute -top-2 -right-2 w-6 h-6 bg-primary rounded-full flex items-center justify-center">
                     <Check className="h-4 w-4 text-primary-foreground" />
                   </div>
                 )}
               </button>
-            )
+            );
           })}
         </div>
       </div>
 
-      {/* Right Sidebar */}
+      {/* Barra Lateral Derecha */}
       <div className="w-80 border-l border-border bg-card p-6 flex flex-col">
         {selectedTable ? (
           <>
             <div className="mb-6">
-              <h2 className="text-2xl font-bold">Mesa {selectedTable.number}</h2>
+              <h2 className="text-2xl font-bold">
+                Mesa {selectedTable.number}
+              </h2>
               <div className="flex items-center gap-3 mt-2">
-                <span className={cn(
-                  "px-3 py-1 rounded text-sm font-medium",
-                  statusConfig[selectedTable.status].bgColor,
-                  statusConfig[selectedTable.status].textColor
-                )}>
+                <span
+                  className={cn(
+                    "px-3 py-1 rounded text-sm font-medium",
+                    statusConfig[selectedTable.status].bgColor,
+                    statusConfig[selectedTable.status].textColor,
+                  )}
+                >
                   {statusConfig[selectedTable.status].label}
                 </span>
                 <div className="flex items-center gap-1 text-sm text-muted-foreground">
@@ -172,7 +217,9 @@ export default function TablesPage() {
                 <span className="w-full border-t" />
               </div>
               <div className="relative flex justify-center text-xs uppercase">
-                <span className="bg-card px-2 text-muted-foreground">Acciones Rápidas</span>
+                <span className="bg-card px-2 text-muted-foreground">
+                  Acciones Rápidas
+                </span>
               </div>
             </div>
 
@@ -204,5 +251,5 @@ export default function TablesPage() {
         )}
       </div>
     </div>
-  )
+  );
 }
