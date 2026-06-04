@@ -1,332 +1,450 @@
-"use client";
+"use client"
 
-import { useState, useEffect, Suspense } from "react";
-import { useSearchParams } from "next/navigation";
-import { Search, Minus, Plus, Save, CreditCard } from "lucide-react";
-import { cn } from "@/lib/utils";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
-import Image from "next/image";
-import { fetchProducts, fetchCategories, createOrder, fetchStaff } from "@/lib/api";
-import type { Database } from "@/lib/database.types";
+import { useState, Suspense, useRef, useEffect, useMemo } from "react"
+import { useSearchParams } from "next/navigation"
+import { Search, Minus, Plus, Save, CreditCard, ChevronDown, ChevronUp, UtensilsCrossed, Loader2 } from "lucide-react"
+import { cn } from "@/lib/utils"
+import Image from "next/image"
+import { useProducts } from "@/hooks/use-products"
+import { useAuth } from "@/components/auth-provider"
+import { api } from "@/lib/api"
+import type { Table } from "@/lib/types"
 
-type ProductRow = Database["public"]["Tables"]["products"]["Row"] & {
-  categories?: { name: string } | null;
-};
-
-interface ItemOrden {
-  product: ProductRow;
-  quantity: number;
-  notes?: string;
+interface ProductoDisplay {
+  id: string
+  name: string
+  price: number
+  category: string
+  image?: string
 }
 
-const productImages: Record<string, string> = {
-  "Ensalada de la Casa": "https://images.unsplash.com/photo-1512621776951-a57141f2eefd?w=300&h=200&fit=crop",
-  "Pizza Margarita": "https://images.unsplash.com/photo-1574071318508-1cdbab80d002?w=300&h=200&fit=crop",
-  "Mojito Clásico": "https://images.unsplash.com/photo-1551538827-9c037cb4f32a?w=300&h=200&fit=crop",
-  "Hamburguesa Doble": "https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=300&h=200&fit=crop",
-  "Tacos al Pastor": "https://images.unsplash.com/photo-1565299585323-38d6b0865b47?w=300&h=200&fit=crop",
-  "Guacamole": "https://images.unsplash.com/photo-1600891964092-4316c288032e?w=300&h=200&fit=crop",
-  "Cerveza Artesanal": "https://images.unsplash.com/photo-1535958636474-b021ee887b13?w=300&h=200&fit=crop",
-  "Tiramisú": "https://images.unsplash.com/photo-1571877227200-a0d98ea607e9?w=300&h=200&fit=crop",
-};
+interface ItemOrden {
+  product: ProductoDisplay
+  quantity: number
+  notes?: string
+}
 
-function SalesContent() {
-  const searchParams = useSearchParams();
-  const tableNumber = searchParams.get("table") || "4";
+type MetodoPago = "Efectivo" | "Tarjeta débito" | "Tarjeta crédito" | "Transferencia" | "QR" | "Pago mixto"
 
-  const [categories, setCategories] = useState<string[]>(["Todos"]);
-  const [products, setProducts] = useState<ProductRow[]>([]);
-  const [staff, setStaff] = useState<Database["public"]["Tables"]["staff"]["Row"][]>([]);
-  const [selectedCategory, setSelectedCategory] = useState("Todos");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [orderItems, setOrderItems] = useState<ItemOrden[]>([]);
-  const [electronicInvoice, setElectronicInvoice] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+const IVA_RATE = 0.08
+const CURRENCY = "COP"
 
-  useEffect(() => {
-    Promise.all([fetchProducts(), fetchCategories(), fetchStaff()])
-      .then(([prods, cats, stf]) => {
-        setProducts(prods);
-        setCategories(["Todos", ...cats.map((c) => c.name)]);
-        setStaff(stf);
-      })
-      .finally(() => setLoading(false));
-  }, []);
+const formatCOP = (value: number) =>
+  new Intl.NumberFormat("es-CO", { style: "currency", currency: CURRENCY, maximumFractionDigits: 0 }).format(value)
 
-  const filteredProducts = products.filter((product) => {
-    const matchesCategory =
-      selectedCategory === "Todos" || product.categories?.name === selectedCategory;
-    const matchesSearch = product.name
-      .toLowerCase()
-      .includes(searchQuery.toLowerCase());
-    return matchesCategory && matchesSearch;
-  });
-
-  const addToOrder = (product: ProductRow) => {
-    const existingItem = orderItems.find(
-      (item) => item.product.id === product.id
-    );
-    if (existingItem) {
-      setOrderItems(
-        orderItems.map((item) =>
-          item.product.id === product.id
-            ? { ...item, quantity: item.quantity + 1 }
-            : item
-        )
-      );
-    } else {
-      setOrderItems([...orderItems, { product, quantity: 1 }]);
-    }
-  };
-
-  const updateQuantity = (productId: string, delta: number) => {
-    setOrderItems(
-      orderItems
-        .map((item) =>
-          item.product.id === productId
-            ? { ...item, quantity: Math.max(0, item.quantity + delta) }
-            : item
-        )
-        .filter((item) => item.quantity > 0)
-    );
-  };
-
-  const handleSave = async () => {
-    if (orderItems.length === 0) return;
-    setSaving(true);
-    try {
-      const waiter = staff.find((s) => s.role === "mesero");
-      await createOrder({
-        order_number: `#${Date.now().toString().slice(-5)}`,
-        type: "mesa",
-        waiter_id: waiter?.id ?? null,
-        waiter_name: waiter?.name ?? null,
-        items: orderItems.map((item) => ({
-          product_id: item.product.id,
-          product_name: item.product.name,
-          quantity: item.quantity,
-          unit_price: item.product.price,
-          notes: item.notes,
-        })),
-      });
-      setOrderItems([]);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const subtotal = orderItems.reduce(
-    (sum, item) => sum + item.product.price * item.quantity,
-    0
-  );
-  const iva = subtotal * 0.12;
-  const total = subtotal + iva;
-
-  if (loading) {
-    return (
-      <div className="flex h-[calc(100vh-4rem)] items-center justify-center">
-        Cargando...
-      </div>
-    );
-  }
-
+function ProductCard({ product, onAdd }: { product: ProductoDisplay; onAdd: () => void }) {
   return (
-    <div className="flex h-[calc(100vh-4rem)]">
-      <div className="flex-1 p-6 overflow-auto">
-        <div className="relative mb-6">
-          <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-          <Input
-            placeholder="Buscar plato, bebida..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="pl-10 bg-card"
+    <div className="group relative bg-card rounded-xl overflow-hidden border border-border hover:border-primary/50 hover:shadow-md transition-all duration-200">
+      <div className="h-28 bg-muted relative">
+        {product.image ? (
+          <Image
+            src={product.image}
+            alt={product.name}
+            fill
+            className="object-cover group-hover:scale-105 transition-transform duration-300"
+            crossOrigin="anonymous"
           />
-        </div>
-
-        <div className="flex gap-2 mb-6">
-          {categories.map((category) => (
-            <button
-              key={category}
-              onClick={() => setSelectedCategory(category)}
-              className={cn(
-                "px-4 py-2 rounded-full text-sm font-medium transition-colors",
-                selectedCategory === category
-                  ? "bg-primary text-primary-foreground"
-                  : "bg-card text-foreground border border-border hover:bg-accent"
-              )}
-            >
-              {category}
-            </button>
-          ))}
-        </div>
-
-        <div className="grid grid-cols-4 gap-4">
-          {filteredProducts.map((product) => (
-            <div
-              key={product.id}
-              className="bg-card rounded-lg overflow-hidden border border-border"
-            >
-              <div className="h-32 bg-muted relative">
-                {productImages[product.name] ? (
-                  <Image
-                    src={productImages[product.name]}
-                    alt={product.name}
-                    fill
-                    className="object-cover"
-                    crossOrigin="anonymous"
-                  />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center text-muted-foreground">
-                    <svg
-                      className="h-12 w-12"
-                      fill="none"
-                      viewBox="0 0 24 24"
-                      stroke="currentColor"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={1}
-                        d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"
-                      />
-                    </svg>
-                  </div>
-                )}
-              </div>
-              <div className="p-3">
-                <h3 className="font-medium text-sm mb-1">{product.name}</h3>
-                <div className="flex items-center justify-between">
-                  <span className="text-primary font-bold">
-                    ${Number(product.price).toFixed(2)}
-                  </span>
-                  <Button
-                    size="icon"
-                    className="h-8 w-8 rounded-full bg-primary hover:bg-primary/90"
-                    onClick={() => addToOrder(product)}
-                  >
-                    <Plus className="h-4 w-4" />
-                  </Button>
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
+        ) : (
+          <div className="w-full h-full flex items-center justify-center text-muted-foreground/40">
+            <UtensilsCrossed className="h-10 w-10" />
+          </div>
+        )}
+        <span className="absolute top-2 left-2 bg-black/50 text-white text-[10px] font-medium px-2 py-0.5 rounded-full backdrop-blur-sm">
+          {product.category}
+        </span>
       </div>
-
-      <div className="w-80 border-l border-border bg-card flex flex-col">
-        <div className="p-4 border-b border-border">
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg font-bold">Orden Actual</h2>
-            <span className="bg-primary text-primary-foreground px-3 py-1 rounded text-sm font-medium">
-              Mesa {tableNumber}
-            </span>
-          </div>
-        </div>
-
-        <div className="flex-1 overflow-auto p-4">
-          {orderItems.length === 0 ? (
-            <div className="text-center text-muted-foreground py-8">
-              No hay productos en la orden
-            </div>
-          ) : (
-            <div className="space-y-4">
-              {orderItems.map((item) => (
-                <div
-                  key={item.product.id}
-                  className="flex items-start justify-between"
-                >
-                  <div className="flex-1">
-                    <h4 className="font-medium text-sm">
-                      {item.product.name}
-                    </h4>
-                    {item.notes && (
-                      <p className="text-xs text-muted-foreground">
-                        {item.notes}
-                      </p>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <div className="flex items-center border rounded">
-                      <button
-                        onClick={() => updateQuantity(item.product.id, -1)}
-                        className="p-1 hover:bg-muted"
-                      >
-                        <Minus className="h-3 w-3" />
-                      </button>
-                      <span className="px-2 text-sm">{item.quantity}</span>
-                      <button
-                        onClick={() => updateQuantity(item.product.id, 1)}
-                        className="p-1 hover:bg-muted"
-                      >
-                        <Plus className="h-3 w-3" />
-                      </button>
-                    </div>
-                    <span className="text-sm font-medium w-16 text-right">
-                      ${(item.product.price * item.quantity).toFixed(2)}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="border-t border-border p-4 space-y-3">
-          <div className="flex justify-between text-sm">
-            <span className="text-muted-foreground">Subtotal</span>
-            <span>${subtotal.toFixed(2)}</span>
-          </div>
-          <div className="flex justify-between text-sm">
-            <span className="text-muted-foreground">IVA (12%)</span>
-            <span>${iva.toFixed(2)}</span>
-          </div>
-          <div className="flex justify-between font-bold text-lg">
-            <span>Total</span>
-            <span>${total.toFixed(2)}</span>
-          </div>
-
-          <div className="flex items-center justify-between py-2">
-            <span className="text-sm">Factura Electrónica</span>
-            <Switch
-              checked={electronicInvoice}
-              onCheckedChange={setElectronicInvoice}
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            <Button
-              variant="outline"
-              className="flex items-center gap-2"
-              disabled={saving || orderItems.length === 0}
-              onClick={handleSave}
-            >
-              <Save className="h-4 w-4" />
-              {saving ? "Guardando..." : "Guardar"}
-            </Button>
-            <Button className="flex items-center gap-2 bg-primary hover:bg-primary/90">
-              <CreditCard className="h-4 w-4" />
-              Pagar
-            </Button>
-          </div>
+      <div className="p-3">
+        <h3 className="font-semibold text-sm leading-tight mb-2 line-clamp-1">{product.name}</h3>
+        <div className="flex items-center justify-between gap-1">
+          <span className="text-primary font-bold text-sm">{formatCOP(product.price)}</span>
+          <button
+            onClick={onAdd}
+            aria-label={`Agregar ${product.name}`}
+            className="h-7 w-7 rounded-full bg-primary text-primary-foreground flex items-center justify-center hover:bg-primary/80 active:scale-95 transition-all"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
         </div>
       </div>
     </div>
-  );
+  )
+}
+
+function OrderItemRow({ item, onUpdate }: { item: ItemOrden; onUpdate: (delta: number) => void }) {
+  return (
+    <div className="flex items-center gap-2 py-2.5 border-b border-border/50 last:border-0">
+      <div className="flex-1 min-w-0">
+        <p className="text-sm font-medium leading-tight truncate">{item.product.name}</p>
+        {item.notes && (
+          <p className="text-[11px] text-muted-foreground mt-0.5 truncate">{item.notes}</p>
+        )}
+      </div>
+      <div className="flex items-center border border-border rounded-lg overflow-hidden shrink-0">
+        <button onClick={() => onUpdate(-1)} aria-label="Reducir cantidad" className="p-1.5 hover:bg-destructive/10 hover:text-destructive transition-colors">
+          <Minus className="h-3 w-3" />
+        </button>
+        <span className="px-2.5 text-sm font-semibold min-w-[1.5rem] text-center">{item.quantity}</span>
+        <button onClick={() => onUpdate(1)} aria-label="Aumentar cantidad" className="p-1.5 hover:bg-primary/10 hover:text-primary transition-colors">
+          <Plus className="h-3 w-3" />
+        </button>
+      </div>
+      <span className="text-sm font-semibold w-20 text-right shrink-0 tabular-nums">
+        {formatCOP(item.product.price * item.quantity)}
+      </span>
+    </div>
+  )
+}
+
+function PaymentModal({ open, onClose, total, onConfirm, processing }: {
+  open: boolean; onClose: () => void; total: number; onConfirm: (method: MetodoPago) => void; processing: boolean
+}) {
+  const [method, setMethod] = useState<MetodoPago>("Efectivo")
+  if (!open) return null
+
+  const metodos: MetodoPago[] = ["Efectivo", "Tarjeta débito", "Tarjeta crédito", "Transferencia", "QR", "Pago mixto"]
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={onClose}>
+      <div className="bg-card border border-border rounded-2xl shadow-2xl w-full max-w-sm mx-4 overflow-hidden" onClick={(e) => e.stopPropagation()}>
+        <div className="p-5 border-b border-border">
+          <h2 className="text-base font-bold">Método de pago</h2>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            Total a cobrar: <span className="font-semibold text-foreground">{formatCOP(total)}</span>
+          </p>
+        </div>
+        <div className="p-5">
+          <div className="grid grid-cols-2 gap-2">
+            {metodos.map((m) => (
+              <button key={m} onClick={() => setMethod(m)}
+                className={cn("px-3 py-2.5 rounded-lg text-sm font-medium border transition-all text-left",
+                  method === m ? "bg-primary text-primary-foreground border-primary" : "bg-muted/50 border-border hover:border-primary/50 hover:bg-muted")}>
+                {m}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="px-5 pb-5 flex gap-2">
+          <button onClick={onClose} disabled={processing}
+            className="flex-1 py-2.5 rounded-lg border border-border text-sm font-medium hover:bg-muted transition-colors disabled:opacity-50">
+            Cancelar
+          </button>
+          <button onClick={() => onConfirm(method)} disabled={processing}
+            className="flex-1 py-2.5 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 active:scale-[0.98] transition-all disabled:opacity-50 flex items-center justify-center gap-2">
+            {processing && <Loader2 className="h-4 w-4 animate-spin" />}
+            {processing ? "Procesando..." : "Confirmar pago"}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+interface InvoiceData {
+  clientName: string; docType: string; docNumber: string; clientEmail: string; clientPhone: string; clientAddress: string
+}
+const DOC_TYPES = ["CC", "NIT", "CE", "Pasaporte", "Otro"]
+
+function InvoiceFields({ open, data, onChange }: {
+  open: boolean; data: InvoiceData; onChange: (field: keyof InvoiceData, value: string) => void
+}) {
+  if (!open) return null
+
+  const field = (label: string, key: keyof InvoiceData, placeholder: string, required = false) => (
+    <div>
+      <label className="block text-xs font-medium text-muted-foreground mb-1">
+        {label}{required && <span className="text-destructive ml-0.5">*</span>}
+      </label>
+      <input value={data[key]} onChange={(e) => onChange(key, e.target.value)} placeholder={placeholder}
+        className="w-full h-8 px-2.5 text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/50 transition-all" />
+    </div>
+  )
+
+  return (
+    <div className="mt-3 space-y-2.5 border border-border/60 rounded-xl p-3 bg-muted/20">
+      {field("Nombre / Razón social", "clientName", "Nombre completo", true)}
+      <div>
+        <label className="block text-xs font-medium text-muted-foreground mb-1">
+          Tipo de documento<span className="text-destructive ml-0.5">*</span>
+        </label>
+        <select value={data.docType} onChange={(e) => onChange("docType", e.target.value)}
+          className="w-full h-8 px-2 text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/50">
+          {DOC_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+        </select>
+      </div>
+      {field("Número de documento", "docNumber", "Ej: 1234567890", true)}
+      {field("Correo electrónico", "clientEmail", "email@cliente.com", true)}
+      {field("Teléfono", "clientPhone", "Opcional")}
+      {field("Dirección", "clientAddress", "Opcional")}
+    </div>
+  )
+}
+
+function SalesContent() {
+  const searchParams = useSearchParams()
+  const tableNumber = searchParams.get("table") || ""
+  const { products: apiProducts, categories: apiCategories, loading: productsLoading } = useProducts()
+  const { user } = useAuth()
+
+  const [selectedCategory, setSelectedCategory] = useState("Todos")
+  const [searchQuery, setSearchQuery] = useState("")
+  const [orderItems, setOrderItems] = useState<ItemOrden[]>([])
+  const [additionalNotes, setAdditionalNotes] = useState("")
+  const [showInvoiceFields, setShowInvoiceFields] = useState(false)
+  const [paymentModalOpen, setPaymentModalOpen] = useState(false)
+  const [processing, setProcessing] = useState(false)
+  const [tableMap, setTableMap] = useState<Record<number, string>>({})
+  const [invoiceData, setInvoiceData] = useState<InvoiceData>({
+    clientName: "", docType: "CC", docNumber: "", clientEmail: "", clientPhone: "", clientAddress: "",
+  })
+
+  const orderEndRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    api.getTables().then((res) => {
+      const map: Record<number, string> = {}
+      for (const t of res.data) {
+        map[t.table_number] = t.id
+      }
+      setTableMap(map)
+    }).catch(() => {})
+  }, [])
+
+  const products = useMemo(() =>
+    apiProducts.map((p) => ({
+      id: p.id,
+      name: p.name,
+      price: Number(p.price),
+      category: p.categories?.name || "General",
+      image: p.image_url || "",
+    })),
+    [apiProducts]
+  )
+
+  const categories = useMemo(() => {
+    const names = apiCategories.map((c) => c.name)
+    return ["Todos", ...names]
+  }, [apiCategories])
+
+  const filteredProducts = products.filter((p) => {
+    const matchesCat = selectedCategory === "Todos" || p.category === selectedCategory
+    const matchesSearch = p.name.toLowerCase().includes(searchQuery.toLowerCase())
+    return matchesCat && matchesSearch
+  })
+
+  const addToOrder = (product: ProductoDisplay) => {
+    setOrderItems((prev) => {
+      const existing = prev.find((i) => i.product.id === product.id)
+      if (existing) {
+        return prev.map((i) =>
+          i.product.id === product.id ? { ...i, quantity: i.quantity + 1 } : i
+        )
+      }
+      return [...prev, { product, quantity: 1 }]
+    })
+    setTimeout(() => orderEndRef.current?.scrollIntoView({ behavior: "smooth" }), 50)
+  }
+
+  const updateQuantity = (productId: string, delta: number) => {
+    setOrderItems((prev) =>
+      prev.map((i) => i.product.id === productId ? { ...i, quantity: Math.max(0, i.quantity + delta) } : i)
+        .filter((i) => i.quantity > 0)
+    )
+  }
+
+  const handleInvoiceField = (field: keyof InvoiceData, value: string) => {
+    setInvoiceData((prev) => ({ ...prev, [field]: value }))
+  }
+
+  const handleConfirmPayment = async (method: MetodoPago) => {
+    if (orderItems.length === 0 || !user) return
+    setProcessing(true)
+    try {
+      const tableId = tableNumber ? tableMap[Number(tableNumber)] : undefined
+
+      const orderPayload = {
+        table_id: tableId || null,
+        notes: additionalNotes || undefined,
+        items: orderItems.map((i) => ({
+          product_id: i.product.id,
+          quantity: i.quantity,
+          unit_price: i.product.price,
+          notes: i.notes,
+        })),
+      }
+
+      const order = await api.createOrder(orderPayload)
+
+      const paymentTypeMap: Record<string, string> = {
+        "Efectivo": "efectivo",
+        "Tarjeta débito": "tarjeta_debito",
+        "Tarjeta crédito": "tarjeta_credito",
+        "Transferencia": "transferencia",
+        "QR": "qr",
+        "Pago mixto": "efectivo",
+      }
+
+      await api.createPayment({
+        order_id: order.id,
+        type: paymentTypeMap[method] || "efectivo",
+        amount: order.total,
+      })
+
+      if (showInvoiceFields && invoiceData.clientName) {
+        await api.createInvoice({
+          order_id: order.id,
+          customer_name: invoiceData.clientName,
+          customer_document_type: invoiceData.docType,
+          customer_document_number: invoiceData.docNumber,
+          customer_email: invoiceData.clientEmail || undefined,
+          customer_phone: invoiceData.clientPhone || undefined,
+          customer_address: invoiceData.clientAddress || undefined,
+        })
+      }
+
+      setOrderItems([])
+      setAdditionalNotes("")
+      setPaymentModalOpen(false)
+    } catch (e: any) {
+      alert(e.message)
+    } finally {
+      setProcessing(false)
+    }
+  }
+
+  const subtotal = orderItems.reduce((sum, i) => sum + i.product.price * i.quantity, 0)
+  const iva = subtotal * IVA_RATE
+  const total = subtotal + iva
+
+  if (productsLoading) {
+    return (
+      <div className="flex h-[calc(100vh-4rem)] items-center justify-center text-muted-foreground text-sm gap-2">
+        <Loader2 className="h-4 w-4 animate-spin" />
+        Cargando productos...
+      </div>
+    )
+  }
+
+  return (
+    <>
+      <div className="flex h-[calc(100vh-4rem)]">
+        <div className="flex-1 flex flex-col overflow-hidden">
+          <div className="p-4 border-b border-border space-y-3 shrink-0">
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              <input placeholder="Buscar plato, bebida..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full h-9 pl-9 pr-3 text-sm rounded-lg border border-border bg-muted/30 focus:outline-none focus:ring-1 focus:ring-primary/50 focus:bg-background transition-all" />
+            </div>
+            <div className="flex gap-1.5 overflow-x-auto pb-0.5 scrollbar-none">
+              {categories.map((cat) => (
+                <button key={cat} onClick={() => setSelectedCategory(cat)}
+                  className={cn("px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all",
+                    selectedCategory === cat ? "bg-primary text-primary-foreground shadow-sm" : "bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground")}>
+                  {cat}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-auto p-4">
+            {filteredProducts.length === 0 ? (
+              <div className="flex flex-col items-center justify-center h-full text-muted-foreground gap-2">
+                <UtensilsCrossed className="h-10 w-10 opacity-30" />
+                <p className="text-sm">No se encontraron productos para "{searchQuery}"</p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                {filteredProducts.map((product) => (
+                  <ProductCard key={product.id} product={product} onAdd={() => addToOrder(product)} />
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="w-80 border-l border-border bg-card flex flex-col shrink-0">
+          <div className="px-4 py-3.5 border-b border-border flex items-center justify-between shrink-0">
+            <h2 className="font-bold text-base">Orden actual</h2>
+            {tableNumber && (
+              <span className="bg-primary/10 text-primary border border-primary/20 text-xs font-bold px-2.5 py-1 rounded-lg">
+                Mesa {tableNumber}
+              </span>
+            )}
+          </div>
+
+          <div className="flex-1 overflow-auto px-4 py-2">
+            {orderItems.length === 0 ? (
+              <div className="flex flex-col items-center justify-center h-full text-muted-foreground gap-2 py-10">
+                <UtensilsCrossed className="h-8 w-8 opacity-25" />
+                <p className="text-xs">Agrega productos a la orden</p>
+              </div>
+            ) : (
+              <>
+                {orderItems.map((item) => (
+                  <OrderItemRow key={item.product.id} item={item} onUpdate={(delta) => updateQuantity(item.product.id, delta)} />
+                ))}
+                <div ref={orderEndRef} />
+              </>
+            )}
+          </div>
+
+          <div className="border-t border-border p-4 space-y-3 shrink-0">
+            <div className="space-y-1.5 text-sm">
+              <div className="flex justify-between text-muted-foreground">
+                <span>Subtotal</span>
+                <span className="tabular-nums">{formatCOP(subtotal)}</span>
+              </div>
+              <div className="flex justify-between text-muted-foreground">
+                <span>IVA (8%)</span>
+                <span className="tabular-nums">{formatCOP(iva)}</span>
+              </div>
+              <div className="flex justify-between font-bold text-base pt-1 border-t border-border">
+                <span>Total</span>
+                <span className="tabular-nums text-primary">{formatCOP(total)}</span>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-muted-foreground mb-1">Notas adicionales</label>
+              <textarea value={additionalNotes} onChange={(e) => setAdditionalNotes(e.target.value)}
+                placeholder="Instrucciones especiales..." rows={2}
+                className="w-full px-2.5 py-2 text-sm rounded-lg border border-border bg-background resize-none focus:outline-none focus:ring-1 focus:ring-primary/50 transition-all" />
+            </div>
+
+            <div>
+              <button onClick={() => setShowInvoiceFields((v) => !v)}
+                className={cn("w-full flex items-center justify-between px-3 py-2 rounded-lg border text-sm font-medium transition-all",
+                  showInvoiceFields ? "bg-primary/10 border-primary/30 text-primary" : "border-border hover:bg-muted/50 text-foreground")}>
+                <span>Factura electrónica</span>
+                {showInvoiceFields ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+              </button>
+              <InvoiceFields open={showInvoiceFields} data={invoiceData} onChange={handleInvoiceField} />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button disabled={orderItems.length === 0}
+                className="flex items-center justify-center gap-1.5 py-2.5 rounded-lg border border-border text-sm font-medium hover:bg-muted transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
+                <Save className="h-4 w-4" /> Guardar
+              </button>
+              <button disabled={orderItems.length === 0} onClick={() => setPaymentModalOpen(true)}
+                className="flex items-center justify-center gap-1.5 py-2.5 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 active:scale-[0.98] transition-all disabled:opacity-40 disabled:cursor-not-allowed">
+                <CreditCard className="h-4 w-4" /> Pagar
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <PaymentModal open={paymentModalOpen} onClose={() => setPaymentModalOpen(false)} total={total} onConfirm={handleConfirmPayment} processing={processing} />
+    </>
+  )
 }
 
 export default function SalesPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="flex h-[calc(100vh-4rem)] items-center justify-center">
-          Cargando...
-        </div>
-      }
-    >
+    <Suspense fallback={
+      <div className="flex h-[calc(100vh-4rem)] items-center justify-center text-muted-foreground text-sm">Cargando...</div>
+    }>
       <SalesContent />
     </Suspense>
-  );
+  )
 }

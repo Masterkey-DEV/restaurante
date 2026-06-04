@@ -1,205 +1,182 @@
-import { insforge } from "./insforge";
-import type { Database } from "./database.types";
+const API_URL = process.env.NEXT_PUBLIC_API_URL || 'https://n89dh6y6.functions.insforge.app/api'
 
-type ProductRow = Database["public"]["Tables"]["products"]["Row"] & {
-  categories?: { name: string } | null;
-};
-type OrderRow = Database["public"]["Tables"]["orders"]["Row"];
-type OrderItemRow = Database["public"]["Tables"]["order_items"]["Row"];
-
-export async function fetchTables() {
-  const { data, error } = await insforge.database
-    .from("tables")
-    .select("*, zones(name)")
-    .order("number");
-  if (error) throw error;
-  return data;
-}
-
-export async function updateTableStatus(
-  id: string,
-  status: string,
-  waiter?: string
-) {
-  const { data, error } = await insforge.database
-    .from("tables")
-    .update({
-      status,
-      current_waiter: waiter ?? null,
-      session_started_at:
-        status === "ocupada" ? new Date().toISOString() : null,
-    })
-    .eq("id", id)
-    .select()
-    .single();
-  if (error) throw error;
-  return data;
-}
-
-export async function fetchCategories() {
-  const { data, error } = await insforge.database
-    .from("categories")
-    .select("*")
-    .order("name");
-  if (error) throw error;
-  return data;
-}
-
-export async function fetchProducts() {
-  const { data, error } = await insforge.database
-    .from("products")
-    .select("*, categories(name)")
-    .eq("active", true)
-    .order("name");
-  if (error) throw error;
-  return data as unknown as ProductRow[];
-}
-
-export async function fetchStaff() {
-  const { data, error } = await insforge.database
-    .from("staff")
-    .select("*")
-    .eq("active", true);
-  if (error) throw error;
-  return data;
-}
-
-export async function fetchOrders(options?: {
-  status?: string;
-  limit?: number;
-}) {
-  let query = insforge.database
-    .from("orders")
-    .select("*, order_items(*), tables(number)")
-    .order("created_at", { ascending: false });
-
-  if (options?.status) {
-    query = query.in("status", options.status.split(","));
-  }
-  if (options?.limit) {
-    query = query.limit(options.limit);
+async function request<T = unknown>(
+  path: string,
+  options: RequestInit = {}
+): Promise<T> {
+  const token = typeof window !== 'undefined' ? localStorage.getItem('accessToken') : null
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(options.headers as Record<string, string> || {}),
   }
 
-  const { data, error } = await query;
-  if (error) throw error;
-  return data as unknown as (OrderRow & { order_items: OrderItemRow[]; tables?: { number: number } | null })[];
+  const res = await fetch(`${API_URL}${path}`, { ...options, headers })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: 'Error de conexión' }))
+    throw new Error(err.error || `HTTP ${res.status}`)
+  }
+
+  const contentType = res.headers.get('content-type')
+  if (contentType?.includes('application/json')) return res.json()
+  return res.text() as unknown as T
 }
 
-export async function updateOrderStatus(id: string, status: string) {
-  const { data, error } = await insforge.database
-    .from("orders")
-    .update({ status })
-    .eq("id", id)
-    .select()
-    .single();
-  if (error) throw error;
-  return data;
-}
+export const api = {
+  // Auth
+  login: (email: string, password: string) =>
+    request<{ accessToken: string; user: { id: string; email: string; name: string; role: string } }>(
+      '/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }
+    ),
+  me: () => request<{ id: string; email: string; name: string; role: string }>('/auth/me'),
 
-export async function updateOrderItemCompleted(
-  id: string,
-  completed: boolean
-) {
-  const { data, error } = await insforge.database
-    .from("order_items")
-    .update({ completed })
-    .eq("id", id)
-    .select()
-    .single();
-  if (error) throw error;
-  return data;
-}
+  // Categories
+  getCategories: (page = 1) =>
+    request<{ data: any[]; count: number }>(`/categories?page=${page}`),
+  getCategory: (id: string) => request<any>(`/categories/${id}`),
+  createCategory: (data: any) =>
+    request<any>('/categories', { method: 'POST', body: JSON.stringify(data) }),
+  updateCategory: (id: string, data: any) =>
+    request<any>(`/categories/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  deleteCategory: (id: string) =>
+    request<any>(`/categories/${id}`, { method: 'DELETE' }),
 
-export async function createOrder(order: {
-  order_number: string;
-  table_id?: string | null;
-  type: string;
-  waiter_id?: string | null;
-  waiter_name?: string | null;
-  items: { product_id: string; product_name: string; quantity: number; unit_price: number; notes?: string }[];
-}) {
-  const subtotal = order.items.reduce(
-    (sum, item) => sum + item.unit_price * item.quantity,
-    0
-  );
-  const iva = subtotal * 0.12;
-  const total = subtotal + iva;
+  // Products
+  getProducts: (params?: { page?: number; category_id?: string; active?: boolean; search?: string }) => {
+    const sp = new URLSearchParams()
+    if (params?.page) sp.set('page', String(params.page))
+    if (params?.category_id) sp.set('category_id', params.category_id)
+    if (params?.active !== undefined) sp.set('active', String(params.active))
+    if (params?.search) sp.set('search', params.search)
+    return request<{ data: any[]; count: number }>(`/products?${sp}`)
+  },
+  getProduct: (id: string) => request<any>(`/products/${id}`),
+  createProduct: (data: any) =>
+    request<any>('/products', { method: 'POST', body: JSON.stringify(data) }),
+  updateProduct: (id: string, data: any) =>
+    request<any>(`/products/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  deleteProduct: (id: string) =>
+    request<any>(`/products/${id}`, { method: 'DELETE' }),
 
-  const { data: orderData, error: orderError } = await insforge.database
-    .from("orders")
-    .insert([
-      {
-        order_number: order.order_number,
-        table_id: order.table_id,
-        type: order.type,
-        waiter_id: order.waiter_id,
-        waiter_name: order.waiter_name,
-        status: "pendiente",
-        subtotal,
-        iva,
-        total,
-      },
-    ])
-    .select()
-    .single();
-  if (orderError) throw orderError;
+  // Tables
+  getTables: (page = 1) =>
+    request<{ data: any[]; count: number }>(`/tables?page=${page}`),
+  getTable: (id: string) => request<any>(`/tables/${id}`),
+  createTable: (data: any) =>
+    request<any>('/tables', { method: 'POST', body: JSON.stringify(data) }),
+  updateTable: (id: string, data: any) =>
+    request<any>(`/tables/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  updateTableStatus: (id: string, status: string) =>
+    request<any>(`/tables/status/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) }),
+  deleteTable: (id: string) =>
+    request<any>(`/tables/${id}`, { method: 'DELETE' }),
 
-  const itemsWithOrderId = order.items.map((item) => ({
-    order_id: orderData.id,
-    product_id: item.product_id,
-    product_name: item.product_name,
-    quantity: item.quantity,
-    unit_price: item.unit_price,
-    notes: item.notes ?? null,
-  }));
+  // Cash register
+  getCurrentRegister: () => request<any>('/cash-register/current'),
+  getRegisterHistory: () => request<any>('/cash-register/history'),
+  openRegister: (data: any) =>
+    request<any>('/cash-register/open', { method: 'POST', body: JSON.stringify(data) }),
+  closeRegister: (id: string, data: any) =>
+    request<any>(`/cash-register/close/${id}`, { method: 'POST', body: JSON.stringify(data) }),
 
-  const { error: itemsError } = await insforge.database
-    .from("order_items")
-    .insert(itemsWithOrderId);
-  if (itemsError) throw itemsError;
+  // Orders
+  getOrders: (params?: { page?: number; status?: string; table_id?: string }) => {
+    const sp = new URLSearchParams()
+    if (params?.page) sp.set('page', String(params.page))
+    if (params?.status) sp.set('status', params.status)
+    if (params?.table_id) sp.set('table_id', params.table_id)
+    return request<{ data: any[]; count: number }>(`/orders?${sp}`)
+  },
+  getOrder: (id: string) => request<any>(`/orders/${id}`),
+  createOrder: (data: any) =>
+    request<any>('/orders', { method: 'POST', body: JSON.stringify(data) }),
+  updateOrderStatus: (id: string, status: string) =>
+    request<any>(`/orders/status/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) }),
 
-  return orderData;
-}
+  // Kitchen
+  getKitchenQueue: () => request<any[]>('/kitchen/queue'),
+  getKitchenReady: () => request<any[]>('/kitchen/ready'),
+  acceptOrder: (id: string) =>
+    request<any>(`/kitchen/accept/${id}`, { method: 'PATCH' }),
+  markOrderReady: (id: string) =>
+    request<any>(`/kitchen/mark-ready/${id}`, { method: 'PATCH' }),
+  updateItemStatus: (id: string, status: string) =>
+    request<any>(`/kitchen/item-status/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) }),
 
-export async function fetchInventory() {
-  const { data, error } = await insforge.database
-    .from("inventory_items")
-    .select("*")
-    .order("name");
-  if (error) throw error;
-  return data;
-}
+  // Payments
+  getOrderPayments: (orderId: string) => request<any[]>(`/payments/order/${orderId}`),
+  createPayment: (data: any) =>
+    request<any>('/payments', { method: 'POST', body: JSON.stringify(data) }),
 
-export async function fetchTodayOrders() {
-  const today = new Date().toISOString().split("T")[0];
-  const { data, error } = await insforge.database
-    .from("orders")
-    .select("id, order_number, total, status, created_at")
-    .gte("created_at", today)
-    .order("created_at", { ascending: false })
-    .limit(5);
-  if (error) throw error;
-  return data;
-}
+  // Invoices
+  getInvoices: (page = 1) =>
+    request<{ data: any[]; count: number }>(`/invoices?page=${page}`),
+  getInvoice: (id: string) => request<any>(`/invoices/${id}`),
+  createInvoice: (data: any) =>
+    request<any>('/invoices', { method: 'POST', body: JSON.stringify(data) }),
+  createCreditNote: (data: any) =>
+    request<any>('/invoices/credit-note', { method: 'POST', body: JSON.stringify(data) }),
+  resendInvoiceEmail: (id: string) =>
+    request<any>(`/invoices/resend-email/${id}`, { method: 'POST' }),
 
-export async function fetchDailyReport() {
-  const today = new Date().toISOString().split("T")[0];
-  const { data, error } = await insforge.database
-    .from("daily_reports")
-    .select("*")
-    .eq("date", today)
-    .maybeSingle();
-  if (error) throw error;
-  return data;
-}
+  // Inventory
+  getInventory: () => request<any[]>('/inventory'),
+  getLowStock: () => request<any[]>('/inventory/low-stock'),
+  updateInventory: (id: string, data: any) =>
+    request<any>(`/inventory/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  createMovement: (data: any) =>
+    request<any>('/inventory/movement', { method: 'POST', body: JSON.stringify(data) }),
+  getMovements: (page = 1) =>
+    request<{ data: any[]; count: number }>(`/inventory/movements?page=${page}`),
 
-export async function fetchCashDrawer() {
-  const today = new Date().toISOString().split("T")[0];
-  const { data, error } = await insforge.database
-    .from("cash_drawer")
-    .select("*")
-    .eq("date", today)
-    .maybeSingle();
-  if (error) throw error;
-  return data;
+  // Suppliers
+  getSuppliers: () => request<any[]>('/suppliers'),
+  createSupplier: (data: any) =>
+    request<any>('/suppliers', { method: 'POST', body: JSON.stringify(data) }),
+  updateSupplier: (id: string, data: any) =>
+    request<any>(`/suppliers/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+
+  // Reports
+  getSalesReport: (from?: string, to?: string) => {
+    const sp = new URLSearchParams()
+    if (from) sp.set('from', from)
+    if (to) sp.set('to', to)
+    return request<{ orders: any[]; total: number; count: number }>(`/reports/sales?${sp}`)
+  },
+  getSalesByCashier: (from?: string, to?: string) => {
+    const sp = new URLSearchParams()
+    if (from) sp.set('from', from)
+    if (to) sp.set('to', to)
+    return request<any>(`/reports/by-cashier?${sp}`)
+  },
+  getTopProducts: (from?: string, to?: string) => {
+    const sp = new URLSearchParams()
+    if (from) sp.set('from', from)
+    if (to) sp.set('to', to)
+    return request<{ top: any[]; bottom: any[] }>(`/reports/top-products?${sp}`)
+  },
+  getProfitReport: (from?: string, to?: string) => {
+    const sp = new URLSearchParams()
+    if (from) sp.set('from', from)
+    if (to) sp.set('to', to)
+    return request<any>(`/reports/profit?${sp}`)
+  },
+  getReportCsv: (from?: string, to?: string) => {
+    const sp = new URLSearchParams()
+    if (from) sp.set('from', from)
+    if (to) sp.set('to', to)
+    return request<string>(`/reports/export/csv?${sp}`)
+  },
+
+  // Notifications
+  getNotifications: () => request<any[]>('/notifications'),
+  getUnreadNotifications: () => request<{ data: any[]; count: number }>('/notifications/unread'),
+  markNotificationRead: (id: string) =>
+    request<any>(`/notifications/read/${id}`, { method: 'PATCH' }),
+  markAllNotificationsRead: () =>
+    request<any>('/notifications/read-all', { method: 'PATCH' }),
+
+  // Audit
+  getAuditLogs: (page = 1, pageSize = 50) =>
+    request<{ data: any[]; count: number }>(`/audit?page=${page}&pageSize=${pageSize}`),
 }

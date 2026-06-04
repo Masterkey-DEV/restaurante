@@ -1,23 +1,80 @@
-import type { Database } from "./database.types";
+export interface Category {
+  id: string
+  name: string
+  description?: string
+  active: boolean
+}
 
-export type Tables = Database["public"]["Tables"];
-export type Enums = Database["public"]["Enums"];
+export interface Product {
+  id: string
+  code: string
+  name: string
+  description?: string
+  price: number
+  category_id: string
+  categories: { name: string }
+  image_url?: string
+  iva_percentage: number
+  active: boolean
+}
 
-export type Category = Tables["categories"]["Row"];
-export type Product = Tables["products"]["Row"];
-export type Zone = Tables["zones"]["Row"];
-export type Table = Tables["tables"]["Row"];
-export type Staff = Tables["staff"]["Row"];
-export type Order = Tables["orders"]["Row"];
-export type OrderItem = Tables["order_items"]["Row"];
-export type Payment = Tables["payments"]["Row"];
-export type InventoryItem = Tables["inventory_items"]["Row"];
-export type InventoryTransaction = Tables["inventory_transactions"]["Row"];
-export type CashDrawer = Tables["cash_drawer"]["Row"];
-export type DailyReport = Tables["daily_reports"]["Row"];
+export interface Table {
+  id: string
+  table_number: number
+  capacity: number
+  status: 'libre' | 'ocupada' | 'reservada' | 'pendiente_pago' | 'en_limpieza' | 'fuera_servicio'
+  active: boolean
+}
 
-export type OrderStatus = "pendiente" | "preparacion" | "listo" | "pagado" | "cancelado";
-export type TableStatus = "libre" | "ocupada" | "reservada" | "cobro";
-export type OrderType = "mesa" | "para_llevar";
-export type PaymentMethod = "efectivo" | "tarjeta" | "transferencia" | "otro";
-export type TransactionType = "entrada" | "salida" | "ajuste";
+export interface InventoryItem {
+  id: string
+  product_id: string
+  stock_current: number
+  stock_minimum: number
+  cost: number
+  unit_of_measure: string
+  supplier_id?: string
+  products: { name: string; code: string }
+  suppliers?: { name: string }
+}
+
+export interface OrderItem {
+  id: string
+  order_id: string
+  product_id: string
+  quantity: number
+  unit_price: number
+  discount: number
+  notes?: string
+  status: 'pendiente' | 'en_preparacion' | 'listo' | 'entregado' | 'cancelado'
+  products: { name: string }
+}
+
+export interface Order {
+  id: string
+  table_id?: string
+  user_id: string
+  status: string
+  subtotal: number
+  discount: number
+  iva: number
+  total: number
+  notes?: string
+  tables?: { table_number: number }
+  order_items: OrderItem[]
+  created_at: string
+}
+
+export type OrderStatus = 'pendiente' | 'preparacion' | 'listo'
+
+export const STATUS_MAP: Record<string, OrderStatus> = {
+  EN_COLA_COCINA: 'pendiente',
+  EN_PREPARACION: 'preparacion',
+  LISTO: 'listo',
+}
+
+export const STATUS_REVERSE: Record<OrderStatus, string> = {
+  pendiente: 'EN_COLA_COCINA',
+  preparacion: 'EN_PREPARACION',
+  listo: 'LISTO',
+}
