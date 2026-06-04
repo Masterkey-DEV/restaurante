@@ -1,0 +1,18 @@
+CREATE INDEX idx_products_category ON products(category_id);
+CREATE INDEX idx_products_active ON products(active);
+CREATE INDEX idx_orders_table ON orders(table_id);
+CREATE INDEX idx_orders_status ON orders(status);
+CREATE INDEX idx_orders_user ON orders(user_id);
+CREATE INDEX idx_order_items_order ON order_items(order_id);
+CREATE INDEX idx_payments_order ON payments(order_id);
+CREATE INDEX idx_invoices_order ON invoices(order_id);
+CREATE INDEX idx_inventory_product ON inventory(product_id);
+CREATE INDEX idx_inventory_movements_inventory ON inventory_movements(inventory_id);
+CREATE INDEX idx_notifications_user ON notifications(user_id);
+CREATE INDEX idx_notifications_read ON notifications(read);
+CREATE INDEX idx_audit_logs_entity ON audit_logs(entity, entity_id);
+CREATE INDEX idx_audit_logs_user ON audit_logs(user_id);
+CREATE INDEX idx_audit_logs_created ON audit_logs(created_at DESC);
+CREATE INDEX idx_cash_registers_user ON cash_registers(user_id);
+CREATE INDEX idx_cash_registers_status ON cash_registers(status);
+CREATE INDEX idx_tables_status ON tables(status);

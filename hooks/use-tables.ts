@@ -1,0 +1,42 @@
+'use client'
+
+import { useState, useEffect, useCallback } from 'react'
+import { api } from '@/lib/api'
+import type { Table } from '@/lib/types'
+
+export interface DisplayTable {
+  id: string
+  number: number
+  capacity: number
+  status: 'libre' | 'ocupada' | 'reservada' | 'cobro'
+  time?: string
+  waiter?: string
+}
+
+export function useTables() {
+  const [tables, setTables] = useState<DisplayTable[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+
+  const fetch = useCallback(async () => {
+    try {
+      setLoading(true)
+      const res = await api.getTables()
+      const mapped: DisplayTable[] = res.data.map((t: Table) => ({
+        id: t.id,
+        number: t.table_number,
+        capacity: t.capacity,
+        status: t.status === 'pendiente_pago' ? 'cobro' : t.status as DisplayTable['status'],
+      }))
+      setTables(mapped)
+    } catch (e: any) {
+      setError(e.message)
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => { fetch() }, [fetch])
+
+  return { tables, loading, error, refetch: fetch }
+}

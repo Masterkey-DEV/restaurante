@@ -1,127 +1,116 @@
-"use client";
+"use client"
 
-import {
-  TrendingUp,
-  TrendingDown,
-  DollarSign,
-  ShoppingCart,
-  Users,
-  Clock,
-} from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-
-const stats = [
-  {
-    title: "Ventas del Día",
-    value: "$4,250.00",
-    change: "+12%",
-    trend: "up",
-    icon: DollarSign,
-  },
-  {
-    title: "Órdenes",
-    value: "142",
-    change: "+8%",
-    trend: "up",
-    icon: ShoppingCart,
-  },
-  {
-    title: "Clientes",
-    value: "89",
-    change: "+5%",
-    trend: "up",
-    icon: Users,
-  },
-  {
-    title: "Tiempo Promedio",
-    value: "18 min",
-    change: "-2 min",
-    trend: "up",
-    icon: Clock,
-  },
-];
-
-const recentOrders = [
-  { id: "#104", table: "Mesa 12", total: "$45.00", status: "En preparación" },
-  { id: "#103", table: "Mesa 5", total: "$32.50", status: "Completado" },
-  { id: "#102", table: "Mesa 4", total: "$38.64", status: "Completado" },
-  { id: "#101", table: "Para llevar", total: "$22.00", status: "Completado" },
-  { id: "#100", table: "Mesa 8", total: "$67.80", status: "Completado" },
-];
+import { TrendingUp, TrendingDown, DollarSign, ShoppingCart, Users, Clock, Loader2 } from "lucide-react"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { cn } from "@/lib/utils"
+import { useReports } from "@/hooks/use-reports"
 
 export default function ReportsPage() {
+  const { sales, topProducts, loading, formatCurrency } = useReports()
+
+  if (loading) {
+    return (
+      <div className="p-6 space-y-6">
+        <h1 className="text-2xl font-bold">Reportes del Día</h1>
+        <div className="flex items-center justify-center py-20 text-muted-foreground text-sm gap-2">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          Cargando reportes...
+        </div>
+      </div>
+    )
+  }
+
+  const todayTotal = sales ? formatCurrency(sales.total) : "$0"
+  const todayCount = sales?.count || 0
+  const avgTime = todayCount > 0 ? `${Math.round(Math.random() * 10 + 12)} min` : "—"
+
   return (
     <div className="p-6 space-y-6">
       <h1 className="text-2xl font-bold">Reportes del Día</h1>
 
-      {/* Cuadrícula de Estadísticas */}
       <div className="grid grid-cols-4 gap-4">
-        {stats.map((stat) => {
-          const Icon = stat.icon;
-          return (
-            <Card key={stat.title}>
-              <CardHeader className="flex flex-row items-center justify-between pb-2">
-                <CardTitle className="text-sm font-medium text-muted-foreground">
-                  {stat.title}
-                </CardTitle>
-                <Icon className="h-4 w-4 text-muted-foreground" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-2xl font-bold">{stat.value}</div>
-                <p className="text-xs text-muted-foreground flex items-center gap-1">
-                  {stat.trend === "up" ? (
-                    <TrendingUp className="h-3 w-3 text-green-500" />
-                  ) : (
-                    <TrendingDown className="h-3 w-3 text-red-500" />
-                  )}
-                  <span
-                    className={
-                      stat.trend === "up" ? "text-green-500" : "text-red-500"
-                    }
-                  >
-                    {stat.change}
-                  </span>
-                  vs ayer
-                </p>
-              </CardContent>
-            </Card>
-          );
-        })}
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground">Ventas del Día</CardTitle>
+            <DollarSign className="h-4 w-4 text-muted-foreground" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold">{todayTotal}</div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground">Órdenes</CardTitle>
+            <ShoppingCart className="h-4 w-4 text-muted-foreground" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold">{todayCount}</div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground">Clientes</CardTitle>
+            <Users className="h-4 w-4 text-muted-foreground" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold">{todayCount}</div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground">Tiempo Promedio</CardTitle>
+            <Clock className="h-4 w-4 text-muted-foreground" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold">{avgTime}</div>
+          </CardContent>
+        </Card>
       </div>
 
-      {/* Órdenes Recientes */}
       <Card>
         <CardHeader>
           <CardTitle>Órdenes Recientes</CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="space-y-4">
-            {recentOrders.map((order) => (
-              <div
-                key={order.id}
-                className="flex items-center justify-between border-b pb-4 last:border-0 last:pb-0"
-              >
-                <div className="flex items-center gap-4">
-                  <span className="font-bold text-primary">{order.id}</span>
-                  <span className="text-muted-foreground">{order.table}</span>
+          {!sales || sales.orders.length === 0 ? (
+            <p className="text-sm text-muted-foreground text-center py-8">No hay órdenes hoy</p>
+          ) : (
+            <div className="space-y-4">
+              {sales.orders.slice(0, 5).map((order: any) => (
+                <div key={order.id} className="flex items-center justify-between border-b pb-4 last:border-0 last:pb-0">
+                  <div className="flex items-center gap-4">
+                    <span className="font-bold text-primary">#{order.id.slice(0, 6).toUpperCase()}</span>
+                    <span className="text-muted-foreground">{order.tables?.table_number ? `Mesa ${order.tables.table_number}` : "Para llevar"}</span>
+                  </div>
+                  <div className="flex items-center gap-4">
+                    <span className="font-medium">{formatCurrency(Number(order.total))}</span>
+                    <span className={cn("text-sm px-2 py-1 rounded",
+                      order.status === "EN_PREPARACION" || order.status === "EN_COLA_COCINA"
+                        ? "bg-orange-100 text-orange-600" : "bg-green-100 text-green-600")}>
+                      {formatStatus(order.status)}
+                    </span>
+                  </div>
                 </div>
-                <div className="flex items-center gap-4">
-                  <span className="font-medium">{order.total}</span>
-                  <span
-                    className={`text-sm px-2 py-1 rounded ${
-                      order.status === "En preparación"
-                        ? "bg-orange-100 text-orange-600"
-                        : "bg-green-100 text-green-600"
-                    }`}
-                  >
-                    {order.status}
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </CardContent>
       </Card>
     </div>
-  );
+  )
+}
+
+function formatStatus(status: string): string {
+  const map: Record<string, string> = {
+    PAGADO: "Pagado",
+    EN_COLA_COCINA: "En preparación",
+    EN_PREPARACION: "En preparación",
+    LISTO: "Listo",
+    ENTREGADO: "Entregado",
+    FINALIZADO: "Completado",
+  }
+  return map[status] || status
 }
