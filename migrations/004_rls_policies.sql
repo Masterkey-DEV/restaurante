@@ -60,7 +60,7 @@ CREATE POLICY "staff_manage_cash_register_movements" ON cash_register_movements 
 -- Orders
 CREATE POLICY "authenticated_read_orders" ON orders FOR SELECT TO authenticated USING (true);
 CREATE POLICY "staff_write_orders" ON orders FOR INSERT TO authenticated WITH CHECK (user_has_any_role(ARRAY['gerente'::user_role, 'cajero'::user_role]));
-CREATE POLICY "staff_update_orders" ON orders FOR UPDATE TO authenticated USING (user_has_any_role(ARRAY['gerente'::user_role, 'cajero'::user_role]));
+CREATE POLICY "staff_update_orders" ON orders FOR UPDATE TO authenticated USING (user_has_any_role(ARRAY['gerente'::user_role, 'cajero'::user_role, 'cocinero'::user_role]));
 CREATE POLICY "gerentes_delete_orders" ON orders FOR DELETE TO authenticated USING (user_has_role('gerente'::user_role));
 
 -- Order items

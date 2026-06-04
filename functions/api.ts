@@ -44,8 +44,12 @@ async function authenticate(req: Request): Promise<{ client: ReturnType<typeof c
   const { data, error: authError } = await client.auth.getCurrentUser();
   if (authError || !data?.user) return error('No autorizado', 401);
 
-  const user = data.user as AuthUser;
-  user.role = (data.user as any).profile?.role || 'cajero';
+  const raw = data.user as any;
+  const user: AuthUser = {
+    id: raw?.id || '',
+    email: raw?.email || '',
+    role: raw?.profile?.role || raw?.user_metadata?.role || 'cajero',
+  };
   return { client, user };
 }
 
@@ -492,19 +496,28 @@ async function handleKitchen(req: Request, method: string, path: string[]): Prom
     return json(data);
   }
 
-  if (method === 'PATCH' && path[0] === 'accept' && path[1]) {
+  if ((method === 'PATCH' || method === 'POST') && path[0] === 'accept' && path[1]) {
     const r = requireRole(user, ['cocinero', 'gerente']);
     if (r) return r;
     const { data } = await db.from('orders').update({ status: 'EN_PREPARACION' }).eq('id', path[1]).eq('status', 'EN_COLA_COCINA').select();
-    if (!data?.length) return error('Pedido no encontrado o no está en cola', 404);
+    if (!data?.length) {
+      const check = await db.from('orders').select('id, status').eq('id', path[1]).maybeSingle();
+      const currentStatus = check?.data?.status || 'no encontrada';
+      return error(`Pedido no encontrado o no está en cola (status actual: ${currentStatus})`, 404);
+    }
     return json(data[0]);
   }
 
-  if (method === 'PATCH' && path[0] === 'mark-ready' && path[1]) {
+  if ((method === 'PATCH' || method === 'POST') && path[0] === 'mark-ready' && path[1]) {
     const r = requireRole(user, ['cocinero', 'gerente']);
     if (r) return r;
-    const { data: order } = await db.from('orders').update({ status: 'LISTO' }).eq('id', path[1]).in('status', ['EN_PREPARACION', 'EN_COLA_COCINA']).select().single();
-    if (!order) return error('Pedido no encontrado o no está en preparación', 404);
+    const { data, error: updateErr } = await db.from('orders').update({ status: 'LISTO' }).eq('id', path[1]).in('status', ['EN_PREPARACION', 'EN_COLA_COCINA']).select();
+    if (updateErr || !data?.length) {
+      const check = await db.from('orders').select('id, status').eq('id', path[1]).maybeSingle();
+      const currentStatus = check?.data?.status || 'no encontrada';
+      return error(`Pedido no encontrado o no está en preparación (status actual: ${currentStatus})`, 404);
+    }
+    const order = data[0];
     // Create notification
     await db.from('notifications').insert([{
       type: 'PLATO_LISTO', message: `Pedido #${order.id.slice(0, 8)} de mesa ${order.table_id?.slice(0, 8) || 'mostrador'} está listo`,
@@ -513,7 +526,7 @@ async function handleKitchen(req: Request, method: string, path: string[]): Prom
     return json(order);
   }
 
-  if (method === 'PATCH' && path[0] === 'item-status' && path[1]) {
+  if ((method === 'PATCH' || method === 'POST') && path[0] === 'item-status' && path[1]) {
     const r = requireRole(user, ['cocinero', 'gerente']);
     if (r) return r;
     const { status } = await req.json();
@@ -556,17 +569,17 @@ async function handlePayments(req: Request, method: string, path: string[]): Pro
 
     const { data: payments } = await db.from('payments').select('amount').eq('order_id', order_id);
     const paidSoFar = payments?.reduce((s: number, p: any) => s + Number(p.amount), 0) || 0;
-    if (paidSoFar + amount > Number(order.total)) {
-      return error(`El pago excede el total. Pendiente: $${Number(order.total) - paidSoFar}`, 400);
+    const orderTotal = Number(order.total);
+    if (paidSoFar + Number(amount) > orderTotal) {
+      return error(`El pago excede el total. Pendiente: $${orderTotal - paidSoFar}`, 400);
     }
 
     const { data: payment } = await db.from('payments').insert([{ order_id, type, amount, reference, user_id: user.id }]).select().single();
 
     // Check if order is fully paid
-    const newPaid = paidSoFar + amount;
-    if (newPaid >= Number(order.total)) {
-      await db.from('orders').update({ status: 'PAGADO' }).eq('id', order_id);
-      // After payment, send to kitchen queue and deduct stock
+    const newPaid = (paidSoFar + Number(amount));
+    if (newPaid >= orderTotal) {
+      // Send to kitchen queue directly (avoids intermediate PAGADO state)
       await db.from('orders').update({ status: 'EN_COLA_COCINA' }).eq('id', order_id);
 
       // Deduct stock

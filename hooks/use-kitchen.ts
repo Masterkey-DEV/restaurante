@@ -49,12 +49,13 @@ export function useKitchen() {
   const fetch = useCallback(async () => {
     try {
       setLoading(true)
+      setError(null)
       const queue = await api.getKitchenQueue()
       const readyOrders = await api.getKitchenReady()
       const raw = [...queue, ...readyOrders]
       setOrders(raw.map(orderToKitchen))
     } catch (e: any) {
-      setError(e.message)
+      setError(e.message || 'Error al cargar órdenes')
     } finally {
       setLoading(false)
     }
@@ -69,7 +70,7 @@ export function useKitchen() {
   const acceptOrder = useCallback(async (id: string) => {
     await api.acceptOrder(id)
     setOrders((prev) =>
-      prev.map((o) => (o.id === id ? { ...o, status: 'preparacion' as OrderStatus } : o))
+      prev.map((o) => (o.id === id ? { ...o, status: 'preparacion' as OrderStatus, time: '00:00' } : o))
     )
   }, [])
 

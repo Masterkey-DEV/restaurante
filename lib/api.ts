@@ -1,3 +1,123 @@
+import type {
+  Product, Category, Table, InventoryItem, Order, OrderItem,
+} from '@/lib/types'
+
+export interface ApiListResponse<T> {
+  data: T[]
+  count: number
+}
+
+export interface UserProfile {
+  id: string
+  email: string
+  name: string
+  role: string
+}
+
+export interface AuthResponse {
+  accessToken: string
+  user: UserProfile
+}
+
+export interface CashRegister {
+  id: string
+  user_id: string
+  opening_balance: number
+  closing_balance?: number
+  status: 'abierta' | 'cerrada'
+  opened_at: string
+  closed_at?: string
+}
+
+export interface Payment {
+  id: string
+  order_id: string
+  amount: number
+  method: string
+  status: string
+  created_at: string
+}
+
+export interface Invoice {
+  id: string
+  order_id: string
+  invoice_number: string
+  subtotal: number
+  iva: number
+  total: number
+  status: string
+  created_at: string
+}
+
+export interface InventoryMovement {
+  id: string
+  product_id: string
+  type: 'entrada' | 'salida' | 'ajuste'
+  quantity: number
+  notes?: string
+  created_at: string
+}
+
+export interface Supplier {
+  id: string
+  name: string
+  contact_name?: string
+  phone?: string
+  email?: string
+  active: boolean
+}
+
+export interface SalesReport {
+  orders: Order[]
+  total: number
+  count: number
+}
+
+export interface TopProductsReport {
+  product_id: string
+  name: string
+  quantity: number
+  total: number
+}
+
+export interface Notification {
+  id: string
+  type: string
+  title: string
+  message: string
+  read: boolean
+  created_at: string
+}
+
+export interface AuditLog {
+  id: string
+  user_id: string
+  action: string
+  table_name: string
+  record_id: string
+  old_data?: any
+  new_data?: any
+  created_at: string
+}
+
+export interface KitchenOrderItem {
+  id: string
+  name: string
+  quantity: number
+  notes?: string
+  completed: boolean
+}
+
+export interface KitchenOrder {
+  id: string
+  orderNumber: string
+  tableNumber: number | null
+  waiter: string
+  time: string
+  status: 'pendiente' | 'preparacion' | 'listo'
+  items: KitchenOrderItem[]
+}
+
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'https://n89dh6y6.functions.insforge.app/api'
 
 async function request<T = unknown>(
@@ -25,21 +145,21 @@ async function request<T = unknown>(
 export const api = {
   // Auth
   login: (email: string, password: string) =>
-    request<{ accessToken: string; user: { id: string; email: string; name: string; role: string } }>(
+    request<AuthResponse>(
       '/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }
     ),
-  me: () => request<{ id: string; email: string; name: string; role: string }>('/auth/me'),
+  me: () => request<UserProfile>('/auth/me'),
 
   // Categories
   getCategories: (page = 1) =>
-    request<{ data: any[]; count: number }>(`/categories?page=${page}`),
-  getCategory: (id: string) => request<any>(`/categories/${id}`),
-  createCategory: (data: any) =>
-    request<any>('/categories', { method: 'POST', body: JSON.stringify(data) }),
-  updateCategory: (id: string, data: any) =>
-    request<any>(`/categories/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+    request<ApiListResponse<Category>>(`/categories?page=${page}`),
+  getCategory: (id: string) => request<Category>(`/categories/${id}`),
+  createCategory: (data: Partial<Category>) =>
+    request<Category>('/categories', { method: 'POST', body: JSON.stringify(data) }),
+  updateCategory: (id: string, data: Partial<Category>) =>
+    request<Category>(`/categories/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   deleteCategory: (id: string) =>
-    request<any>(`/categories/${id}`, { method: 'DELETE' }),
+    request<{ message: string }>(`/categories/${id}`, { method: 'DELETE' }),
 
   // Products
   getProducts: (params?: { page?: number; category_id?: string; active?: boolean; search?: string }) => {
@@ -48,36 +168,36 @@ export const api = {
     if (params?.category_id) sp.set('category_id', params.category_id)
     if (params?.active !== undefined) sp.set('active', String(params.active))
     if (params?.search) sp.set('search', params.search)
-    return request<{ data: any[]; count: number }>(`/products?${sp}`)
+    return request<ApiListResponse<Product>>(`/products?${sp}`)
   },
-  getProduct: (id: string) => request<any>(`/products/${id}`),
-  createProduct: (data: any) =>
-    request<any>('/products', { method: 'POST', body: JSON.stringify(data) }),
-  updateProduct: (id: string, data: any) =>
-    request<any>(`/products/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  getProduct: (id: string) => request<Product>(`/products/${id}`),
+  createProduct: (data: Partial<Product>) =>
+    request<Product>('/products', { method: 'POST', body: JSON.stringify(data) }),
+  updateProduct: (id: string, data: Partial<Product>) =>
+    request<Product>(`/products/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   deleteProduct: (id: string) =>
-    request<any>(`/products/${id}`, { method: 'DELETE' }),
+    request<{ message: string }>(`/products/${id}`, { method: 'DELETE' }),
 
   // Tables
   getTables: (page = 1) =>
-    request<{ data: any[]; count: number }>(`/tables?page=${page}`),
-  getTable: (id: string) => request<any>(`/tables/${id}`),
-  createTable: (data: any) =>
-    request<any>('/tables', { method: 'POST', body: JSON.stringify(data) }),
-  updateTable: (id: string, data: any) =>
-    request<any>(`/tables/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+    request<ApiListResponse<Table>>(`/tables?page=${page}`),
+  getTable: (id: string) => request<Table>(`/tables/${id}`),
+  createTable: (data: Partial<Table>) =>
+    request<Table>('/tables', { method: 'POST', body: JSON.stringify(data) }),
+  updateTable: (id: string, data: Partial<Table>) =>
+    request<Table>(`/tables/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   updateTableStatus: (id: string, status: string) =>
-    request<any>(`/tables/status/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) }),
+    request<Table>(`/tables/status/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) }),
   deleteTable: (id: string) =>
-    request<any>(`/tables/${id}`, { method: 'DELETE' }),
+    request<{ message: string }>(`/tables/${id}`, { method: 'DELETE' }),
 
   // Cash register
-  getCurrentRegister: () => request<any>('/cash-register/current'),
-  getRegisterHistory: () => request<any>('/cash-register/history'),
-  openRegister: (data: any) =>
-    request<any>('/cash-register/open', { method: 'POST', body: JSON.stringify(data) }),
-  closeRegister: (id: string, data: any) =>
-    request<any>(`/cash-register/close/${id}`, { method: 'POST', body: JSON.stringify(data) }),
+  getCurrentRegister: () => request<CashRegister | null>('/cash-register/current'),
+  getRegisterHistory: () => request<CashRegister[]>('/cash-register/history'),
+  openRegister: (data: { opening_balance: number }) =>
+    request<CashRegister>('/cash-register/open', { method: 'POST', body: JSON.stringify(data) }),
+  closeRegister: (id: string, data: { closing_balance: number }) =>
+    request<CashRegister>(`/cash-register/close/${id}`, { method: 'POST', body: JSON.stringify(data) }),
 
   // Orders
   getOrders: (params?: { page?: number; status?: string; table_id?: string }) => {
@@ -85,63 +205,63 @@ export const api = {
     if (params?.page) sp.set('page', String(params.page))
     if (params?.status) sp.set('status', params.status)
     if (params?.table_id) sp.set('table_id', params.table_id)
-    return request<{ data: any[]; count: number }>(`/orders?${sp}`)
+    return request<ApiListResponse<Order>>(`/orders?${sp}`)
   },
-  getOrder: (id: string) => request<any>(`/orders/${id}`),
-  createOrder: (data: any) =>
-    request<any>('/orders', { method: 'POST', body: JSON.stringify(data) }),
+  getOrder: (id: string) => request<Order>(`/orders/${id}`),
+  createOrder: (data: Partial<Order>) =>
+    request<Order>('/orders', { method: 'POST', body: JSON.stringify(data) }),
   updateOrderStatus: (id: string, status: string) =>
-    request<any>(`/orders/status/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) }),
+    request<Order>(`/orders/status/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) }),
 
   // Kitchen
-  getKitchenQueue: () => request<any[]>('/kitchen/queue'),
-  getKitchenReady: () => request<any[]>('/kitchen/ready'),
+  getKitchenQueue: () => request<KitchenOrder[]>('/kitchen/queue'),
+  getKitchenReady: () => request<KitchenOrder[]>('/kitchen/ready'),
   acceptOrder: (id: string) =>
-    request<any>(`/kitchen/accept/${id}`, { method: 'PATCH' }),
+    request<KitchenOrder>(`/kitchen/accept/${id}`, { method: 'POST' }),
   markOrderReady: (id: string) =>
-    request<any>(`/kitchen/mark-ready/${id}`, { method: 'PATCH' }),
+    request<KitchenOrder>(`/kitchen/mark-ready/${id}`, { method: 'POST' }),
   updateItemStatus: (id: string, status: string) =>
-    request<any>(`/kitchen/item-status/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) }),
+    request<OrderItem>(`/kitchen/item-status/${id}`, { method: 'POST', body: JSON.stringify({ status }) }),
 
   // Payments
-  getOrderPayments: (orderId: string) => request<any[]>(`/payments/order/${orderId}`),
-  createPayment: (data: any) =>
-    request<any>('/payments', { method: 'POST', body: JSON.stringify(data) }),
+  getOrderPayments: (orderId: string) => request<Payment[]>(`/payments/order/${orderId}`),
+  createPayment: (data: Partial<Payment>) =>
+    request<Payment>('/payments', { method: 'POST', body: JSON.stringify(data) }),
 
   // Invoices
   getInvoices: (page = 1) =>
-    request<{ data: any[]; count: number }>(`/invoices?page=${page}`),
-  getInvoice: (id: string) => request<any>(`/invoices/${id}`),
-  createInvoice: (data: any) =>
-    request<any>('/invoices', { method: 'POST', body: JSON.stringify(data) }),
+    request<ApiListResponse<Invoice>>(`/invoices?page=${page}`),
+  getInvoice: (id: string) => request<Invoice>(`/invoices/${id}`),
+  createInvoice: (data: Partial<Invoice>) =>
+    request<Invoice>('/invoices', { method: 'POST', body: JSON.stringify(data) }),
   createCreditNote: (data: any) =>
-    request<any>('/invoices/credit-note', { method: 'POST', body: JSON.stringify(data) }),
+    request<Invoice>('/invoices/credit-note', { method: 'POST', body: JSON.stringify(data) }),
   resendInvoiceEmail: (id: string) =>
-    request<any>(`/invoices/resend-email/${id}`, { method: 'POST' }),
+    request<{ message: string }>(`/invoices/resend-email/${id}`, { method: 'POST' }),
 
   // Inventory
-  getInventory: () => request<any[]>('/inventory'),
-  getLowStock: () => request<any[]>('/inventory/low-stock'),
-  updateInventory: (id: string, data: any) =>
-    request<any>(`/inventory/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
-  createMovement: (data: any) =>
-    request<any>('/inventory/movement', { method: 'POST', body: JSON.stringify(data) }),
+  getInventory: () => request<InventoryItem[]>('/inventory'),
+  getLowStock: () => request<InventoryItem[]>('/inventory/low-stock'),
+  updateInventory: (id: string, data: Partial<InventoryItem>) =>
+    request<InventoryItem>(`/inventory/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  createMovement: (data: Partial<InventoryMovement>) =>
+    request<InventoryMovement>('/inventory/movement', { method: 'POST', body: JSON.stringify(data) }),
   getMovements: (page = 1) =>
-    request<{ data: any[]; count: number }>(`/inventory/movements?page=${page}`),
+    request<ApiListResponse<InventoryMovement>>(`/inventory/movements?page=${page}`),
 
   // Suppliers
-  getSuppliers: () => request<any[]>('/suppliers'),
-  createSupplier: (data: any) =>
-    request<any>('/suppliers', { method: 'POST', body: JSON.stringify(data) }),
-  updateSupplier: (id: string, data: any) =>
-    request<any>(`/suppliers/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  getSuppliers: () => request<Supplier[]>('/suppliers'),
+  createSupplier: (data: Partial<Supplier>) =>
+    request<Supplier>('/suppliers', { method: 'POST', body: JSON.stringify(data) }),
+  updateSupplier: (id: string, data: Partial<Supplier>) =>
+    request<Supplier>(`/suppliers/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
 
   // Reports
   getSalesReport: (from?: string, to?: string) => {
     const sp = new URLSearchParams()
     if (from) sp.set('from', from)
     if (to) sp.set('to', to)
-    return request<{ orders: any[]; total: number; count: number }>(`/reports/sales?${sp}`)
+    return request<SalesReport>(`/reports/sales?${sp}`)
   },
   getSalesByCashier: (from?: string, to?: string) => {
     const sp = new URLSearchParams()
@@ -153,7 +273,7 @@ export const api = {
     const sp = new URLSearchParams()
     if (from) sp.set('from', from)
     if (to) sp.set('to', to)
-    return request<{ top: any[]; bottom: any[] }>(`/reports/top-products?${sp}`)
+    return request<{ top: TopProductsReport[]; bottom: TopProductsReport[] }>(`/reports/top-products?${sp}`)
   },
   getProfitReport: (from?: string, to?: string) => {
     const sp = new URLSearchParams()
@@ -169,14 +289,14 @@ export const api = {
   },
 
   // Notifications
-  getNotifications: () => request<any[]>('/notifications'),
-  getUnreadNotifications: () => request<{ data: any[]; count: number }>('/notifications/unread'),
+  getNotifications: () => request<Notification[]>('/notifications'),
+  getUnreadNotifications: () => request<ApiListResponse<Notification>>('/notifications/unread'),
   markNotificationRead: (id: string) =>
-    request<any>(`/notifications/read/${id}`, { method: 'PATCH' }),
+    request<Notification>(`/notifications/read/${id}`, { method: 'PATCH' }),
   markAllNotificationsRead: () =>
-    request<any>('/notifications/read-all', { method: 'PATCH' }),
+    request<{ message: string }>('/notifications/read-all', { method: 'PATCH' }),
 
   // Audit
   getAuditLogs: (page = 1, pageSize = 50) =>
-    request<{ data: any[]; count: number }>(`/audit?page=${page}&pageSize=${pageSize}`),
+    request<ApiListResponse<AuditLog>>(`/audit?page=${page}&pageSize=${pageSize}`),
 }

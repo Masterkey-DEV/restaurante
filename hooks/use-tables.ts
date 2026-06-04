@@ -9,8 +9,6 @@ export interface DisplayTable {
   number: number
   capacity: number
   status: 'libre' | 'ocupada' | 'reservada' | 'cobro'
-  time?: string
-  waiter?: string
 }
 
 export function useTables() {
@@ -21,6 +19,7 @@ export function useTables() {
   const fetch = useCallback(async () => {
     try {
       setLoading(true)
+      setError(null)
       const res = await api.getTables()
       const mapped: DisplayTable[] = res.data.map((t: Table) => ({
         id: t.id,
@@ -30,7 +29,7 @@ export function useTables() {
       }))
       setTables(mapped)
     } catch (e: any) {
-      setError(e.message)
+      setError(e.message || 'Error al cargar mesas')
     } finally {
       setLoading(false)
     }
