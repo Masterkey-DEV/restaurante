@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import {
   Clock,
   User,
@@ -12,18 +12,22 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { fetchOrders, updateOrderStatus, updateOrderItemCompleted } from "@/lib/api";
+import type { Database } from "@/lib/database.types";
 
 type OrderStatus = "pendiente" | "preparacion" | "listo";
 
-interface OrdenCocina {
-  id: number;
+interface OrdenView {
+  id: string;
   orderNumber: string;
   tableNumber?: number;
   type: "mesa" | "para_llevar";
   waiter: string;
   time: string;
+  rawTime: number;
   status: OrderStatus;
   items: {
+    id: string;
     name: string;
     quantity: number;
     notes?: string;
@@ -31,65 +35,87 @@ interface OrdenCocina {
   }[];
 }
 
-const initialOrders: OrdenCocina[] = [
-  {
-    id: 1,
-    orderNumber: "#104",
-    tableNumber: 12,
-    type: "mesa",
-    waiter: "Carlos",
-    time: "25:14",
-    status: "pendiente",
-    items: [
-      {
-        name: "Hamburguesa Doble",
-        quantity: 2,
-        notes: "Sin cebolla\n+ Extra Bacon",
-      },
-      { name: "Papas Fritas Grandes", quantity: 1, completed: true },
-    ],
-  },
-  {
-    id: 2,
-    orderNumber: "#105",
-    type: "para_llevar",
-    waiter: "Ana",
-    time: "04:30",
-    status: "pendiente",
-    items: [
-      { name: "Pizza Margarita", quantity: 1 },
-      { name: "Ensalada César", quantity: 1, notes: "Aderezo aparte" },
-    ],
-  },
-  {
-    id: 3,
-    orderNumber: "#102",
-    tableNumber: 4,
-    type: "mesa",
-    waiter: "Luis",
-    time: "12:45",
-    status: "preparacion",
-    items: [
-      { name: "Tacos al Pastor", quantity: 3 },
-      { name: "Guacamole", quantity: 1 },
-    ],
-  },
+const statusTabs = [
+  { key: "pendiente", label: "Pendientes", icon: Clock },
+  { key: "preparacion", label: "En preparación", icon: UtensilsCrossed },
+  { key: "listo", label: "Listos", icon: Package },
 ];
 
-const statusTabs = [
-  { key: "pendiente", label: "Pendientes", icon: Clock, count: 3 },
-  {
-    key: "preparacion",
-    label: "En preparación",
-    icon: UtensilsCrossed,
-    count: 1,
-  },
-  { key: "listo", label: "Listos", icon: Package, count: 0 },
-];
+type OrderJoined = Database["public"]["Tables"]["orders"]["Row"] & {
+  order_items: Database["public"]["Tables"]["order_items"]["Row"][];
+  tables?: { number: number } | null;
+};
+
+function toOrdenView(order: OrderJoined): OrdenView {
+  const createdAt = new Date(order.created_at).getTime();
+  const elapsed = Math.floor((Date.now() - createdAt) / 1000);
+  const mm = String(Math.floor(elapsed / 60)).padStart(2, "0");
+  const ss = String(elapsed % 60).padStart(2, "0");
+  return {
+    id: order.id,
+    orderNumber: order.order_number,
+    tableNumber: order.tables?.number,
+    type: order.type as "mesa" | "para_llevar",
+    waiter: order.waiter_name ?? "",
+    time: `${mm}:${ss}`,
+    rawTime: elapsed,
+    status: order.status as OrderStatus,
+    items: order.order_items.map((item) => ({
+      id: item.id,
+      name: item.product_name,
+      quantity: item.quantity,
+      notes: item.notes ?? undefined,
+      completed: item.completed,
+    })),
+  };
+}
 
 export default function KitchenPage() {
-  const [orders, setOrders] = useState<OrdenCocina[]>(initialOrders);
+  const [orders, setOrders] = useState<OrdenView[]>([]);
   const [selectedTab, setSelectedTab] = useState<OrderStatus | "all">("all");
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    fetchOrders({ status: "pendiente,preparacion,listo" })
+      .then((data) => setOrders((data as unknown as OrderJoined[]).map(toOrdenView)))
+      .finally(() => setLoading(false));
+  }, []);
+
+  const handleStatusChange = async (orderId: string, newStatus: OrderStatus) => {
+    const prev = orders;
+    setOrders(
+      orders.map((o) => (o.id === orderId ? { ...o, status: newStatus } : o))
+    );
+    const { error } = await updateOrderStatus(orderId, newStatus) as any;
+    if (error) {
+      setOrders(prev);
+    }
+  };
+
+  const handleItemToggle = async (orderId: string, itemId: string) => {
+    const order = orders.find((o) => o.id === orderId);
+    if (!order) return;
+    const item = order.items.find((i) => i.id === itemId);
+    if (!item) return;
+    const newCompleted = !item.completed;
+    const prev = orders;
+    setOrders(
+      orders.map((o) =>
+        o.id === orderId
+          ? {
+              ...o,
+              items: o.items.map((i) =>
+                i.id === itemId ? { ...i, completed: newCompleted } : i
+              ),
+            }
+          : o
+      )
+    );
+    const { error } = await updateOrderItemCompleted(itemId, newCompleted) as any;
+    if (error) {
+      setOrders(prev);
+    }
+  };
 
   const filteredOrders =
     selectedTab === "all"
@@ -98,26 +124,6 @@ export default function KitchenPage() {
 
   const getOrdersByStatus = (status: OrderStatus) =>
     orders.filter((o) => o.status === status);
-
-  const startPreparation = (orderId: number) => {
-    setOrders(
-      orders.map((order) =>
-        order.id === orderId
-          ? { ...order, status: "preparacion" as OrderStatus }
-          : order,
-      ),
-    );
-  };
-
-  const markAsReady = (orderId: number) => {
-    setOrders(
-      orders.map((order) =>
-        order.id === orderId
-          ? { ...order, status: "listo" as OrderStatus }
-          : order,
-      ),
-    );
-  };
 
   const getStatusColor = (status: OrderStatus) => {
     switch (status) {
@@ -141,9 +147,16 @@ export default function KitchenPage() {
     }
   };
 
+  if (loading) {
+    return (
+      <div className="flex h-[calc(100vh-4rem)] items-center justify-center">
+        Cargando...
+      </div>
+    );
+  }
+
   return (
     <div className="p-6">
-      {/* Pestañas de Estado */}
       <div className="flex items-center justify-between mb-6">
         <div className="flex gap-2">
           {statusTabs.map((tab) => {
@@ -158,7 +171,7 @@ export default function KitchenPage() {
                   "flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium transition-colors",
                   isActive
                     ? "bg-primary text-primary-foreground"
-                    : "bg-card text-foreground border border-border hover:bg-accent",
+                    : "bg-card text-foreground border border-border hover:bg-accent"
                 )}
               >
                 {tab.key === "pendiente" && (
@@ -176,17 +189,15 @@ export default function KitchenPage() {
         </Button>
       </div>
 
-      {/* Cuadrícula de Órdenes */}
       <div className="grid grid-cols-3 gap-4">
         {filteredOrders.map((order) => (
           <div
             key={order.id}
             className={cn(
               "rounded-lg border-l-4 border p-4",
-              getStatusColor(order.status),
+              getStatusColor(order.status)
             )}
           >
-            {/* Encabezado de Orden */}
             <div className="flex items-start justify-between mb-4">
               <div>
                 <h3
@@ -194,9 +205,7 @@ export default function KitchenPage() {
                     "text-2xl font-bold",
                     order.status === "pendiente"
                       ? "text-[#f97316]"
-                      : order.status === "preparacion"
-                        ? "text-primary"
-                        : "text-primary",
+                      : "text-primary"
                   )}
                 >
                   {order.orderNumber}
@@ -221,7 +230,7 @@ export default function KitchenPage() {
               <span
                 className={cn(
                   "px-2 py-1 rounded text-xs font-medium flex items-center gap-1",
-                  getTimeColor(order.status),
+                  getTimeColor(order.status)
                 )}
               >
                 <Clock className="h-3 w-3" />
@@ -229,22 +238,22 @@ export default function KitchenPage() {
               </span>
             </div>
 
-            {/* Artículos de la Orden */}
             <div className="space-y-3 mb-4">
-              {order.items.map((item, idx) => (
+              {order.items.map((item) => (
                 <div
-                  key={idx}
+                  key={item.id}
                   className={cn(
-                    "flex items-start gap-3",
-                    item.completed && "opacity-50",
+                    "flex items-start gap-3 cursor-pointer",
+                    item.completed && "opacity-50"
                   )}
+                  onClick={() => handleItemToggle(order.id, item.id)}
                 >
                   <span
                     className={cn(
                       "flex-shrink-0 w-6 h-6 rounded flex items-center justify-center text-xs font-medium",
                       item.completed
                         ? "bg-muted text-muted-foreground"
-                        : "bg-primary/10 text-primary",
+                        : "bg-primary/10 text-primary"
                     )}
                   >
                     {item.quantity}x
@@ -253,7 +262,7 @@ export default function KitchenPage() {
                     <p
                       className={cn(
                         "font-medium text-sm",
-                        item.completed && "line-through",
+                        item.completed && "line-through"
                       )}
                     >
                       {item.name}
@@ -271,11 +280,10 @@ export default function KitchenPage() {
               ))}
             </div>
 
-            {/* Botón de Acción */}
             {order.status === "pendiente" && (
               <Button
                 className="w-full bg-primary hover:bg-primary/90"
-                onClick={() => startPreparation(order.id)}
+                onClick={() => handleStatusChange(order.id, "preparacion")}
               >
                 <Play className="h-4 w-4 mr-2" />
                 Iniciar preparación
@@ -284,7 +292,7 @@ export default function KitchenPage() {
             {order.status === "preparacion" && (
               <Button
                 className="w-full bg-primary hover:bg-primary/90"
-                onClick={() => markAsReady(order.id)}
+                onClick={() => handleStatusChange(order.id, "listo")}
               >
                 <Check className="h-4 w-4 mr-2" />
                 Marcar como Listo

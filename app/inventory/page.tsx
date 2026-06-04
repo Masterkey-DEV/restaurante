@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import {
   Plus,
   AlertTriangle,
@@ -12,72 +12,93 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { fetchInventory, fetchTodayOrders, fetchCashDrawer } from "@/lib/api";
+import type { Database } from "@/lib/database.types";
 
-interface ArticuloInventario {
-  id: number;
+type InventoryRow = Database["public"]["Tables"]["inventory_items"]["Row"];
+
+interface ArticuloView {
+  id: string;
   name: string;
   category: string;
   stock: string;
   icon: string;
   isLowStock: boolean;
-  isMediumStock?: boolean;
+  isMediumStock: boolean;
 }
 
-interface ProductoTop {
+interface TopProductView {
   rank: number;
   name: string;
   quantity: number;
 }
 
-const inventoryItems: ArticuloInventario[] = [
-  {
-    id: 1,
-    name: "Queso Mozzarella",
-    category: "Lácteos",
-    stock: "2 kg",
-    icon: "🧀",
-    isLowStock: true,
-  },
-  {
-    id: 2,
-    name: "Cerveza Artesanal IPA",
-    category: "Bebidas",
-    stock: "12 btls",
-    icon: "🍺",
-    isLowStock: false,
-    isMediumStock: true,
-  },
-  {
-    id: 3,
-    name: "Huevos de Granja",
-    category: "Despensa",
-    stock: "480 u.",
-    icon: "🥚",
-    isLowStock: false,
-  },
-  {
-    id: 4,
-    name: "Bollos de Masa Madre",
-    category: "Panadería",
-    stock: "120 u.",
-    icon: "🍞",
-    isLowStock: false,
-  },
-];
-
-const topProducts: TopProduct[] = [
-  { rank: 1, name: "Hamburguesa Clásica", quantity: 45 },
-  { rank: 2, name: "Papas Fritas", quantity: 38 },
-  { rank: 3, name: "Cerveza IPA", quantity: 30 },
-];
+function toArticuloView(item: InventoryRow): ArticuloView {
+  const numericStock = Number(item.stock);
+  const isLow = numericStock <= Number(item.low_stock_threshold);
+  const isMedium =
+    !isLow && numericStock <= Number(item.medium_stock_threshold);
+  const stockStr = Number.isInteger(numericStock)
+    ? `${numericStock} ${item.unit}`
+    : `${numericStock.toFixed(2)} ${item.unit}`;
+  return {
+    id: item.id,
+    name: item.name,
+    category: item.category,
+    stock: stockStr,
+    icon: item.icon,
+    isLowStock: isLow,
+    isMediumStock: isMedium,
+  };
+}
 
 export default function InventoryPage() {
-  const [items] = useState<ArticuloInventario[]>(inventoryItems);
+  const [items, setItems] = useState<ArticuloView[]>([]);
+  const [todaySales, setTodaySales] = useState("$0.00");
+  const [totalOrders, setTotalOrders] = useState(0);
+  const [cashDrawer, setCashDrawer] = useState<{
+    expected: number;
+    counted: number;
+    balanced: boolean;
+  } | null>(null);
+  const [topProducts, setTopProducts] = useState<TopProductView[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    Promise.all([fetchInventory(), fetchTodayOrders(), fetchCashDrawer()])
+      .then(([inv, orders, drawer]) => {
+        setItems(inv.map(toArticuloView));
+
+        const totalSalesVal = orders.reduce(
+          (sum, o) => sum + Number(o.total),
+          0
+        );
+        setTodaySales(`$${totalSalesVal.toFixed(2)}`);
+        setTotalOrders(orders.length);
+
+        if (drawer) {
+          setCashDrawer({
+            expected: Number(drawer.expected_amount),
+            counted: Number(drawer.counted_amount),
+            balanced:
+              Number(drawer.expected_amount) === Number(drawer.counted_amount),
+          });
+        }
+      })
+      .finally(() => setLoading(false));
+  }, []);
+
+  if (loading) {
+    return (
+      <div className="flex h-[calc(100vh-4rem)] items-center justify-center">
+        Cargando...
+      </div>
+    );
+  }
 
   return (
     <div className="p-6">
       <div className="grid grid-cols-12 gap-6">
-        {/* Sección Izquierda - Alertas de Inventario */}
         <div className="col-span-7">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-xl font-bold">Alertas de Inventario</h2>
@@ -127,7 +148,7 @@ export default function InventoryPage() {
                             ? "bg-red-100 text-red-600"
                             : item.isMediumStock
                               ? "bg-orange-100 text-orange-600"
-                              : "text-foreground",
+                              : "text-foreground"
                         )}
                       >
                         {item.isLowStock && (
@@ -152,35 +173,26 @@ export default function InventoryPage() {
           </div>
         </div>
 
-        {/* Sección Derecha - Resumen Diario */}
         <div className="col-span-5 space-y-4">
           <h2 className="text-xl font-bold">Resumen Diario</h2>
 
-          {/* Ventas de Hoy */}
           <div className="bg-primary text-primary-foreground rounded-lg p-6 relative overflow-hidden">
             <div className="absolute top-4 right-4 opacity-20">
               <TrendingUp className="h-16 w-16" />
             </div>
             <p className="text-sm text-primary-foreground/80 uppercase tracking-wide mb-1">
-              {"VENTAS DE HOY"}
+              VENTAS DE HOY
             </p>
-            <p className="text-4xl font-bold mb-2">$4,250.00</p>
-            <p className="text-sm flex items-center gap-1">
-              <TrendingUp className="h-4 w-4" />
-              12% vs Ayer
-            </p>
+            <p className="text-4xl font-bold mb-2">{todaySales}</p>
           </div>
 
-          {/* Fila de Estadísticas */}
           <div className="grid grid-cols-2 gap-4">
-            {/* Órdenes Totales */}
             <div className="bg-card rounded-lg border p-4 text-center">
               <ClipboardList className="h-6 w-6 mx-auto mb-2 text-muted-foreground" />
-              <p className="text-3xl font-bold">142</p>
+              <p className="text-3xl font-bold">{totalOrders}</p>
               <p className="text-sm text-muted-foreground">Órdenes Totales</p>
             </div>
 
-            {/* Arqueo */}
             <div className="bg-card rounded-lg border p-4">
               <div className="flex items-center justify-between mb-2">
                 <span className="text-sm font-medium">Arqueo</span>
@@ -188,52 +200,76 @@ export default function InventoryPage() {
                   <ClipboardList className="h-4 w-4" />
                 </div>
               </div>
-              <div className="space-y-1 text-sm">
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Esperado</span>
-                  <span className="font-medium">$850</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Contado</span>
-                  <span className="font-medium">$850</span>
-                </div>
-              </div>
-              <div className="mt-3 bg-green-100 text-green-700 rounded px-3 py-1 text-sm font-medium flex items-center justify-center gap-1">
-                <CheckCircle className="h-4 w-4" />
-                Balanceado
-              </div>
+              {cashDrawer ? (
+                <>
+                  <div className="space-y-1 text-sm">
+                    <div className="flex justify-between">
+                      <span className="text-muted-foreground">Esperado</span>
+                      <span className="font-medium">
+                        ${cashDrawer.expected.toFixed(2)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-muted-foreground">Contado</span>
+                      <span className="font-medium">
+                        ${cashDrawer.counted.toFixed(2)}
+                      </span>
+                    </div>
+                  </div>
+                  <div
+                    className={cn(
+                      "mt-3 rounded px-3 py-1 text-sm font-medium flex items-center justify-center gap-1",
+                      cashDrawer.balanced
+                        ? "bg-green-100 text-green-700"
+                        : "bg-red-100 text-red-700"
+                    )}
+                  >
+                    <CheckCircle className="h-4 w-4" />
+                    {cashDrawer.balanced ? "Balanceado" : "Desbalanceado"}
+                  </div>
+                </>
+              ) : (
+                <p className="text-sm text-muted-foreground mt-2">
+                  Sin registro hoy
+                </p>
+              )}
             </div>
           </div>
 
-          {/* Top 5 Products */}
           <div className="bg-card rounded-lg border p-4">
             <div className="flex items-center gap-2 mb-4">
               <Trophy className="h-5 w-5 text-primary" />
-              <h3 className="font-bold">Top 5 Productos</h3>
+              <h3 className="font-bold">Top Productos</h3>
             </div>
-            <div className="space-y-3">
-              {topProducts.map((product) => (
-                <div
-                  key={product.rank}
-                  className="flex items-center justify-between"
-                >
-                  <div className="flex items-center gap-3">
-                    <span className="text-muted-foreground w-4">
-                      {product.rank}
-                    </span>
-                    <span className="font-medium">{product.name}</span>
+            {topProducts.length === 0 ? (
+              <p className="text-sm text-muted-foreground text-center py-4">
+                Sin datos de ventas hoy
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {topProducts.map((product) => (
+                  <div
+                    key={product.rank}
+                    className="flex items-center justify-between"
+                  >
+                    <div className="flex items-center gap-3">
+                      <span className="text-muted-foreground w-4">
+                        {product.rank}
+                      </span>
+                      <span className="font-medium">{product.name}</span>
+                    </div>
+                    <div className="text-right">
+                      <span className="font-bold text-primary">
+                        {product.quantity}
+                      </span>
+                      <span className="text-muted-foreground text-sm ml-1">
+                        cant
+                      </span>
+                    </div>
                   </div>
-                  <div className="text-right">
-                    <span className="font-bold text-primary">
-                      {product.quantity}
-                    </span>
-                    <span className="text-muted-foreground text-sm ml-1">
-                      cant
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </div>

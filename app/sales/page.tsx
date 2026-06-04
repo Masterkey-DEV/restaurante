@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, Suspense } from "react";
+import { useState, useEffect, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { Search, Minus, Plus, Save, CreditCard } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -8,157 +8,134 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import Image from "next/image";
+import { fetchProducts, fetchCategories, createOrder, fetchStaff } from "@/lib/api";
+import type { Database } from "@/lib/database.types";
 
-interface Producto {
-  id: number;
-  name: string;
-  price: number;
-  category: string;
-  image?: string;
-}
+type ProductRow = Database["public"]["Tables"]["products"]["Row"] & {
+  categories?: { name: string } | null;
+};
 
 interface ItemOrden {
-  product: Producto;
+  product: ProductRow;
   quantity: number;
   notes?: string;
 }
 
-const categories = [
-  "Todos",
-  "Entradas",
-  "Platos Fuertes",
-  "Bebidas",
-  "Postres",
-];
-
-const products: Producto[] = [
-  {
-    id: 1,
-    name: "Ensalada de la Casa",
-    price: 12.0,
-    category: "Entradas",
-    image:
-      "https://images.unsplash.com/photo-1512621776951-a57141f2eefd?w=300&h=200&fit=crop",
-  },
-  {
-    id: 2,
-    name: "Pizza Margarita",
-    price: 18.5,
-    category: "Platos Fuertes",
-    image:
-      "https://images.unsplash.com/photo-1574071318508-1cdbab80d002?w=300&h=200&fit=crop",
-  },
-  {
-    id: 3,
-    name: "Mojito Clásico",
-    price: 8.0,
-    category: "Bebidas",
-    image:
-      "https://images.unsplash.com/photo-1551538827-9c037cb4f32a?w=300&h=200&fit=crop",
-  },
-  {
-    id: 4,
-    name: "Hamburguesa Doble",
-    price: 15.0,
-    category: "Platos Fuertes",
-    image: "",
-  },
-  {
-    id: 5,
-    name: "Tacos al Pastor",
-    price: 10.0,
-    category: "Platos Fuertes",
-    image:
-      "https://images.unsplash.com/photo-1565299585323-38d6b0865b47?w=300&h=200&fit=crop",
-  },
-  {
-    id: 6,
-    name: "Guacamole",
-    price: 7.0,
-    category: "Entradas",
-    image:
-      "https://images.unsplash.com/photo-1600891964092-4316c288032e?w=300&h=200&fit=crop",
-  },
-  {
-    id: 7,
-    name: "Cerveza Artesanal",
-    price: 6.0,
-    category: "Bebidas",
-    image:
-      "https://images.unsplash.com/photo-1535958636474-b021ee887b13?w=300&h=200&fit=crop",
-  },
-  {
-    id: 8,
-    name: "Tiramisú",
-    price: 9.0,
-    category: "Postres",
-    image:
-      "https://images.unsplash.com/photo-1571877227200-a0d98ea607e9?w=300&h=200&fit=crop",
-  },
-];
+const productImages: Record<string, string> = {
+  "Ensalada de la Casa": "https://images.unsplash.com/photo-1512621776951-a57141f2eefd?w=300&h=200&fit=crop",
+  "Pizza Margarita": "https://images.unsplash.com/photo-1574071318508-1cdbab80d002?w=300&h=200&fit=crop",
+  "Mojito Clásico": "https://images.unsplash.com/photo-1551538827-9c037cb4f32a?w=300&h=200&fit=crop",
+  "Hamburguesa Doble": "https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=300&h=200&fit=crop",
+  "Tacos al Pastor": "https://images.unsplash.com/photo-1565299585323-38d6b0865b47?w=300&h=200&fit=crop",
+  "Guacamole": "https://images.unsplash.com/photo-1600891964092-4316c288032e?w=300&h=200&fit=crop",
+  "Cerveza Artesanal": "https://images.unsplash.com/photo-1535958636474-b021ee887b13?w=300&h=200&fit=crop",
+  "Tiramisú": "https://images.unsplash.com/photo-1571877227200-a0d98ea607e9?w=300&h=200&fit=crop",
+};
 
 function SalesContent() {
   const searchParams = useSearchParams();
   const tableNumber = searchParams.get("table") || "4";
 
+  const [categories, setCategories] = useState<string[]>(["Todos"]);
+  const [products, setProducts] = useState<ProductRow[]>([]);
+  const [staff, setStaff] = useState<Database["public"]["Tables"]["staff"]["Row"][]>([]);
   const [selectedCategory, setSelectedCategory] = useState("Todos");
   const [searchQuery, setSearchQuery] = useState("");
-  const [orderItems, setOrderItems] = useState<ItemOrden[]>([
-    { product: products[1], quantity: 1, notes: "Sin cebolla" },
-    { product: products[2], quantity: 2 },
-  ]);
+  const [orderItems, setOrderItems] = useState<ItemOrden[]>([]);
   const [electronicInvoice, setElectronicInvoice] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    Promise.all([fetchProducts(), fetchCategories(), fetchStaff()])
+      .then(([prods, cats, stf]) => {
+        setProducts(prods);
+        setCategories(["Todos", ...cats.map((c) => c.name)]);
+        setStaff(stf);
+      })
+      .finally(() => setLoading(false));
+  }, []);
 
   const filteredProducts = products.filter((product) => {
     const matchesCategory =
-      selectedCategory === "Todos" || product.category === selectedCategory;
+      selectedCategory === "Todos" || product.categories?.name === selectedCategory;
     const matchesSearch = product.name
       .toLowerCase()
       .includes(searchQuery.toLowerCase());
     return matchesCategory && matchesSearch;
   });
 
-  const addToOrder = (product: Producto) => {
+  const addToOrder = (product: ProductRow) => {
     const existingItem = orderItems.find(
-      (item) => item.product.id === product.id,
+      (item) => item.product.id === product.id
     );
     if (existingItem) {
       setOrderItems(
         orderItems.map((item) =>
           item.product.id === product.id
             ? { ...item, quantity: item.quantity + 1 }
-            : item,
-        ),
+            : item
+        )
       );
     } else {
       setOrderItems([...orderItems, { product, quantity: 1 }]);
     }
   };
 
-  const updateQuantity = (productId: number, delta: number) => {
+  const updateQuantity = (productId: string, delta: number) => {
     setOrderItems(
       orderItems
         .map((item) =>
           item.product.id === productId
             ? { ...item, quantity: Math.max(0, item.quantity + delta) }
-            : item,
+            : item
         )
-        .filter((item) => item.quantity > 0),
+        .filter((item) => item.quantity > 0)
     );
+  };
+
+  const handleSave = async () => {
+    if (orderItems.length === 0) return;
+    setSaving(true);
+    try {
+      const waiter = staff.find((s) => s.role === "mesero");
+      await createOrder({
+        order_number: `#${Date.now().toString().slice(-5)}`,
+        type: "mesa",
+        waiter_id: waiter?.id ?? null,
+        waiter_name: waiter?.name ?? null,
+        items: orderItems.map((item) => ({
+          product_id: item.product.id,
+          product_name: item.product.name,
+          quantity: item.quantity,
+          unit_price: item.product.price,
+          notes: item.notes,
+        })),
+      });
+      setOrderItems([]);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const subtotal = orderItems.reduce(
     (sum, item) => sum + item.product.price * item.quantity,
-    0,
+    0
   );
   const iva = subtotal * 0.12;
   const total = subtotal + iva;
 
+  if (loading) {
+    return (
+      <div className="flex h-[calc(100vh-4rem)] items-center justify-center">
+        Cargando...
+      </div>
+    );
+  }
+
   return (
     <div className="flex h-[calc(100vh-4rem)]">
-      {/* Contenido Principal - Cuadrícula de Productos */}
       <div className="flex-1 p-6 overflow-auto">
-        {/* Búsqueda */}
         <div className="relative mb-6">
           <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <Input
@@ -169,7 +146,6 @@ function SalesContent() {
           />
         </div>
 
-        {/* Pestañas de Categoría */}
         <div className="flex gap-2 mb-6">
           {categories.map((category) => (
             <button
@@ -179,7 +155,7 @@ function SalesContent() {
                 "px-4 py-2 rounded-full text-sm font-medium transition-colors",
                 selectedCategory === category
                   ? "bg-primary text-primary-foreground"
-                  : "bg-card text-foreground border border-border hover:bg-accent",
+                  : "bg-card text-foreground border border-border hover:bg-accent"
               )}
             >
               {category}
@@ -187,7 +163,6 @@ function SalesContent() {
           ))}
         </div>
 
-        {/* Cuadrícula de Productos */}
         <div className="grid grid-cols-4 gap-4">
           {filteredProducts.map((product) => (
             <div
@@ -195,9 +170,9 @@ function SalesContent() {
               className="bg-card rounded-lg overflow-hidden border border-border"
             >
               <div className="h-32 bg-muted relative">
-                {product.image ? (
+                {productImages[product.name] ? (
                   <Image
-                    src={product.image}
+                    src={productImages[product.name]}
                     alt={product.name}
                     fill
                     className="object-cover"
@@ -225,7 +200,7 @@ function SalesContent() {
                 <h3 className="font-medium text-sm mb-1">{product.name}</h3>
                 <div className="flex items-center justify-between">
                   <span className="text-primary font-bold">
-                    ${product.price.toFixed(2)}
+                    ${Number(product.price).toFixed(2)}
                   </span>
                   <Button
                     size="icon"
@@ -241,9 +216,7 @@ function SalesContent() {
         </div>
       </div>
 
-      {/* Barra Lateral Derecha - Orden */}
       <div className="w-80 border-l border-border bg-card flex flex-col">
-        {/* Encabezado de Orden */}
         <div className="p-4 border-b border-border">
           <div className="flex items-center justify-between">
             <h2 className="text-lg font-bold">Orden Actual</h2>
@@ -253,7 +226,6 @@ function SalesContent() {
           </div>
         </div>
 
-        {/* Artículos de la Orden */}
         <div className="flex-1 overflow-auto p-4">
           {orderItems.length === 0 ? (
             <div className="text-center text-muted-foreground py-8">
@@ -267,7 +239,9 @@ function SalesContent() {
                   className="flex items-start justify-between"
                 >
                   <div className="flex-1">
-                    <h4 className="font-medium text-sm">{item.product.name}</h4>
+                    <h4 className="font-medium text-sm">
+                      {item.product.name}
+                    </h4>
                     {item.notes && (
                       <p className="text-xs text-muted-foreground">
                         {item.notes}
@@ -300,7 +274,6 @@ function SalesContent() {
           )}
         </div>
 
-        {/* Resumen de la Orden */}
         <div className="border-t border-border p-4 space-y-3">
           <div className="flex justify-between text-sm">
             <span className="text-muted-foreground">Subtotal</span>
@@ -324,9 +297,14 @@ function SalesContent() {
           </div>
 
           <div className="grid grid-cols-2 gap-2">
-            <Button variant="outline" className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              className="flex items-center gap-2"
+              disabled={saving || orderItems.length === 0}
+              onClick={handleSave}
+            >
               <Save className="h-4 w-4" />
-              Guardar
+              {saving ? "Guardando..." : "Guardar"}
             </Button>
             <Button className="flex items-center gap-2 bg-primary hover:bg-primary/90">
               <CreditCard className="h-4 w-4" />

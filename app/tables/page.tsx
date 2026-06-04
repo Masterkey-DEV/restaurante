@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import {
   Users,
   Clock,
@@ -12,38 +12,25 @@ import {
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
+import { fetchTables } from "@/lib/api";
+import type { Database } from "@/lib/database.types";
 
+type TableRow = Database["public"]["Tables"]["tables"]["Row"] & {
+  zones?: { name: string } | null;
+};
 type TableStatus = "libre" | "ocupada" | "reservada" | "cobro";
 
-interface Mesa {
-  id: number;
+interface MesaView {
+  id: string;
   number: number;
   capacity: number;
   status: TableStatus;
   time?: string;
   waiter?: string;
+  zone: string;
 }
 
 const zones = ["Salón Principal", "Terraza", "Barra"];
-
-const initialTables: Mesa[] = [
-  { id: 1, number: 1, capacity: 4, status: "libre" },
-  {
-    id: 2,
-    number: 2,
-    capacity: 2,
-    status: "ocupada",
-    time: "45m",
-    waiter: "JP",
-  },
-  { id: 3, number: 3, capacity: 6, status: "reservada", time: "20:30" },
-  { id: 4, number: 4, capacity: 2, status: "libre" },
-  { id: 5, number: 5, capacity: 4, status: "cobro", waiter: "MR" },
-  { id: 6, number: 6, capacity: 4, status: "libre" },
-  { id: 7, number: 7, capacity: 4, status: "libre" },
-  { id: 8, number: 8, capacity: 4, status: "libre" },
-  { id: 9, number: 9, capacity: 4, status: "ocupada" },
-];
 
 const statusConfig: Record<
   TableStatus,
@@ -75,16 +62,58 @@ const statusConfig: Record<
   },
 };
 
+function toMesaView(t: TableRow): MesaView {
+  const status = t.status as TableStatus;
+  let time: string | undefined;
+  if (t.session_started_at) {
+    const elapsed = Math.floor(
+      (Date.now() - new Date(t.session_started_at).getTime()) / 60000
+    );
+    time = `${elapsed}m`;
+  }
+  return {
+    id: t.id,
+    number: t.number,
+    capacity: t.capacity,
+    status,
+    time,
+    waiter: t.current_waiter ?? undefined,
+    zone: t.zones?.name ?? "",
+  };
+}
+
 export default function TablesPage() {
   const [selectedZone, setSelectedZone] = useState("Salón Principal");
-  const [tables] = useState<Mesa[]>(initialTables);
-  const [selectedTable, setSelectedTable] = useState<Mesa | null>(tables[3]);
+  const [tables, setTables] = useState<MesaView[]>([]);
+  const [selectedTable, setSelectedTable] = useState<MesaView | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    fetchTables()
+      .then((data) => {
+        const mapped = data.map(toMesaView);
+        setTables(mapped);
+        setSelectedTable(mapped[3] ?? null);
+      })
+      .finally(() => setLoading(false));
+  }, []);
+
+  const filteredTables =
+    selectedZone === "Todas"
+      ? tables
+      : tables.filter((t) => t.zone === selectedZone);
+
+  if (loading) {
+    return (
+      <div className="flex h-[calc(100vh-4rem)] items-center justify-center">
+        Cargando...
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-[calc(100vh-4rem)]">
-      {/* Contenido Principal */}
       <div className="flex-1 p-6 overflow-auto">
-        {/* Pestañas de Zonas y Leyenda */}
         <div className="flex items-center justify-between mb-6">
           <div className="flex gap-2">
             {zones.map((zone) => (
@@ -95,14 +124,13 @@ export default function TablesPage() {
                   "px-4 py-2 rounded-full text-sm font-medium transition-colors",
                   selectedZone === zone
                     ? "bg-primary text-primary-foreground"
-                    : "bg-card text-foreground border border-border hover:bg-accent",
+                    : "bg-card text-foreground border border-border hover:bg-accent"
                 )}
               >
                 {zone}
               </button>
             ))}
           </div>
-
           <div className="flex items-center gap-6">
             {Object.entries(statusConfig).map(([key, config]) => (
               <div key={key} className="flex items-center gap-2">
@@ -115,9 +143,8 @@ export default function TablesPage() {
           </div>
         </div>
 
-        {/* Cuadrícula de Mesas */}
         <div className="grid grid-cols-6 gap-4">
-          {tables.map((table) => {
+          {filteredTables.map((table) => {
             const config = statusConfig[table.status];
             const isSelected = selectedTable?.id === table.id;
             return (
@@ -131,10 +158,9 @@ export default function TablesPage() {
                   isSelected
                     ? "border-primary ring-2 ring-primary/20"
                     : "border-transparent",
-                  "hover:shadow-md",
+                  "hover:shadow-md"
                 )}
               >
-                {/* Capacidad */}
                 <div className="flex items-center justify-between text-xs opacity-80">
                   <div className="flex items-center gap-1">
                     <Users className="h-3 w-3" />
@@ -147,12 +173,10 @@ export default function TablesPage() {
                   )}
                 </div>
 
-                {/* Número de Mesa */}
                 <div className="flex-1 flex items-center justify-center">
                   <span className="text-4xl font-bold">{table.number}</span>
                 </div>
 
-                {/* Status/Time */}
                 <div className="text-xs text-center">
                   {table.time ? (
                     <div className="flex items-center justify-center gap-1">
@@ -168,7 +192,6 @@ export default function TablesPage() {
                   ) : null}
                 </div>
 
-                {/* Indicador de Selección */}
                 {isSelected && (
                   <div className="absolute -top-2 -right-2 w-6 h-6 bg-primary rounded-full flex items-center justify-center">
                     <Check className="h-4 w-4 text-primary-foreground" />
@@ -180,7 +203,6 @@ export default function TablesPage() {
         </div>
       </div>
 
-      {/* Barra Lateral Derecha */}
       <div className="w-80 border-l border-border bg-card p-6 flex flex-col">
         {selectedTable ? (
           <>
@@ -193,7 +215,7 @@ export default function TablesPage() {
                   className={cn(
                     "px-3 py-1 rounded text-sm font-medium",
                     statusConfig[selectedTable.status].bgColor,
-                    statusConfig[selectedTable.status].textColor,
+                    statusConfig[selectedTable.status].textColor
                   )}
                 >
                   {statusConfig[selectedTable.status].label}
