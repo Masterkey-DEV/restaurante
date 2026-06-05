@@ -50,9 +50,32 @@ export interface OrderItem {
   products: { name: string }
 }
 
+export interface Reservation {
+  id: string
+  table_id: string
+  customer_name: string
+  customer_phone?: string
+  reservation_date: string
+  reservation_time: string
+  guest_count: number
+  status: 'Pendiente' | 'Confirmada' | 'Cancelada' | 'Completada'
+  notes?: string
+  created_by?: string
+  created_at: string
+  tables?: { table_number: number; capacity: number }
+}
+
+export interface OrderTable {
+  id: string
+  order_id: string
+  table_id: string
+  tables?: { table_number: number }
+}
+
 export interface Order {
   id: string
   table_id?: string
+  table_ids?: string[]
   user_id: string
   status: string
   subtotal: number
@@ -60,7 +83,9 @@ export interface Order {
   iva: number
   total: number
   notes?: string
+  items?: { product_id: string; quantity: number; unit_price: number; notes?: string; discount?: number }[]
   tables?: { table_number: number }
+  order_tables?: OrderTable[]
   order_items: OrderItem[]
   created_at: string
 }
@@ -77,4 +102,71 @@ export const STATUS_REVERSE: Record<OrderStatus, string> = {
   pendiente: 'EN_COLA_COCINA',
   preparacion: 'EN_PREPARACION',
   listo: 'LISTO',
+}
+
+export interface AppUser {
+  id: string
+  email: string
+  name: string
+  role: 'gerente' | 'cajero' | 'cocinero'
+  active: boolean
+  created_at: string
+}
+
+export interface RestaurantConfig {
+  id?: string
+  business_name: string
+  nit: string
+  address: string
+  phone: string
+  iva_percentage: number
+  suggested_tip: number
+  invoice_prefix: string
+  resolution_number: string
+  resolution_start: string
+  resolution_end: string
+  resolution_date: string | null
+  technical_key: string
+  cufe_test_mode: boolean
+}
+
+export interface RecipeIngredient {
+  id: string
+  product_id: string
+  inventory_id: string
+  quantity: number
+  unit_of_measure: string
+  products?: { name: string; code: string }
+  inventory?: { id: string; stock_current: number; unit_of_measure: string; products?: { name: string } }
+}
+
+export interface DashboardData {
+  totalSales: number
+  orderCount: number
+  totalExpenses: number
+  totalManualIncome: number
+  freeTables: number
+  occupiedTables: number
+  totalTables: number
+  lowStock: any[]
+  pendingInvoices: any[]
+  from: string
+  to: string
+}
+
+export interface CashRegisterRecord {
+  id: string
+  user_id: string
+  opened_at: string
+  closed_at: string | null
+  initial_amount: number
+  total_sales: number
+  total_manual_expenses: number
+  total_manual_income: number
+  expected_cash: number
+  counted_cash: number | null
+  difference: number | null
+  observations: string | null
+  status: string
+  created_at: string
 }

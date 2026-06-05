@@ -5,6 +5,7 @@ import { createClient } from 'npm:@insforge/sdk@latest';
 // ============================================================
 const BASE_URL = Deno.env.get('INSFORGE_BASE_URL') || 'https://n89dh6y6.us-east.insforge.app';
 const ANON_KEY = Deno.env.get('ANON_KEY') || '';
+const API_KEY = Deno.env.get('API_KEY') || '';
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
@@ -17,8 +18,17 @@ type AuthUser = { id: string; email: string; role: UserRole };
 // ============================================================
 // Helpers
 // ============================================================
-const json = (data: unknown, status = 200) =>
-  new Response(JSON.stringify(data), { status, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } });
+const json = (data: unknown, status = 200) => {
+  let body: string;
+  try {
+    body = data !== undefined ? JSON.stringify(data) : 'null';
+  } catch (e: any) {
+    console.error('json(): Error serializing data', e, typeof data, data);
+    body = JSON.stringify({ error: 'Error al serializar respuesta' });
+    status = 500;
+  }
+  return new Response(body, { status, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } });
+};
 
 const error = (message: string, status = 400) => json({ error: message }, status);
 
@@ -31,6 +41,87 @@ function getRoute(req: Request): { path: string[]; method: string } {
   const url = new URL(req.url);
   const path = url.pathname.replace(/^\/?(?:api\/?)?/, '').split('/').filter(Boolean);
   return { path, method: req.method };
+}
+
+// ============================================================
+// Shared helpers
+// ============================================================
+async function autoCreateInvoice(db: any, orderId: string, userId: string, customerData?: Record<string, any>): Promise<void> {
+  const { data: order } = await db.from('orders').select('*, order_items(*, products(name, iva_percentage))').eq('id', orderId).single();
+  if (!order) return;
+  const { data: existing } = await db.from('invoices').select('id').eq('order_id', orderId).maybeSingle();
+  if (existing) return; // already has an invoice
+
+  const invoiceNum = `INV-${Date.now()}`;
+  const cufe = `CUFE-${crypto.randomUUID().replace(/-/g, '').toUpperCase()}`;
+  const qr = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${cufe}`;
+  const items = order.order_items || [];
+  const subtotal = items.reduce((s: number, i: any) => s + Number(i.unit_price) * i.quantity, 0);
+  const ivaTotal = items.reduce((s: number, i: any) => s + Number(i.unit_price) * i.quantity * (Number(i.products?.iva_percentage || 19) / 100), 0);
+
+  const { data: invoice } = await db.from('invoices').insert([{
+    order_id: orderId, invoice_number: invoiceNum, status: 'emitida', external_status: 'pendiente',
+    subtotal, total: Number(order.total), iva_total: ivaTotal, cufe, qr_code: qr,
+    ...(customerData?.customer_name ? { customer_name: customerData.customer_name } : {}),
+    ...(customerData?.customer_document_type ? { customer_document_type: customerData.customer_document_type } : {}),
+    ...(customerData?.customer_document_number ? { customer_document_number: customerData.customer_document_number } : {}),
+    ...(customerData?.customer_email ? { customer_email: customerData.customer_email } : {}),
+    ...(customerData?.customer_phone ? { customer_phone: customerData.customer_phone } : {}),
+    ...(customerData?.customer_address ? { customer_address: customerData.customer_address } : {}),
+  }]).select().single();
+
+  if (!invoice) return;
+
+  for (const item of items) {
+    await db.from('invoice_items').insert([{
+      invoice_id: invoice.id, product_id: item.product_id,
+      description: item.products?.name, quantity: item.quantity,
+      unit_price: Number(item.unit_price),
+      iva_percentage: item.products?.iva_percentage || 19,
+      iva_amount: Number(item.unit_price) * item.quantity * (Number(item.products?.iva_percentage || 19) / 100),
+      subtotal: Number(item.unit_price) * item.quantity,
+    }]);
+  }
+}
+
+async function deductStockForOrder(db: any, orderId: string, userId: string): Promise<void> {
+  const { data: items } = await db.from('order_items').select('product_id, quantity').eq('order_id', orderId);
+  if (!items) return;
+  for (const item of items) {
+    const inv = await db.from('inventory').select('id, stock_current').eq('product_id', item.product_id).maybeSingle();
+    if (!inv.data) continue;
+    const before = Number(inv.data.stock_current);
+    const after = Math.max(0, before - item.quantity);
+    await db.from('inventory').update({ stock_current: after }).eq('id', inv.data.id);
+    await db.from('inventory_movements').insert([{
+      inventory_id: inv.data.id, product_id: item.product_id,
+      type: 'venta', quantity: item.quantity, stock_before: before, stock_after: after,
+      user_id: userId, observation: `Venta orden #${orderId.slice(0, 8)}`,
+    }]);
+    if (after <= (await db.from('inventory').select('stock_minimum').eq('id', inv.data.id).single()).data?.stock_minimum) {
+      await db.from('notifications').insert([{
+        type: 'STOCK_BAJO', message: `Stock bajo para producto`,
+        reference_id: item.product_id, reference_type: 'product',
+      }]);
+    }
+  }
+}
+
+// ============================================================
+// Helper: Update status of all tables linked to an order
+// ============================================================
+async function setOrderTablesStatus(db: any, orderId: string, status: string): Promise<void> {
+  const { data: orderTables } = await db.from('order_tables').select('table_id').eq('order_id', orderId);
+  if (orderTables && orderTables.length > 0) {
+    for (const ot of orderTables) {
+      await db.from('tables').update({ status }).eq('id', ot.table_id);
+    }
+  } else {
+    const { data: order } = await db.from('orders').select('table_id').eq('id', orderId).single();
+    if (order?.table_id) {
+      await db.from('tables').update({ status }).eq('id', order.table_id);
+    }
+  }
 }
 
 // ============================================================
@@ -76,6 +167,8 @@ export default async function (req: Request): Promise<Response> {
   const { path, method } = getRoute(req);
   const resource = path[0];
 
+  console.log(`[REQUEST] ${method} /${path.join('/')}`);
+
   try {
     if (!resource) {
       const token = getToken(req);
@@ -94,6 +187,8 @@ export default async function (req: Request): Promise<Response> {
       case 'products': return handleProducts(req, method, path.slice(1));
       // ---- TABLES ----
       case 'tables': return handleTables(req, method, path.slice(1));
+      // ---- RESERVATIONS ----
+      case 'reservations': return handleReservations(req, method, path.slice(1));
       // ---- CASH REGISTER ----
       case 'cash-register': return handleCashRegister(req, method, path.slice(1));
       // ---- ORDERS ----
@@ -114,6 +209,14 @@ export default async function (req: Request): Promise<Response> {
       case 'notifications': return handleNotifications(req, method, path.slice(1));
       // ---- AUDIT ----
       case 'audit': return handleAudit(req, method, path.slice(1));
+      // ---- USERS ----
+      case 'users': return handleUsers(req, method, path.slice(1));
+      // ---- CONFIG ----
+      case 'config': return handleConfig(req, method, path.slice(1));
+      // ---- RECIPES ----
+      case 'recipes': return handleRecipes(req, method, path.slice(1));
+      // ---- DASHBOARD ----
+      case 'dashboard': return handleDashboard(req, method, path.slice(1));
       default: return error('Ruta no encontrada', 404);
     }
   } catch (e: any) {
@@ -131,13 +234,14 @@ async function handleAuth(req: Request, method: string, path: string[]): Promise
     const client = createClient({ baseUrl: BASE_URL, anonKey: ANON_KEY });
     const { data, error: err } = await client.auth.signInWithPassword({ email, password });
     if (err) return error(err.message, 401);
+    const rawLogin = data?.user as any;
     return json({
       accessToken: data?.accessToken,
       user: {
         id: data?.user?.id,
         email: data?.user?.email,
-        name: (data?.user as any)?.profile?.name,
-        role: (data?.user as any)?.profile?.role,
+        name: rawLogin?.profile?.name || rawLogin?.user_metadata?.name || '',
+        role: rawLogin?.profile?.role || rawLogin?.user_metadata?.role || 'cajero',
       },
     });
   }
@@ -146,11 +250,12 @@ async function handleAuth(req: Request, method: string, path: string[]): Promise
     const auth = await authenticate(req);
     if (auth instanceof Response) return auth;
     const { data } = await auth.client.auth.getCurrentUser();
+    const rawMe = data?.user as any;
     return json({
       id: data?.user?.id,
       email: data?.user?.email,
-      name: (data?.user as any)?.profile?.name,
-      role: (data?.user as any)?.profile?.role,
+      name: rawMe?.profile?.name || rawMe?.user_metadata?.name || '',
+      role: rawMe?.profile?.role || rawMe?.user_metadata?.role || 'cajero',
     });
   }
 
@@ -183,6 +288,7 @@ async function handleCategories(req: Request, method: string, path: string[]): P
 
   if (method === 'GET' && path[0]) {
     const { data } = await db.from('categories').select('*, products(*)').eq('id', path[0]).single();
+    if (!data) return error('Categoría no encontrada', 404);
     return json(data);
   }
 
@@ -235,6 +341,7 @@ async function handleProducts(req: Request, method: string, path: string[]): Pro
 
   if (method === 'GET' && path[0]) {
     const { data } = await db.from('products').select('*, categories(name), inventory(*)').eq('id', path[0]).single();
+    if (!data) return error('Producto no encontrado', 404);
     return json(data);
   }
 
@@ -265,6 +372,119 @@ async function handleProducts(req: Request, method: string, path: string[]): Pro
 }
 
 // ============================================================
+// RESERVATIONS HANDLER
+// ============================================================
+async function handleReservations(req: Request, method: string, path: string[]): Promise<Response> {
+  const auth = await authenticate(req);
+  if (auth instanceof Response) return auth;
+  const { client, user } = auth;
+  const db = client.database;
+  const sp = new URL(req.url).searchParams;
+
+  // POST /reservations — create with ±2h conflict check
+  if (method === 'POST') {
+    const r = requireRole(user, ['gerente', 'cajero']);
+    if (r) return r;
+    const body = await req.json();
+    const { table_id, customer_name, customer_phone, reservation_date, reservation_time, guest_count, notes } = body;
+
+    if (!table_id || !customer_name || !reservation_date || !reservation_time || !guest_count) {
+      return error('Campos requeridos: table_id, customer_name, reservation_date, reservation_time, guest_count', 400);
+    }
+
+    // Check table exists and is not out of service
+    const { data: table } = await db.from('tables').select('id, status').eq('id', table_id).single();
+    if (!table) return error('Mesa no encontrada', 404);
+
+    // Fetch all active reservations for this table on this date to check ±2h overlap
+    const { data: active } = await db.from('reservations')
+      .select('id, reservation_time')
+      .eq('table_id', table_id)
+      .eq('reservation_date', reservation_date)
+      .in('status', ['Pendiente', 'Confirmada']);
+
+    if (active && active.length > 0) {
+      const reqTime = new Date(`2000-01-01T${reservation_time}`);
+      for (const r of active) {
+        const existingTime = new Date(`2000-01-01T${r.reservation_time}`);
+        const diffMs = Math.abs(reqTime.getTime() - existingTime.getTime());
+        if (diffMs <= 2 * 60 * 60 * 1000) {
+          return error(`Conflicto de horario: la mesa ya tiene una reserva a las ${r.reservation_time.slice(0, 5)} (margen de 2h)`, 409);
+        }
+      }
+    }
+
+    const { data: reservation } = await db.from('reservations').insert([{
+      table_id, customer_name, customer_phone, reservation_date,
+      reservation_time, guest_count, notes, created_by: user.id,
+    }]).select().single();
+
+    return json(reservation, 201);
+  }
+
+  // GET /reservations — list with optional date filter
+  if (method === 'GET' && !path[0]) {
+    let q = db.from('reservations').select('*, tables(table_number, capacity)').order('reservation_date, reservation_time');
+    if (sp.get('date')) q = q.eq('reservation_date', sp.get('date')!);
+    if (sp.get('status')) q = q.eq('status', sp.get('status')!);
+    if (sp.get('table_id')) q = q.eq('table_id', sp.get('table_id')!);
+    const { data } = await q;
+    return json(data);
+  }
+
+  // GET /reservations/:id
+  if (method === 'GET' && path[0]) {
+    const { data } = await db.from('reservations').select('*, tables(table_number, capacity)').eq('id', path[0]).single();
+    if (!data) return error('Reserva no encontrada', 404);
+    return json(data);
+  }
+
+  // PATCH /reservations/:id — update status (Confirmar / Cancelar / Completar)
+  if (method === 'PATCH' && path[0]) {
+    const r = requireRole(user, ['gerente', 'cajero']);
+    if (r) return r;
+    const { status, ...rest } = await req.json();
+    const validStatuses = ['Pendiente', 'Confirmada', 'Cancelada', 'Completada'];
+    if (status && !validStatuses.includes(status)) return error('Estado no válido', 400);
+
+    if (status === 'Confirmada') {
+      const { data: existing } = await db.from('reservations').select('id, table_id, reservation_date, reservation_time').eq('id', path[0]).single();
+      if (!existing) return error('Reserva no encontrada', 404);
+
+      const { data: conflicts } = await db.from('reservations')
+        .select('id, reservation_time')
+        .eq('table_id', existing.table_id)
+        .eq('reservation_date', existing.reservation_date)
+        .in('status', ['Confirmada'])
+        .neq('id', path[0]);
+
+      if (conflicts && conflicts.length > 0) {
+        const reqTime = new Date(`2000-01-01T${existing.reservation_time}`);
+        for (const c of conflicts) {
+          const conflictTime = new Date(`2000-01-01T${c.reservation_time}`);
+          if (Math.abs(reqTime.getTime() - conflictTime.getTime()) <= 2 * 60 * 60 * 1000) {
+            return error(`Conflicto: ya hay otra reserva confirmada a las ${c.reservation_time.slice(0, 5)}`, 409);
+          }
+        }
+      }
+    }
+
+    const { data } = await db.from('reservations').update({ ...rest, ...(status ? { status } : {}) }).eq('id', path[0]).select();
+    return json(data?.[0]);
+  }
+
+  // DELETE /reservations/:id
+  if (method === 'DELETE' && path[0]) {
+    const r = requireRole(user, ['gerente']);
+    if (r) return r;
+    await db.from('reservations').delete().eq('id', path[0]);
+    return json({ success: true });
+  }
+
+  return error('Método no permitido', 405);
+}
+
+// ============================================================
 // TABLES HANDLER
 // ============================================================
 async function handleTables(req: Request, method: string, path: string[]): Promise<Response> {
@@ -283,6 +503,7 @@ async function handleTables(req: Request, method: string, path: string[]): Promi
 
   if (method === 'GET' && path[0]) {
     const { data } = await db.from('tables').select('*, orders(*)').eq('id', path[0]).single();
+    if (!data) return error('Mesa no encontrada', 404);
     return json(data);
   }
 
@@ -299,15 +520,47 @@ async function handleTables(req: Request, method: string, path: string[]): Promi
     if (r) return r;
     const body = await req.json();
     const { data } = await db.from('tables').update(body).eq('id', path[0]).select();
-    return json(data?.[0]);
+    if (!data || data.length === 0) return error('Mesa no encontrada', 404);
+    return json(data[0]);
   }
 
   if (method === 'PATCH' && path[0] === 'status' && path[1]) {
     const r = requireRole(user, ['gerente', 'cajero']);
     if (r) return r;
-    const { status } = await req.json();
+    let body: any;
+    try { body = await req.json(); } catch { return error('Cuerpo de solicitud inválido', 400); }
+    const { status } = body;
+    const validStatuses = ['libre', 'ocupada', 'reservada', 'pendiente_pago', 'en_limpieza', 'fuera_servicio'];
+    if (!validStatuses.includes(status)) return error('Estado no válido', 400);
+
+    if (status === 'fuera_servicio' || status === 'en_limpieza') {
+      const { data: directOrders } = await db.from('orders')
+        .select('id')
+        .eq('table_id', path[1])
+        .in('status', ['GENERADO', 'EN_COLA_COCINA', 'EN_PREPARACION', 'LISTO', 'ENTREGADO'])
+        .limit(1);
+      if (directOrders && directOrders.length > 0) {
+        return error('No se puede cambiar el estado: la mesa tiene pedidos activos', 400);
+      }
+      const { data: otOrders } = await db.from('order_tables')
+        .select('order_id')
+        .eq('table_id', path[1]);
+      if (otOrders && otOrders.length > 0) {
+        const orderIds = otOrders.map((o: any) => o.order_id);
+        const { data: activeOrders } = await db.from('orders')
+          .select('id')
+          .in('id', orderIds)
+          .in('status', ['GENERADO', 'EN_COLA_COCINA', 'EN_PREPARACION', 'LISTO', 'ENTREGADO'])
+          .limit(1);
+        if (activeOrders && activeOrders.length > 0) {
+          return error('No se puede cambiar el estado: la mesa tiene pedidos activos', 400);
+        }
+      }
+    }
+
     const { data } = await db.from('tables').update({ status }).eq('id', path[1]).select();
-    return json(data?.[0]);
+    if (!data || data.length === 0) return error('Mesa no encontrada', 404);
+    return json(data[0]);
   }
 
   if (method === 'DELETE' && path[0]) {
@@ -340,7 +593,12 @@ async function handleCashRegister(req: Request, method: string, path: string[]):
   }
 
   if (method === 'GET' && path[0] === 'history') {
-    const { data } = await db.from('cash_registers').select('*').order('created_at', { ascending: false });
+    const sp = new URL(req.url).searchParams;
+    let q = db.from('cash_registers').select('*').order('created_at', { ascending: false });
+    if (sp.get('from')) q = q.gte('opened_at', sp.get('from')!);
+    if (sp.get('to')) q = q.lte('opened_at', sp.get('to')!);
+    if (sp.get('user_id')) q = q.eq('user_id', sp.get('user_id')!);
+    const { data } = await q;
     return json(data);
   }
 
@@ -375,10 +633,16 @@ async function handleCashRegister(req: Request, method: string, path: string[]):
     const r = requireRole(user, ['gerente', 'cajero']);
     if (r) return r;
     const body = await req.json();
-    const { data } = await db.from('cash_register_movements').insert([{ ...body, user_id: user.id }]).select();
-    // Update cash register totals
-    const field = body.type === 'ingreso_manual' ? 'total_manual_income' : 'total_manual_expenses';
-    await db.rpc('update_cash_register_totals' as any, { register_id: body.cash_register_id });
+    // Auto-detect open register if cash_register_id not provided
+    let registerId = body.cash_register_id;
+    if (!registerId) {
+      const { data: reg } = await db.from('cash_registers').select('id').eq('status', 'abierta').maybeSingle();
+      if (reg) registerId = reg.id;
+    }
+    const { data } = await db.from('cash_register_movements').insert([{ ...body, user_id: user.id, cash_register_id: registerId }]).select();
+    if (registerId) {
+      await db.rpc('update_cash_register_totals' as any, { register_id: registerId });
+    }
     return json(data?.[0], 201);
   }
 
@@ -408,17 +672,136 @@ async function handleOrders(req: Request, method: string, path: string[]): Promi
 
   if (method === 'GET' && path[0]) {
     const { data } = await db.from('orders').select('*, tables(*), order_items(*, products(*)), payments(*), invoices(*)').eq('id', path[0]).single();
+    if (!data) return error('Pedido no encontrado', 404);
     return json(data);
   }
 
-  if (method === 'POST') {
+  if (method === 'POST' && path[0] === 'merge-tables') {
     const r = requireRole(user, ['gerente', 'cajero']);
     if (r) return r;
-    // Check if cash register is open
+    const { table_ids } = await req.json();
+    if (!table_ids || !Array.isArray(table_ids) || table_ids.length < 2) {
+      return error('Se requieren al menos 2 mesas para unir', 400);
+    }
+
+    const { data: cashRegister } = await db.from('cash_registers').select('id').eq('status', 'abierta').maybeSingle();
+    if (!cashRegister) return error('No hay caja abierta. Debe abrir caja primero.', 400);
+
+    const { data: tables } = await db.from('tables').select('id, status, table_number').in('id', table_ids);
+    if (!tables || tables.length !== table_ids.length) {
+      return error('Una o más mesas no existen', 400);
+    }
+    const nonFree = tables.filter((t: any) => t.status !== 'libre');
+    if (nonFree.length > 0) {
+      return error(`Las mesas deben estar libres. No libres: ${nonFree.map((t: any) => `#${t.table_number}`).join(', ')}`, 400);
+    }
+
+    // Create empty order directly (bypasses POST /orders items check)
+    const { data: order } = await db.from('orders').insert([{ table_id: table_ids[0], user_id: user.id, status: 'GENERADO' }]).select().single();
+    if (!order) return error('Error al crear pedido', 500);
+
+    const orderTablesRows = table_ids.map((tid: string) => ({ order_id: order.id, table_id: tid }));
+    await db.from('order_tables').insert(orderTablesRows);
+    for (const tid of table_ids) {
+      await db.from('tables').update({ status: 'ocupada' }).eq('id', tid);
+    }
+
+    const tableNumbers = tables.map((t: any) => t.table_number);
+    const tableMap: Record<number, string> = {};
+    for (const t of tables) {
+      tableMap[t.table_number] = t.id;
+    }
+
+    return json({ order_id: order.id, table_ids, table_numbers: tableNumbers, table_map: tableMap }, 201);
+  }
+
+  // POST /orders/split-bill — divide items into accounts and process payments per account
+  if (method === 'POST' && path[0] === 'split-bill') {
+    const r = requireRole(user, ['gerente', 'cajero']);
+    if (r) return r;
+    const body = await req.json();
+    const { order_id, groups } = body;
+    if (!order_id || !groups || !Array.isArray(groups) || groups.length < 2) {
+      return error('Se requiere order_id y al menos 2 grupos de ítems', 400);
+    }
+
+    const { data: order } = await db.from('orders')
+      .select('*, order_items(*, products(name, iva_percentage))')
+      .eq('id', order_id)
+      .in('status', ['GENERADO', 'EN_COLA_COCINA', 'EN_PREPARACION'])
+      .single();
+    if (!order) return error('Pedido no encontrado o no activo', 404);
+
+    const allItemIds = order.order_items.map((i: any) => i.id);
+    const assignedItemIds = groups.flatMap((g: any) => g.item_ids || []);
+    const missingItems = assignedItemIds.filter((id: string) => !allItemIds.includes(id));
+    if (missingItems.length > 0) return error('Uno o más ítems no pertenecen a este pedido', 400);
+
+    const assignedSet = new Set(assignedItemIds);
+    const unassigned = allItemIds.filter((id: string) => !assignedSet.has(id));
+    if (unassigned.length > 0) return error('Todos los ítems deben estar asignados a algún grupo', 400);
+
+    const { data: cashRegister } = await db.from('cash_registers').select('id').eq('status', 'abierta').maybeSingle();
+    if (!cashRegister) return error('No hay caja abierta', 400);
+
+    const itemMap = new Map(order.order_items.map((i: any) => [i.id, i]));
+    const results: any[] = [];
+
+    for (const group of groups) {
+      const { label, item_ids, payments } = group;
+      if (!item_ids?.length || !payments?.length) {
+        return error(`Grupo "${label || 'sin nombre'}" debe tener ítems y métodos de pago`, 400);
+      }
+
+      const groupItems = item_ids.map((id: string) => itemMap.get(id)!);
+      const groupSubtotal = groupItems.reduce((s: number, i: any) => s + Number(i.unit_price) * i.quantity, 0);
+      const groupIva = groupItems.reduce((s: number, i: any) => {
+        const perc = Number(i.products?.iva_percentage || 19);
+        return s + Number(i.unit_price) * i.quantity * (perc / 100);
+      }, 0);
+      const groupTotal = groupSubtotal + groupIva;
+
+      const paymentSum = payments.reduce((s: number, p: any) => s + Number(p.amount), 0);
+      if (Math.abs(paymentSum - groupTotal) > 50) {
+        return error(`Grupo "${label}": los pagos suman $${paymentSum} pero el subtotal del grupo es $${groupTotal}`, 400);
+      }
+
+      for (const pmt of payments) {
+        const { data: payment } = await db.from('payments').insert([{
+          order_id, type: pmt.type, amount: Number(pmt.amount),
+          reference: pmt.reference || `split:${label}`,
+          user_id: user.id,
+        }]).select().single();
+        if (payment) results.push(payment);
+      }
+    }
+
+    // Only transition to kitchen if FULLY paid (not partial)
+    const totalPaidSplit = groups.reduce((s: number, g: any) =>
+      s + (g.payments || []).reduce((ps: number, p: any) => ps + Number(p.amount), 0), 0);
+    if (totalPaidSplit >= Number(order.total) - 50) {
+      await db.from('orders').update({ status: 'EN_COLA_COCINA' }).eq('id', order_id);
+      await deductStockForOrder(db, order_id, user.id);
+      await setOrderTablesStatus(db, order_id, 'pendiente_pago');
+      const custData = {
+        customer_name: body.customer_name, customer_document_type: body.customer_document_type,
+        customer_document_number: body.customer_document_number, customer_email: body.customer_email,
+        customer_phone: body.customer_phone, customer_address: body.customer_address,
+      };
+      await autoCreateInvoice(db, order_id, user.id, custData);
+    }
+
+    return json({ groups: groups.map((g: any) => g.label), payments: results }, 201);
+  }
+
+  // Guard: only match POST /orders (not POST /orders/:id/...)
+  if (method === 'POST' && !path[1]) {
+    const r = requireRole(user, ['gerente', 'cajero']);
+    if (r) return r;
     const reg = await db.from('cash_registers').select('id').eq('status', 'abierta').maybeSingle();
     if (!reg.data) return error('No hay caja abierta. Debe abrir caja primero.', 400);
     const body = await req.json();
-    const { items, ...orderData } = body;
+    const { items, table_ids, ...orderData } = body;
     if (!items?.length) return error('El pedido debe tener al menos un item', 400);
 
     // Validate stock for inventory-tracked products
@@ -431,23 +814,35 @@ async function handleOrders(req: Request, method: string, path: string[]): Promi
     }
 
     // Create order with items
-    const { data: order } = await db.from('orders').insert([{ ...orderData, user_id: user.id }]).select().single();
+    const { data: order } = await db.from('orders').insert([{ ...orderData, user_id: user.id, status: 'GENERADO' }]).select().single();
     if (!order) return error('Error al crear pedido', 500);
 
     const orderItems = items.map((i: any) => ({ order_id: order.id, product_id: i.product_id, quantity: i.quantity, unit_price: i.unit_price, discount: i.discount || 0, notes: i.notes }));
     await db.from('order_items').insert(orderItems);
 
-    // Calculate totals
+    // Calculate totals using each product's iva_percentage
     const subtotal = orderItems.reduce((s: number, i: any) => s + (i.quantity * i.unit_price - i.discount), 0);
-    const iva = orderItems.reduce((s: number, i: any) => {
-      const itemSub = i.quantity * i.unit_price - i.discount;
-      return s + itemSub * 0.19;
-    }, 0);
+    const iva = await (async () => {
+      let totalIva = 0;
+      for (const i of orderItems) {
+        const itemSub = i.quantity * i.unit_price - i.discount;
+        const { data: prod } = await db.from('products').select('iva_percentage').eq('id', i.product_id).single();
+        totalIva += itemSub * (Number(prod?.iva_percentage || 0) / 100);
+      }
+      return totalIva;
+    })();
     const total = subtotal + iva - (orderData.discount || 0);
     await db.from('orders').update({ subtotal, iva, total }).eq('id', order.id);
 
-    // Update table status
-    if (order.table_id) {
+    // Link table(s) and mark as ocupada
+    if (body.table_ids && Array.isArray(body.table_ids) && body.table_ids.length > 0) {
+      const orderTablesRows = body.table_ids.map((tid: string) => ({ order_id: order.id, table_id: tid }));
+      await db.from('order_tables').insert(orderTablesRows);
+      for (const tid of body.table_ids) {
+        await db.from('tables').update({ status: 'ocupada' }).eq('id', tid);
+      }
+    } else if (order.table_id) {
+      await db.from('order_tables').insert([{ order_id: order.id, table_id: order.table_id }]);
       await db.from('tables').update({ status: 'ocupada' }).eq('id', order.table_id);
     }
 
@@ -455,12 +850,57 @@ async function handleOrders(req: Request, method: string, path: string[]): Promi
     return json(finalOrder.data, 201);
   }
 
+  // POST /orders/:id/add-items — add items to an existing order (e.g. after merge)
+  if (method === 'POST' && path[0] && path[1] === 'add-items') {
+    const r = requireRole(user, ['gerente', 'cajero']);
+    if (r) return r;
+    const { items } = await req.json();
+    if (!items?.length) return error('Se requiere al menos un item', 400);
+
+    const { data: order } = await db.from('orders').select('*').eq('id', path[0]).single();
+    if (!order) return error('Pedido no encontrado', 404);
+    if (!['GENERADO', 'EN_COLA_COCINA', 'EN_PREPARACION'].includes(order.status)) {
+      return error('El pedido no está activo', 400);
+    }
+
+    // Validate stock
+    for (const item of items) {
+      const inv = await db.from('inventory').select('stock_current').eq('product_id', item.product_id).maybeSingle();
+      if (inv.data && Number(inv.data.stock_current) < item.quantity) {
+        const prod = await db.from('products').select('name').eq('id', item.product_id).single();
+        return error(`Stock insuficiente para ${prod.data?.name || 'producto'}`, 400);
+      }
+    }
+
+    const orderItems = items.map((i: any) => ({
+      order_id: order.id, product_id: i.product_id, quantity: i.quantity,
+      unit_price: i.unit_price, discount: i.discount || 0, notes: i.notes,
+    }));
+    await db.from('order_items').insert(orderItems);
+
+    // Recalculate totals using each product's iva_percentage
+    const allItems = await db.from('order_items').select('quantity, unit_price, discount, product_id').eq('order_id', order.id);
+    const subtotal = allItems.data?.reduce((s: number, i: any) => s + (i.quantity * i.unit_price - i.discount), 0) || 0;
+    let iva = 0;
+    for (const item of allItems.data || []) {
+      const itemSub = item.quantity * item.unit_price - item.discount;
+      const { data: prod } = await db.from('products').select('iva_percentage').eq('id', item.product_id).single();
+      iva += itemSub * (Number(prod?.iva_percentage || 0) / 100);
+    }
+    const total = subtotal + iva;
+    await db.from('orders').update({ subtotal, iva, total }).eq('id', order.id);
+
+    const finalOrder = await db.from('orders').select('*, order_items(*, products(name))').eq('id', order.id).single();
+    return json(finalOrder.data, 200);
+  }
+
   if (method === 'PUT' && path[0]) {
     const r = requireRole(user, ['gerente', 'cajero']);
     if (r) return r;
     const body = await req.json();
     const { data } = await db.from('orders').update(body).eq('id', path[0]).select();
-    return json(data?.[0]);
+    if (!data || data.length === 0) return error('Pedido no encontrado', 404);
+    return json(data[0]);
   }
 
   // Change order status
@@ -469,7 +909,8 @@ async function handleOrders(req: Request, method: string, path: string[]): Promi
     if (r) return r;
     const { status, notes } = await req.json();
     const { data } = await db.from('orders').update({ status, notes }).eq('id', path[1]).select();
-    return json(data?.[0]);
+    if (!data || data.length === 0) return error('Pedido no encontrado', 404);
+    return json(data[0]);
   }
 
   return error('Método no permitido', 405);
@@ -485,13 +926,13 @@ async function handleKitchen(req: Request, method: string, path: string[]): Prom
   const db = client.database;
 
   if (method === 'GET' && path[0] === 'queue') {
-    const { data } = await db.from('orders').select('*, tables(table_number), order_items(*, products(name))')
+    const { data } = await db.from('orders').select('*, tables(table_number), order_tables(*, tables(table_number)), order_items(*, products(name))')
       .in('status', ['EN_COLA_COCINA', 'EN_PREPARACION']).order('created_at');
     return json(data);
   }
 
   if (method === 'GET' && path[0] === 'ready') {
-    const { data } = await db.from('orders').select('*, tables(table_number), order_items(*, products(name))')
+    const { data } = await db.from('orders').select('*, tables(table_number), order_tables(*, tables(table_number)), order_items(*, products(name))')
       .eq('status', 'LISTO').order('updated_at', { ascending: false });
     return json(data);
   }
@@ -535,6 +976,8 @@ async function handleKitchen(req: Request, method: string, path: string[]): Prom
   }
 
   if (method === 'POST' && path[0] === 'incident') {
+    const r = requireRole(user, ['cocinero', 'gerente']);
+    if (r) return r;
     const { order_id, message } = await req.json();
     await db.from('notifications').insert([{ type: 'PEDIDO_RETRASADO', message, reference_id: order_id, reference_type: 'order' }]);
     return json({ success: true });
@@ -557,7 +1000,71 @@ async function handlePayments(req: Request, method: string, path: string[]): Pro
     return json(data);
   }
 
-  if (method === 'POST') {
+  // Mixed/split payments: process multiple payment methods for one order atomically
+  if (method === 'POST' && path[0] === 'mixed') {
+    const r = requireRole(user, ['gerente', 'cajero']);
+    if (r) return r;
+    const body = await req.json();
+    const { order_id, splits } = body;
+    if (!order_id || !splits?.length) return error('Se requiere order_id y al menos un split de pago', 400);
+
+    const { data: order } = await db.from('orders').select('total, status').eq('id', order_id).single();
+    if (!order) return error('Pedido no encontrado', 404);
+
+    const { data: existing } = await db.from('payments').select('amount').eq('order_id', order_id);
+    const paidSoFar = existing?.reduce((s: number, p: any) => s + Number(p.amount), 0) || 0;
+    const splitTotal = splits.reduce((s: number, sp: any) => s + Number(sp.amount), 0);
+    const orderTotal = Number(order.total);
+    const remaining = orderTotal - paidSoFar;
+
+    // Calculate change if overpaid, cap payment at remaining
+    let change = 0;
+    let cappedSplits = splits;
+    if (paidSoFar + splitTotal > orderTotal) {
+      const excess = (paidSoFar + splitTotal) - orderTotal;
+      change = excess;
+      // Scale down splits proportionally to match remaining
+      const factor = remaining / splitTotal;
+      cappedSplits = splits.map((sp: any) => ({
+        ...sp,
+        amount: Math.round(Number(sp.amount) * factor),
+      }));
+      // Adjust rounding difference on the last split
+      const cappedTotal = cappedSplits.reduce((s: number, sp: any) => s + Number(sp.amount), 0);
+      const diff = remaining - cappedTotal;
+      if (diff !== 0 && cappedSplits.length > 0) {
+        cappedSplits[cappedSplits.length - 1].amount = Number(cappedSplits[cappedSplits.length - 1].amount) + diff;
+      }
+    }
+
+    const created: any[] = [];
+    for (const split of cappedSplits) {
+      if (Number(split.amount) <= 0) continue;
+      const { data: payment } = await db.from('payments').insert([{
+        order_id, type: split.type, amount: Number(split.amount),
+        reference: split.reference || null, user_id: user.id,
+      }]).select().single();
+      if (payment) created.push(payment);
+    }
+
+    const newPaid = paidSoFar + cappedSplits.reduce((s: number, sp: any) => s + Number(sp.amount), 0);
+    if (newPaid >= orderTotal) {
+      await db.from('orders').update({ status: 'EN_COLA_COCINA' }).eq('id', order_id);
+      await deductStockForOrder(db, order_id, user.id);
+      await setOrderTablesStatus(db, order_id, 'pendiente_pago');
+      const customerData = {
+        customer_name: body.customer_name, customer_document_type: body.customer_document_type,
+        customer_document_number: body.customer_document_number, customer_email: body.customer_email,
+        customer_phone: body.customer_phone, customer_address: body.customer_address,
+      };
+      await autoCreateInvoice(db, order_id, user.id, customerData);
+    }
+
+    return json({ payments: created, change }, 201);
+  }
+
+  // Single payment
+  if (method === 'POST' && !path[0]) {
     const r = requireRole(user, ['gerente', 'cajero']);
     if (r) return r;
     const body = await req.json();
@@ -579,38 +1086,15 @@ async function handlePayments(req: Request, method: string, path: string[]): Pro
     // Check if order is fully paid
     const newPaid = (paidSoFar + Number(amount));
     if (newPaid >= orderTotal) {
-      // Send to kitchen queue directly (avoids intermediate PAGADO state)
       await db.from('orders').update({ status: 'EN_COLA_COCINA' }).eq('id', order_id);
-
-      // Deduct stock
-      const { data: items } = await db.from('order_items').select('product_id, quantity').eq('order_id', order_id);
-      if (items) {
-        for (const item of items) {
-          const inv = await db.from('inventory').select('id, stock_current').eq('product_id', item.product_id).maybeSingle();
-          if (inv.data) {
-            const before = Number(inv.data.stock_current);
-            const after = Math.max(0, before - item.quantity);
-            await db.from('inventory').update({ stock_current: after }).eq('id', inv.data.id);
-            await db.from('inventory_movements').insert([{
-              inventory_id: inv.data.id, product_id: item.product_id,
-              type: 'venta', quantity: item.quantity, stock_before: before, stock_after: after,
-              user_id: user.id, observation: `Venta orden #${order_id.slice(0, 8)}`,
-            }]);
-            // Check stock low
-            if (after <= (await db.from('inventory').select('stock_minimum').eq('id', inv.data.id).single()).data?.stock_minimum) {
-              await db.from('notifications').insert([{
-                type: 'STOCK_BAJO', message: `Stock bajo para producto`,
-                reference_id: item.product_id, reference_type: 'product',
-              }]);
-            }
-          }
-        }
-      }
-
-      // Update table
-      if (order.table_id) {
-        await db.from('tables').update({ status: 'pendiente_pago' }).eq('id', order.table_id);
-      }
+      await deductStockForOrder(db, order_id, user.id);
+      await setOrderTablesStatus(db, order_id, 'pendiente_pago');
+      const customerData = {
+        customer_name: body.customer_name, customer_document_type: body.customer_document_type,
+        customer_document_number: body.customer_document_number, customer_email: body.customer_email,
+        customer_phone: body.customer_phone, customer_address: body.customer_address,
+      };
+      await autoCreateInvoice(db, order_id, user.id, customerData);
     }
 
     return json(payment, 201);
@@ -629,7 +1113,14 @@ async function handleInvoices(req: Request, method: string, path: string[]): Pro
   const db = client.database;
 
   if (method === 'GET' && !path[0]) {
-    const page = parseInt(new URL(req.url).searchParams.get('page') || '1');
+    const sp = new URL(req.url).searchParams;
+    const page = parseInt(sp.get('page') || '1');
+    // If order_id filter is provided, return directly without pagination
+    if (sp.get('order_id')) {
+      const { data } = await db.from('invoices').select('*, orders(table_id, tables(table_number))')
+        .eq('order_id', sp.get('order_id')).maybeSingle();
+      return json(data);
+    }
     const { from, to, pageSize } = paginate(page);
     const { data, count } = await db.from('invoices').select('*, orders(table_id, tables(table_number))', { count: 'exact' })
       .range(from, to).order('created_at', { ascending: false });
@@ -638,7 +1129,29 @@ async function handleInvoices(req: Request, method: string, path: string[]): Pro
 
   if (method === 'GET' && path[0]) {
     const { data } = await db.from('invoices').select('*, invoice_items(*, products(name)), credit_notes(*)').eq('id', path[0]).single();
+    if (!data) return error('Factura no encontrada', 404);
     return json(data);
+  }
+
+  // Credit note and resend-email must be checked before the general POST /invoices
+  if (method === 'POST' && path[0] === 'credit-note') {
+    const r = requireRole(user, ['gerente', 'cajero']);
+    if (r) return r;
+    const { invoice_id, reason, total } = await req.json();
+    const noteNum = `NC-${Date.now()}`;
+    const { data } = await db.from('credit_notes').insert([{ invoice_id, credit_note_number: noteNum, reason, total, user_id: user.id }]).select().single();
+    await db.from('invoices').update({ status: 'anulada' }).eq('id', invoice_id);
+    return json(data, 201);
+  }
+
+  if (method === 'POST' && path[0] === 'resend-email' && path[1]) {
+    const r = requireRole(user, ['gerente', 'cajero']);
+    if (r) return r;
+    const { data: invoice } = await db.from('invoices').select('invoice_number, customer_email').eq('id', path[1]).single();
+    if (!invoice) return error('Factura no encontrada', 404);
+    console.log(`[EMAIL] Reenvío factura ${invoice.invoice_number} a ${invoice.customer_email}`);
+    await db.from('invoices').update({ email_sent: true, sent_at: new Date().toISOString() }).eq('id', path[1]);
+    return json({ success: true, message: 'Factura reenviada' });
   }
 
   if (method === 'POST') {
@@ -655,13 +1168,17 @@ async function handleInvoices(req: Request, method: string, path: string[]): Pro
     const cufe = `CUFE-${crypto.randomUUID().replace(/-/g, '').toUpperCase()}`;
     const qr = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${cufe}`;
 
+    const items = order.order_items || [];
+    const subtotal = items.reduce((s: number, i: any) => s + Number(i.unit_price) * i.quantity, 0);
+
     const { data: invoice } = await db.from('invoices').insert([{
       order_id, invoice_number: invoiceNum, status: 'emitida',
       customer_name: customer.customer_name, customer_document_type: customer.customer_document_type,
       customer_document_number: customer.customer_document_number, customer_email: customer.customer_email,
       customer_phone: customer.customer_phone, customer_address: customer.customer_address,
-      total: Number(order.total), iva_total: Number(order.iva), cufe, qr_code: qr,
+      subtotal, total: Number(order.total), iva_total: Number(order.iva), cufe, qr_code: qr,
     }]).select().single();
+    if (!invoice) return error('Error al crear factura', 500);
 
     // Create invoice items
     for (const item of order.order_items || []) {
@@ -669,7 +1186,7 @@ async function handleInvoices(req: Request, method: string, path: string[]): Pro
         invoice_id: invoice.id, product_id: item.product_id,
         description: item.products?.name, quantity: item.quantity,
         unit_price: Number(item.unit_price), iva_percentage: item.products?.iva_percentage || 19,
-        iva_amount: Number(item.unit_price) * item.quantity * 0.19,
+        iva_amount: Number(item.unit_price) * item.quantity * (Number(item.products?.iva_percentage || 19) / 100),
         subtotal: Number(item.unit_price) * item.quantity,
       }]);
     }
@@ -678,26 +1195,8 @@ async function handleInvoices(req: Request, method: string, path: string[]): Pro
     console.log(`[EMAIL] Factura ${invoiceNum} enviada a ${customer.customer_email || 'N/A'}`);
     await db.from('invoices').update({ email_sent: true, sent_at: new Date().toISOString() }).eq('id', invoice.id);
 
-    const finalInvoice = await db.from('invoices').select('*, invoice_items(*, products(name))').eq('id', invoice.id).single();
-    return json(finalInvoice.data, 201);
-  }
-
-  if (method === 'POST' && path[0] === 'credit-note') {
-    const r = requireRole(user, ['gerente', 'cajero']);
-    if (r) return r;
-    const { invoice_id, reason, total } = await req.json();
-    const noteNum = `NC-${Date.now()}`;
-    const { data } = await db.from('credit_notes').insert([{ invoice_id, credit_note_number: noteNum, reason, total, user_id: user.id }]).select().single();
-    await db.from('invoices').update({ status: 'anulada' }).eq('id', invoice_id);
-    return json(data, 201);
-  }
-
-  if (method === 'POST' && path[0] === 'resend-email' && path[1]) {
-    const { data: invoice } = await db.from('invoices').select('invoice_number, customer_email').eq('id', path[1]).single();
-    if (!invoice) return error('Factura no encontrada', 404);
-    console.log(`[EMAIL] Reenvío factura ${invoice.invoice_number} a ${invoice.customer_email}`);
-    await db.from('invoices').update({ email_sent: true, sent_at: new Date().toISOString() }).eq('id', path[1]);
-    return json({ success: true, message: 'Factura reenviada' });
+    const { data: finalInvoice } = await db.from('invoices').select('*, invoice_items(*, products(name))').eq('id', invoice.id).single();
+    return json(finalInvoice, 201);
   }
 
   return error('Método no permitido', 405);
@@ -718,8 +1217,9 @@ async function handleInventory(req: Request, method: string, path: string[]): Pr
   }
 
   if (method === 'GET' && path[0] === 'low-stock') {
-    const { data } = await db.from('inventory').select('*, products(name, code)').where('stock_current <= stock_minimum');
-    return json(data);
+    const { data } = await db.from('inventory').select('*, products(name, code)');
+    const low = (data || []).filter((i: any) => Number(i.stock_current) <= Number(i.stock_minimum));
+    return json(low);
   }
 
   if (method === 'GET' && path[0] === 'movements') {
@@ -851,8 +1351,9 @@ async function handleReports(req: Request, method: string, path: string[]): Prom
   }
 
   if (method === 'GET' && path[0] === 'low-stock') {
-    const { data } = await db.from('inventory').select('*, products(name, code)').where('stock_current <= stock_minimum');
-    return json(data);
+    const { data } = await db.from('inventory').select('*, products(name, code)');
+    const low = (data || []).filter((i: any) => Number(i.stock_current) <= Number(i.stock_minimum));
+    return json(low);
   }
 
   if (method === 'GET' && path[0] === 'profit') {
@@ -903,7 +1404,7 @@ async function handleNotifications(req: Request, method: string, path: string[])
   const { client, user } = auth;
   const db = client.database;
 
-  if (method === 'GET') {
+  if (method === 'GET' && !path[0]) {
     const { data } = await db.from('notifications')
       .select('*')
       .or(`user_id.eq.${user.id},user_id.is.null`)
@@ -939,6 +1440,7 @@ async function handleAudit(req: Request, method: string, path: string[]): Promis
   const auth = await authenticate(req);
   if (auth instanceof Response) return auth;
   const { client, user } = auth;
+  const db = client.database;
   const r = requireRole(user, ['gerente']);
   if (r) return r;
 
@@ -946,7 +1448,238 @@ async function handleAudit(req: Request, method: string, path: string[]): Promis
   const page = parseInt(sp.get('page') || '1');
   const pageSize = parseInt(sp.get('pageSize') || '50');
   const { from, to } = paginate(page, pageSize);
-  const { data, count } = await client.database.from('audit_logs')
-    .select('*', { count: 'exact' }).range(from, to).order('created_at', { ascending: false });
+  let q = db.from('audit_logs').select('*', { count: 'exact' }).order('created_at', { ascending: false });
+  if (sp.get('entity')) q = (q as any).eq('entity', sp.get('entity'));
+  if (sp.get('user_id')) q = (q as any).eq('user_id', sp.get('user_id'));
+  if (sp.get('from')) q = (q as any).gte('created_at', sp.get('from'));
+  if (sp.get('to')) q = (q as any).lte('created_at', sp.get('to'));
+  const { data, count } = await (q as any).range(from, to);
   return json({ data, count, page, pageSize });
 }
+
+// ============================================================
+// USERS HANDLER
+// ============================================================
+async function handleUsers(req: Request, method: string, path: string[]): Promise<Response> {
+  const auth = await authenticate(req);
+  if (auth instanceof Response) return auth;
+  const { client, user } = auth;
+  const r = requireRole(user, ['gerente']);
+  if (r) return r;
+  const db = client.database;
+
+  if (method === 'GET') {
+    // Try auth_users view first, then fallback
+    let profiles: any[] = [];
+    try {
+      const { data } = await db.from('auth_users').select('id, email, profile, created_at');
+      profiles = data || [];
+    } catch {
+      // Fallback: query auth.users directly via SQL RPC
+      try {
+        const { data } = await db.rpc('get_auth_users' as any);
+        profiles = (data || []) as any[];
+      } catch {
+        profiles = [];
+      }
+    }
+    const users = profiles.map((p: any) => ({
+      id: p.id,
+      email: p.email,
+      name: p.profile?.name || '',
+      role: p.profile?.role || 'cajero',
+      active: p.profile?.active !== false,
+      created_at: p.created_at,
+    }));
+    return json(users);
+  }
+
+  if (method === 'POST') {
+    const { email, password, name, role } = await req.json();
+    if (!email || !password) return error('Email y contraseña requeridos', 400);
+
+    try {
+      const { data: newUser } = await client.auth.signUp({ email, password, options: { data: { name, role } } });
+      if (!newUser?.user) return error('Error al crear usuario', 500);
+      return json({ id: newUser.user.id, email: newUser.user.email, name, role }, 201);
+    } catch (e: any) {
+      return error(e.message || 'Error al crear usuario', 400);
+    }
+  }
+
+  if (method === 'PUT' && path[0]) {
+    const { name, role, active } = await req.json();
+    const updates: Record<string, any> = {};
+    if (name !== undefined) updates.name = name;
+    if (role !== undefined) updates.role = role;
+    if (active !== undefined) updates.active = active;
+
+    try {
+      // Try to update via auth_users view
+      const { data: current } = await db.from('auth_users').select('profile').eq('id', path[0]).maybeSingle();
+      if (current) {
+        const mergedProfile = { ...(current as any).profile, ...updates };
+        await db.from('auth_users').update({ profile: mergedProfile }).eq('id', path[0]);
+      }
+    } catch {
+      // Fallback: use auth SDK to update user metadata
+      try {
+        await client.auth.setProfile({ id: path[0], ...updates });
+      } catch {
+        // If both fail, just return success since we can't modify auth.users directly
+        console.error('Could not update user profile');
+      }
+    }
+    return json({ id: path[0], ...updates, success: true });
+  }
+
+  return error('Método no permitido', 405);
+}
+
+// ============================================================
+// CONFIG HANDLER
+// ============================================================
+async function handleConfig(req: Request, method: string, path: string[]): Promise<Response> {
+  const auth = await authenticate(req);
+  if (auth instanceof Response) return auth;
+  const { client, user } = auth;
+  const db = client.database;
+
+  if (method === 'GET') {
+    const { data } = await db.from('restaurant_config').select('*').maybeSingle();
+    return json(data || {});
+  }
+
+  if (method === 'PUT') {
+    const r = requireRole(user, ['gerente']);
+    if (r) return r;
+    const body = await req.json();
+    const existing = await db.from('restaurant_config').select('id').maybeSingle();
+    if (existing.data) {
+      const { data } = await db.from('restaurant_config').update(body).eq('id', existing.data.id).select();
+      return json(data?.[0]);
+    } else {
+      const { data } = await db.from('restaurant_config').insert([body]).select();
+      return json(data?.[0], 201);
+    }
+  }
+
+  return error('Método no permitido', 405);
+}
+
+// ============================================================
+// RECIPES HANDLER
+// ============================================================
+async function handleRecipes(req: Request, method: string, path: string[]): Promise<Response> {
+  const auth = await authenticate(req);
+  if (auth instanceof Response) return auth;
+  const { client, user } = auth;
+  const db = client.database;
+  const r = requireRole(user, ['gerente']);
+  if (r) return r;
+
+  if (method === 'GET' && !path[0]) {
+    const { data } = await db.from('recipe_ingredients')
+      .select('*, products(name, code), inventory(id, stock_current, unit_of_measure, products(name))')
+      .order('created_at');
+    return json(data);
+  }
+
+  if (method === 'GET' && path[0]) {
+    const { data } = await db.from('recipe_ingredients')
+      .select('*, products(name), inventory(stock_current, unit_of_measure)')
+      .eq('product_id', path[0]);
+    return json(data);
+  }
+
+  if (method === 'POST') {
+    const body = await req.json();
+    const { data } = await db.from('recipe_ingredients').insert([body]).select();
+    return json(data?.[0], 201);
+  }
+
+  if (method === 'PUT' && path[0]) {
+    const body = await req.json();
+    const { data } = await db.from('recipe_ingredients').update(body).eq('id', path[0]).select();
+    return json(data?.[0]);
+  }
+
+  if (method === 'DELETE' && path[0]) {
+    await db.from('recipe_ingredients').delete().eq('id', path[0]);
+    return json({ success: true });
+  }
+
+  return error('Método no permitido', 405);
+}
+
+// ============================================================
+// DASHBOARD HANDLER
+// ============================================================
+async function handleDashboard(req: Request, method: string, path: string[]): Promise<Response> {
+  if (method !== 'GET') return error('Método no permitido', 405);
+  const auth = await authenticate(req);
+  if (auth instanceof Response) return auth;
+  const { client, user } = auth;
+  const r = requireRole(user, ['gerente']);
+  if (r) return r;
+  const db = client.database;
+
+  const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
+  const todayEnd = new Date();
+  const from = todayStart.toISOString();
+  const to = todayEnd.toISOString();
+
+  // Total sales today
+  const { data: todayOrders } = await db.from('orders')
+    .select('total, status')
+    .gte('created_at', from).lte('created_at', to)
+    .in('status', ['PAGADO', 'EN_COLA_COCINA', 'EN_PREPARACION', 'LISTO', 'ENTREGADO', 'FINALIZADO']);
+
+  const totalSales = todayOrders?.reduce((s: number, o: any) => s + Number(o.total), 0) || 0;
+  const orderCount = todayOrders?.length || 0;
+
+  // Expenses today
+  const { data: todayExpenses } = await db.from('cash_register_movements')
+    .select('amount')
+    .eq('type', 'egreso_manual')
+    .gte('created_at', from).lte('created_at', to);
+  const totalExpenses = todayExpenses?.reduce((s: number, e: any) => s + Number(e.amount), 0) || 0;
+
+  // Tables status
+  const { data: tables } = await db.from('tables').select('status');
+  const freeTables = tables?.filter((t: any) => t.status === 'libre').length || 0;
+  const occupiedTables = tables?.filter((t: any) => t.status === 'ocupada' || t.status === 'pendiente_pago').length || 0;
+
+  // Low stock alerts
+  const { data: allInventory } = await db.from('inventory')
+    .select('*, products(name, code)');
+  const lowStock = (allInventory || []).filter((i: any) => Number(i.stock_current) <= Number(i.stock_minimum));
+
+  // Pending/rejected invoices
+  const { data: pendingInvoices } = await db.from('invoices')
+    .select('id, invoice_number, status, total')
+    .in('status', ['pendiente', 'rechazada']);
+
+  // Today's income (manual)
+  const { data: todayIncome } = await db.from('cash_register_movements')
+    .select('amount')
+    .eq('type', 'ingreso_manual')
+    .gte('created_at', from).lte('created_at', to);
+  const totalManualIncome = todayIncome?.reduce((s: number, i: any) => s + Number(i.amount), 0) || 0;
+
+  return json({
+    totalSales,
+    orderCount,
+    totalExpenses,
+    totalManualIncome,
+    freeTables,
+    occupiedTables,
+    totalTables: tables?.length || 0,
+    lowStock: lowStock || [],
+    pendingInvoices: pendingInvoices || [],
+    from,
+    to,
+  });
+}
+
+

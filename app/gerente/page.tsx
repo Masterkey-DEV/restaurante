@@ -1,29 +1,45 @@
 "use client"
 
-import { useState, useEffect } from "react"
-import { Plus, Pencil, Trash2, Loader2, Package, Utensils, Table2, Search, AlertTriangle } from "lucide-react"
+import { useEffect, useRef, useState, useCallback } from "react"
+import {
+  LayoutDashboard, Utensils, Package, Table2, Users, Settings, ChefHat, BarChart3,
+  Plus, Pencil, Trash2, Loader2, Search, AlertTriangle, DollarSign, ShoppingCart,
+  TrendingUp, TrendingDown, Hash, CheckCircle2, XCircle, Clock, Eye, Ban, ChevronDown, ChevronUp,
+  FileText, CreditCard,
+} from "lucide-react"
 import { api } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Badge } from "@/components/ui/badge"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, DialogClose,
 } from "@/components/ui/dialog"
-import type { Product, Category, Table } from "@/lib/types"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Label } from "@/components/ui/label"
+import type {
+  Product, Category, Table as Mesa, AppUser, RestaurantConfig, RecipeIngredient, DashboardData, CashRegisterRecord,
+} from "@/lib/types"
+type Tab = "dashboard" | "productos" | "inventario" | "mesas" | "personal" | "config" | "recetas" | "reportes"
 
-type Tab = "productos" | "inventario" | "mesas"
-const TABS: { key: Tab; label: string; icon: typeof Package }[] = [
+const TABS: { key: Tab; label: string; icon: any }[] = [
+  { key: "dashboard", label: "Dashboard", icon: LayoutDashboard },
   { key: "productos", label: "Productos", icon: Utensils },
   { key: "inventario", label: "Inventario", icon: Package },
+  { key: "recetas", label: "Recetas", icon: ChefHat },
   { key: "mesas", label: "Mesas", icon: Table2 },
+  { key: "personal", label: "Personal", icon: Users },
+  { key: "config", label: "Configuración", icon: Settings },
+  { key: "reportes", label: "Reportes", icon: BarChart3 },
 ]
 
 export default function GerentePage() {
-  const [tab, setTab] = useState<Tab>("productos")
+  const [tab, setTab] = useState<Tab>("dashboard")
   return (
     <div className="p-6">
       <h1 className="text-2xl font-bold mb-6">Panel de Administración</h1>
-      <div className="flex gap-2 mb-6">
+      <div className="flex gap-2 mb-6 flex-wrap">
         {TABS.map((t) => {
           const Icon = t.icon
           return (
@@ -35,13 +51,175 @@ export default function GerentePage() {
           )
         })}
       </div>
+      {tab === "dashboard" && <DashboardPanel />}
       {tab === "productos" && <ProductosPanel />}
       {tab === "inventario" && <InventarioPanel />}
+      {tab === "recetas" && <RecetasPanel />}
       {tab === "mesas" && <MesasPanel />}
+      {tab === "personal" && <PersonalPanel />}
+      {tab === "config" && <ConfigPanel />}
+      {tab === "reportes" && <ReportesPanel />}
     </div>
   )
 }
 
+function formatCurrency(value: number) {
+  return new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 }).format(value)
+}
+
+// ============================================================
+// 1. DASHBOARD PRINCIPAL
+// ============================================================
+function DashboardPanel() {
+  const [data, setData] = useState<DashboardData | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const realtimeRef = useRef<any>(null)
+
+  const fetch = useCallback(() => {
+    setLoading(true)
+    setError(null)
+    api.getDashboard().then(setData).catch((e) => setError(e.message)).finally(() => setLoading(false))
+  }, [])
+
+  useEffect(() => {
+    fetch()
+    // Set up realtime subscription for live updates
+    let mounted = true
+    const initRealtime = async () => {
+      try {
+        const { createClient } = await import("@insforge/sdk")
+        const insforge = createClient({
+          baseUrl: process.env.NEXT_PUBLIC_API_URL?.replace("/api", "") || "https://n89dh6y6.us-east.insforge.app",
+          anonKey: process.env.NEXT_PUBLIC_INSFORGE_ANON_KEY || "",
+        })
+        if (!mounted) return
+        await insforge.realtime.connect()
+        const res = await insforge.realtime.subscribe("admin:dashboard")
+        if (res.ok) {
+          insforge.realtime.on("data_changed", () => {
+            if (mounted) fetch()
+          })
+          realtimeRef.current = insforge
+        }
+      } catch {}
+    }
+    initRealtime()
+    return () => {
+      mounted = false
+      if (realtimeRef.current) {
+        realtimeRef.current.realtime.unsubscribe("admin:dashboard")
+        realtimeRef.current.realtime.disconnect()
+      }
+    }
+  }, [fetch])
+
+  if (loading) return <div className="flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin" /></div>
+  if (error) return (
+    <div className="text-center py-10">
+      <p className="text-destructive font-medium mb-2">Error al cargar dashboard</p>
+      <p className="text-sm text-muted-foreground mb-4">{error}</p>
+      <Button variant="outline" size="sm" onClick={fetch}>Reintentar</Button>
+    </div>
+  )
+  if (!data) return <p className="text-center text-muted-foreground py-10">Error al cargar dashboard</p>
+
+  const tablePct = data.totalTables > 0 ? Math.round((data.occupiedTables / data.totalTables) * 100) : 0
+
+  return (
+    <div className="space-y-6">
+      {/* KPIs */}
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
+        <Card>
+          <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Ventas del Día</CardTitle></CardHeader>
+          <CardContent><div className="text-2xl font-bold text-green-600">{formatCurrency(data.totalSales)}</div></CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Pedidos</CardTitle></CardHeader>
+          <CardContent><div className="text-2xl font-bold flex items-center gap-2"><ShoppingCart className="h-5 w-5 text-primary" />{data.orderCount}</div></CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Egresos</CardTitle></CardHeader>
+          <CardContent><div className="text-2xl font-bold text-red-600">{formatCurrency(data.totalExpenses)}</div></CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Mesas Ocupadas</CardTitle></CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold flex items-center gap-2">
+              <span className="text-orange-500">{data.occupiedTables}</span>
+              <span className="text-sm text-muted-foreground">/ {data.totalTables}</span>
+              <span className="text-xs text-muted-foreground">({tablePct}%)</span>
+            </div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Mesas Libres</CardTitle></CardHeader>
+          <CardContent><div className="text-2xl font-bold text-green-500">{data.freeTables}</div></CardContent>
+        </Card>
+      </div>
+
+      {/* Alerts */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <Card>
+          <CardHeader className="pb-2 flex flex-row items-center justify-between">
+            <CardTitle className="text-sm font-medium flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 text-destructive" /> Alertas de Stock
+            </CardTitle>
+            <Badge variant={data.lowStock.length > 0 ? "destructive" : "secondary"}>{data.lowStock.length}</Badge>
+          </CardHeader>
+          <CardContent>
+            {data.lowStock.length === 0 ? (
+              <p className="text-sm text-muted-foreground text-center py-4">Sin alertas de stock bajo</p>
+            ) : (
+              <div className="space-y-2 max-h-48 overflow-y-auto">
+                {data.lowStock.map((item: any) => (
+                  <div key={item.id} className="flex items-center justify-between text-sm py-1 border-b last:border-0">
+                    <span className="font-medium">{item.products?.name || "Producto"}</span>
+                    <span className="text-destructive font-medium">{Number(item.stock_current)} / {Number(item.stock_minimum)} {item.unit_of_measure}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="pb-2 flex flex-row items-center justify-between">
+            <CardTitle className="text-sm font-medium flex items-center gap-2">
+              <FileText className="h-4 w-4 text-orange-500" /> Facturas Pendientes
+            </CardTitle>
+            <Badge variant={data.pendingInvoices.length > 0 ? "outline" : "secondary"}>{data.pendingInvoices.length}</Badge>
+          </CardHeader>
+          <CardContent>
+            {data.pendingInvoices.length === 0 ? (
+              <p className="text-sm text-muted-foreground text-center py-4">Sin facturas pendientes</p>
+            ) : (
+              <div className="space-y-2 max-h-48 overflow-y-auto">
+                {data.pendingInvoices.map((inv: any) => (
+                  <div key={inv.id} className="flex items-center justify-between text-sm py-1 border-b last:border-0">
+                    <span className="font-medium">{inv.invoice_number}</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-muted-foreground">{formatCurrency(Number(inv.total))}</span>
+                      <Badge variant={inv.status === "rechazada" ? "destructive" : "secondary"} className="text-xs">
+                        {inv.status === "rechazada" ? "Rechazada" : "Pendiente"}
+                      </Badge>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      <Button variant="outline" size="sm" onClick={fetch}><Loader2 className="h-3 w-3 mr-1" /> Actualizar</Button>
+    </div>
+  )
+}
+
+// ============================================================
+// 2. PRODUCTOS
+// ============================================================
 function ProductosPanel() {
   const [products, setProducts] = useState<Product[]>([])
   const [categories, setCategories] = useState<Category[]>([])
@@ -50,24 +228,26 @@ function ProductosPanel() {
   const [open, setOpen] = useState(false)
   const [editing, setEditing] = useState<Product | null>(null)
   const [saving, setSaving] = useState(false)
-  const [form, setForm] = useState({ name: "", price: "", code: "", category_id: "", description: "", image_url: "" })
+  const [form, setForm] = useState({ name: "", price: "", code: "", category_id: "", description: "", image_url: "", iva_percentage: "19" })
 
   useEffect(() => {
     Promise.all([api.getProducts(), api.getCategories()])
       .then(([p, c]) => { setProducts(p.data); setCategories(c.data) })
-      .catch(() => {})
-      .finally(() => setLoading(false))
+      .catch(() => {}).finally(() => setLoading(false))
   }, [])
 
   const openCreate = () => {
     setEditing(null)
-    setForm({ name: "", price: "", code: `P-${Date.now()}`, category_id: categories[0]?.id || "", description: "", image_url: "" })
+    setForm({ name: "", price: "", code: `P-${Date.now()}`, category_id: categories[0]?.id || "", description: "", image_url: "", iva_percentage: "19" })
     setOpen(true)
   }
 
   const openEdit = (p: Product) => {
     setEditing(p)
-    setForm({ name: p.name, price: String(p.price), code: p.code, category_id: p.category_id, description: p.description || "", image_url: p.image_url || "" })
+    setForm({
+      name: p.name, price: String(p.price), code: p.code, category_id: p.category_id,
+      description: p.description || "", image_url: p.image_url || "", iva_percentage: String(p.iva_percentage || 19),
+    })
     setOpen(true)
   }
 
@@ -75,7 +255,13 @@ function ProductosPanel() {
     if (!form.name.trim() || !form.price) return
     setSaving(true)
     try {
-      const payload = { name: form.name, price: Number(form.price), code: form.code, category_id: form.category_id || null, description: form.description || null, image_url: form.image_url || null }
+      const payload: Record<string, any> = {
+        name: form.name, price: Number(form.price), code: form.code,
+        category_id: form.category_id || null,
+        description: form.description || null,
+        image_url: form.image_url || null,
+        iva_percentage: Number(form.iva_percentage),
+      }
       if (editing) {
         const updated = await api.updateProduct(editing.id, payload)
         setProducts((prev) => prev.map((p) => (p.id === editing.id ? { ...p, ...updated } : p)))
@@ -89,11 +275,9 @@ function ProductosPanel() {
   }
 
   const handleDelete = async (id: string) => {
-    if (!confirm("¿Eliminar este producto?")) return
-    try {
-      await api.deleteProduct(id)
-      setProducts((prev) => prev.filter((p) => p.id !== id))
-    } catch (e: any) { alert(e.message) }
+    if (!confirm("¿Desactivar este producto?")) return
+    try { await api.deleteProduct(id); setProducts((prev) => prev.filter((p) => p.id !== id)) }
+    catch (e: any) { alert(e.message) }
   }
 
   const filtered = products.filter((p) =>
@@ -115,17 +299,19 @@ function ProductosPanel() {
             <th className="text-left p-3 text-sm font-medium text-muted-foreground">Nombre</th>
             <th className="text-left p-3 text-sm font-medium text-muted-foreground">Categoría</th>
             <th className="text-right p-3 text-sm font-medium text-muted-foreground">Precio</th>
+            <th className="text-center p-3 text-sm font-medium text-muted-foreground">IVA</th>
             <th className="text-center p-3 text-sm font-medium text-muted-foreground">Acción</th>
           </tr></thead>
           <tbody>
             {filtered.length === 0 ? (
-              <tr><td colSpan={5} className="p-8 text-center text-muted-foreground">Sin productos</td></tr>
+              <tr><td colSpan={6} className="p-8 text-center text-muted-foreground">Sin productos</td></tr>
             ) : filtered.map((p) => (
               <tr key={p.id} className="border-b last:border-0">
                 <td className="p-3 text-sm text-muted-foreground">{p.code}</td>
                 <td className="p-3 font-medium">{p.name}</td>
                 <td className="p-3 text-sm text-muted-foreground">{p.categories?.name || "—"}</td>
                 <td className="p-3 text-right font-medium">${Number(p.price).toLocaleString("es-CO")}</td>
+                <td className="p-3 text-center text-sm">{p.iva_percentage || 19}%</td>
                 <td className="p-3 text-center space-x-1">
                   <Button variant="ghost" size="icon" onClick={() => openEdit(p)}><Pencil className="h-4 w-4" /></Button>
                   <Button variant="ghost" size="icon" onClick={() => handleDelete(p.id)} className="text-destructive"><Trash2 className="h-4 w-4" /></Button>
@@ -144,37 +330,34 @@ function ProductosPanel() {
           </DialogHeader>
           <div className="grid gap-3 mt-2">
             <div className="grid grid-cols-2 gap-3">
-              <label className="space-y-1 text-sm">
-                <span>Nombre *</span>
+              <Label className="space-y-1 text-sm"><span>Nombre *</span>
                 <Input value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />
-              </label>
-              <label className="space-y-1 text-sm">
-                <span>Código</span>
+              </Label>
+              <Label className="space-y-1 text-sm"><span>Código</span>
                 <Input value={form.code} onChange={(e) => setForm((f) => ({ ...f, code: e.target.value }))} />
-              </label>
+              </Label>
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <label className="space-y-1 text-sm">
-                <span>Precio *</span>
+              <Label className="space-y-1 text-sm"><span>Precio *</span>
                 <Input type="number" value={form.price} onChange={(e) => setForm((f) => ({ ...f, price: e.target.value }))} />
-              </label>
-              <label className="space-y-1 text-sm">
-                <span>Categoría</span>
-                <select value={form.category_id} onChange={(e) => setForm((f) => ({ ...f, category_id: e.target.value }))}
-                  className="w-full h-9 px-2 rounded-lg border border-border bg-background text-sm focus:outline-none focus:ring-1 focus:ring-primary/50">
-                  <option value="">Sin categoría</option>
-                  {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                </select>
-              </label>
+              </Label>
+              <Label className="space-y-1 text-sm"><span>IVA %</span>
+                <Input type="number" value={form.iva_percentage} onChange={(e) => setForm((f) => ({ ...f, iva_percentage: e.target.value }))} />
+              </Label>
             </div>
-            <label className="space-y-1 text-sm">
-              <span>Descripción</span>
+            <Label className="space-y-1 text-sm"><span>Categoría</span>
+              <select value={form.category_id} onChange={(e) => setForm((f) => ({ ...f, category_id: e.target.value }))}
+                className="w-full h-9 px-2 rounded-lg border border-border bg-background text-sm focus:outline-none focus:ring-1 focus:ring-primary/50">
+                <option value="">Sin categoría</option>
+                {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </Label>
+            <Label className="space-y-1 text-sm"><span>Descripción</span>
               <Input value={form.description} onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))} />
-            </label>
-            <label className="space-y-1 text-sm">
-              <span>URL de imagen</span>
+            </Label>
+            <Label className="space-y-1 text-sm"><span>URL de imagen</span>
               <Input value={form.image_url} onChange={(e) => setForm((f) => ({ ...f, image_url: e.target.value }))} />
-            </label>
+            </Label>
           </div>
           <DialogFooter>
             <DialogClose asChild><Button variant="outline">Cancelar</Button></DialogClose>
@@ -188,6 +371,9 @@ function ProductosPanel() {
   )
 }
 
+// ============================================================
+// 3. INVENTARIO
+// ============================================================
 function InventarioPanel() {
   const [items, setItems] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
@@ -198,17 +384,14 @@ function InventarioPanel() {
   const [form, setForm] = useState({ stock_current: "", stock_minimum: "", cost: "", unit_of_measure: "" })
 
   useEffect(() => {
-    api.getInventory()
-      .then(setItems).catch(() => {}).finally(() => setLoading(false))
+    api.getInventory().then(setItems).catch(() => {}).finally(() => setLoading(false))
   }, [])
 
   const openEdit = (item: any) => {
     setEditing(item)
     setForm({
-      stock_current: String(item.stock_current || 0),
-      stock_minimum: String(item.stock_minimum || 0),
-      cost: String(item.cost || 0),
-      unit_of_measure: item.unit_of_measure || "unidad",
+      stock_current: String(item.stock_current || 0), stock_minimum: String(item.stock_minimum || 0),
+      cost: String(item.cost || 0), unit_of_measure: item.unit_of_measure || "unidad",
     })
     setOpen(true)
   }
@@ -218,10 +401,8 @@ function InventarioPanel() {
     setSaving(true)
     try {
       const updated = await api.updateInventory(editing.id, {
-        stock_current: Number(form.stock_current),
-        stock_minimum: Number(form.stock_minimum),
-        cost: Number(form.cost),
-        unit_of_measure: form.unit_of_measure,
+        stock_current: Number(form.stock_current), stock_minimum: Number(form.stock_minimum),
+        cost: Number(form.cost), unit_of_measure: form.unit_of_measure,
       })
       setItems((prev) => prev.map((i) => (i.id === editing.id ? { ...i, ...updated } : i)))
       setOpen(false)
@@ -239,12 +420,13 @@ function InventarioPanel() {
     <div>
       <div className="flex items-center justify-between mb-4">
         <Input placeholder="Buscar en inventario..." value={search} onChange={(e) => setSearch(e.target.value)} className="max-w-xs" />
+        <span className="text-sm text-muted-foreground">{items.length} insumos</span>
       </div>
       <div className="bg-card rounded-lg border overflow-hidden">
         <table className="w-full">
           <thead><tr className="border-b">
-            <th className="text-left p-3 text-sm font-medium text-muted-foreground">Producto</th>
-            <th className="text-center p-3 text-sm font-medium text-muted-foreground">Stock Actual</th>
+            <th className="text-left p-3 text-sm font-medium text-muted-foreground">Insumo</th>
+            <th className="text-center p-3 text-sm font-medium text-muted-foreground">Stock</th>
             <th className="text-center p-3 text-sm font-medium text-muted-foreground">Mínimo</th>
             <th className="text-center p-3 text-sm font-medium text-muted-foreground">Costo</th>
             <th className="text-center p-3 text-sm font-medium text-muted-foreground">U. Medida</th>
@@ -259,11 +441,10 @@ function InventarioPanel() {
                 <tr key={item.id} className="border-b last:border-0">
                   <td className="p-3 font-medium">{item.products?.name || "—"}</td>
                   <td className={cn("p-3 text-center font-medium", isLow ? "text-destructive" : "")}>
-                    {isLow && <AlertTriangle className="h-3 w-3 inline mr-1" />}
-                    {item.stock_current}
+                    {isLow && <AlertTriangle className="h-3 w-3 inline mr-1" />}{item.stock_current}
                   </td>
                   <td className="p-3 text-center text-muted-foreground">{item.stock_minimum}</td>
-                  <td className="p-3 text-center">${Number(item.cost).toLocaleString("es-CO")}</td>
+                  <td className="p-3 text-center">{formatCurrency(Number(item.cost))}</td>
                   <td className="p-3 text-center text-muted-foreground">{item.unit_of_measure}</td>
                   <td className="p-3 text-center">
                     <Button variant="ghost" size="icon" onClick={() => openEdit(item)}><Pencil className="h-4 w-4" /></Button>
@@ -282,22 +463,18 @@ function InventarioPanel() {
             <DialogDescription>{editing?.products?.name || ""}</DialogDescription>
           </DialogHeader>
           <div className="grid gap-3 mt-2">
-            <label className="space-y-1 text-sm">
-              <span>Stock actual</span>
+            <Label className="space-y-1 text-sm"><span>Stock actual</span>
               <Input type="number" value={form.stock_current} onChange={(e) => setForm((f) => ({ ...f, stock_current: e.target.value }))} />
-            </label>
-            <label className="space-y-1 text-sm">
-              <span>Stock mínimo</span>
+            </Label>
+            <Label className="space-y-1 text-sm"><span>Stock mínimo</span>
               <Input type="number" value={form.stock_minimum} onChange={(e) => setForm((f) => ({ ...f, stock_minimum: e.target.value }))} />
-            </label>
-            <label className="space-y-1 text-sm">
-              <span>Costo</span>
+            </Label>
+            <Label className="space-y-1 text-sm"><span>Costo</span>
               <Input type="number" value={form.cost} onChange={(e) => setForm((f) => ({ ...f, cost: e.target.value }))} />
-            </label>
-            <label className="space-y-1 text-sm">
-              <span>Unidad de medida</span>
+            </Label>
+            <Label className="space-y-1 text-sm"><span>Unidad de medida</span>
               <Input value={form.unit_of_measure} onChange={(e) => setForm((f) => ({ ...f, unit_of_measure: e.target.value }))} />
-            </label>
+            </Label>
           </div>
           <DialogFooter>
             <DialogClose asChild><Button variant="outline">Cancelar</Button></DialogClose>
@@ -311,11 +488,156 @@ function InventarioPanel() {
   )
 }
 
+// ============================================================
+// 4. RECETAS (Vinculación Insumo-Producto)
+// ============================================================
+function RecetasPanel() {
+  const [products, setProducts] = useState<Product[]>([])
+  const [inventory, setInventory] = useState<any[]>([])
+  const [recipes, setRecipes] = useState<RecipeIngredient[]>([])
+  const [loading, setLoading] = useState(true)
+  const [selectedProduct, setSelectedProduct] = useState<string>("")
+  const [open, setOpen] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [form, setForm] = useState({ product_id: "", inventory_id: "", quantity: "", unit_of_measure: "unidad" })
+
+  const fetchData = async () => {
+    setLoading(true)
+    try {
+      const [p, inv, rec] = await Promise.all([api.getProducts(), api.getInventory(), api.getRecipes()])
+      setProducts(p.data); setInventory(inv); setRecipes(rec)
+    } catch (_) {}
+    finally { setLoading(false) }
+  }
+
+  useEffect(() => { fetchData() }, [])
+
+  const productRecipes = recipes.filter((r) => !selectedProduct || r.product_id === selectedProduct)
+
+  const openAdd = () => {
+    setForm({ product_id: selectedProduct || products[0]?.id || "", inventory_id: inventory[0]?.id || "", quantity: "1", unit_of_measure: "unidad" })
+    setOpen(true)
+  }
+
+  const handleSave = async () => {
+    if (!form.product_id || !form.inventory_id || !form.quantity) return
+    setSaving(true)
+    try {
+      await api.createRecipe({
+        product_id: form.product_id, inventory_id: form.inventory_id,
+        quantity: Number(form.quantity), unit_of_measure: form.unit_of_measure,
+      })
+      await fetchData()
+      setOpen(false)
+    } catch (e: any) { alert(e.message) }
+    finally { setSaving(false) }
+  }
+
+  const handleDelete = async (id: string) => {
+    if (!confirm("¿Eliminar este ingrediente de la receta?")) return
+    try { await api.deleteRecipe(id); setRecipes((prev) => prev.filter((r) => r.id !== id)) }
+    catch (e: any) { alert(e.message) }
+  }
+
+  if (loading) return <div className="flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin" /></div>
+
+  return (
+    <div>
+      <div className="flex items-center justify-between mb-4 gap-4">
+        <div className="flex items-center gap-2">
+          <span className="text-sm text-muted-foreground">Filtrar por plato:</span>
+          <select value={selectedProduct} onChange={(e) => setSelectedProduct(e.target.value)}
+            className="h-9 px-2 rounded-lg border border-border bg-background text-sm max-w-xs">
+            <option value="">Todos los productos</option>
+            {products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        </div>
+        <Button onClick={openAdd}><Plus className="h-4 w-4 mr-2" />Agregar Insumo a Plato</Button>
+      </div>
+
+      <div className="bg-card rounded-lg border overflow-hidden">
+        <table className="w-full">
+          <thead><tr className="border-b">
+            <th className="text-left p-3 text-sm font-medium text-muted-foreground">Plato</th>
+            <th className="text-left p-3 text-sm font-medium text-muted-foreground">Insumo</th>
+            <th className="text-center p-3 text-sm font-medium text-muted-foreground">Cantidad</th>
+            <th className="text-center p-3 text-sm font-medium text-muted-foreground">U. Medida</th>
+            <th className="text-center p-3 text-sm font-medium text-muted-foreground">Stock Actual</th>
+            <th className="text-center p-3 text-sm font-medium text-muted-foreground">Acción</th>
+          </tr></thead>
+          <tbody>
+            {productRecipes.length === 0 ? (
+              <tr><td colSpan={6} className="p-8 text-center text-muted-foreground">
+                {selectedProduct ? "Este plato no tiene insumos vinculados" : "Sin recetas registradas"}
+              </td></tr>
+            ) : productRecipes.map((r) => (
+              <tr key={r.id} className="border-b last:border-0">
+                <td className="p-3 font-medium">{r.products?.name || "—"}</td>
+                <td className="p-3">{r.inventory?.products?.name || "—"}</td>
+                <td className="p-3 text-center font-medium">{Number(r.quantity)}</td>
+                <td className="p-3 text-center text-muted-foreground">{r.unit_of_measure}</td>
+                <td className="p-3 text-center">
+                  <span className={cn("font-medium", Number(r.inventory?.stock_current || 0) <= 0 ? "text-destructive" : "text-green-600")}>
+                    {Number(r.inventory?.stock_current || 0)}
+                  </span>
+                </td>
+                <td className="p-3 text-center">
+                  <Button variant="ghost" size="icon" onClick={() => handleDelete(r.id)} className="text-destructive"><Trash2 className="h-4 w-4" /></Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Vincular Insumo a Plato</DialogTitle>
+            <DialogDescription>Define qué insumo gasta este plato al venderse.</DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-3 mt-2">
+            <Label className="space-y-1 text-sm"><span>Plato</span>
+              <select value={form.product_id} onChange={(e) => setForm((f) => ({ ...f, product_id: e.target.value }))}
+                className="w-full h-9 px-2 rounded-lg border border-border bg-background text-sm">
+                {products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+            </Label>
+            <Label className="space-y-1 text-sm"><span>Insumo</span>
+              <select value={form.inventory_id} onChange={(e) => setForm((f) => ({ ...f, inventory_id: e.target.value }))}
+                className="w-full h-9 px-2 rounded-lg border border-border bg-background text-sm">
+                {inventory.map((i) => <option key={i.id} value={i.id}>{i.products?.name || "—"} (Stock: {i.stock_current})</option>)}
+              </select>
+            </Label>
+            <div className="grid grid-cols-2 gap-3">
+              <Label className="space-y-1 text-sm"><span>Cantidad *</span>
+                <Input type="number" step="0.01" value={form.quantity} onChange={(e) => setForm((f) => ({ ...f, quantity: e.target.value }))} />
+              </Label>
+              <Label className="space-y-1 text-sm"><span>Unidad</span>
+                <Input value={form.unit_of_measure} onChange={(e) => setForm((f) => ({ ...f, unit_of_measure: e.target.value }))} />
+              </Label>
+            </div>
+          </div>
+          <DialogFooter>
+            <DialogClose asChild><Button variant="outline">Cancelar</Button></DialogClose>
+            <Button onClick={handleSave} disabled={saving}>
+              {saving ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Guardando...</> : "Vincular"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}
+
+// ============================================================
+// 5. MESAS
+// ============================================================
 function MesasPanel() {
-  const [tables, setTables] = useState<Table[]>([])
+  const [tables, setTables] = useState<Mesa[]>([])
   const [loading, setLoading] = useState(true)
   const [open, setOpen] = useState(false)
-  const [editing, setEditing] = useState<Table | null>(null)
+  const [editing, setEditing] = useState<Mesa | null>(null)
   const [saving, setSaving] = useState(false)
   const [form, setForm] = useState({ table_number: "", capacity: "" })
 
@@ -324,15 +646,10 @@ function MesasPanel() {
   }, [])
 
   const openCreate = () => {
-    setEditing(null)
-    setForm({ table_number: String(tables.length + 1), capacity: "4" })
-    setOpen(true)
+    setEditing(null); setForm({ table_number: String(tables.length + 1), capacity: "4" }); setOpen(true)
   }
-
-  const openEdit = (t: Table) => {
-    setEditing(t)
-    setForm({ table_number: String(t.table_number), capacity: String(t.capacity) })
-    setOpen(true)
+  const openEdit = (t: Mesa) => {
+    setEditing(t); setForm({ table_number: String(t.table_number), capacity: String(t.capacity) }); setOpen(true)
   }
 
   const handleSave = async () => {
@@ -354,13 +671,12 @@ function MesasPanel() {
 
   const handleDelete = async (id: string) => {
     if (!confirm("¿Eliminar esta mesa?")) return
-    try {
-      await api.deleteTable(id)
-      setTables((prev) => prev.filter((t) => t.id !== id))
-    } catch (e: any) { alert(e.message) }
+    try { await api.deleteTable(id); setTables((prev) => prev.filter((t) => t.id !== id)) }
+    catch (e: any) { alert(e.message) }
   }
 
-  const statusLabel: Record<string, string> = { libre: "Libre", ocupada: "Ocupada", reservada: "Reservada", pendiente_pago: "Cobro" }
+  const statusLabel: Record<string, string> = { libre: "Libre", ocupada: "Ocupada", reservada: "Reservada", pendiente_pago: "Cobro", en_limpieza: "Limpieza", fuera_servicio: "Fuera" }
+  const statusColor: Record<string, string> = { libre: "bg-green-100 text-green-700", ocupada: "bg-orange-100 text-orange-600", reservada: "bg-blue-100 text-blue-600", pendiente_pago: "bg-purple-100 text-purple-600", en_limpieza: "bg-yellow-100 text-yellow-700", fuera_servicio: "bg-gray-100 text-gray-500" }
 
   if (loading) return <div className="flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin" /></div>
 
@@ -386,8 +702,7 @@ function MesasPanel() {
                 <td className="p-3 font-bold text-lg">{t.table_number}</td>
                 <td className="p-3 text-center">{t.capacity} personas</td>
                 <td className="p-3 text-center">
-                  <span className={cn("px-2 py-1 rounded text-xs font-medium",
-                    t.status === "libre" ? "bg-gray-100 text-gray-600" : t.status === "ocupada" ? "bg-orange-100 text-orange-600" : "bg-blue-100 text-blue-600")}>
+                  <span className={cn("px-2 py-1 rounded text-xs font-medium", statusColor[t.status] || "bg-gray-100")}>
                     {statusLabel[t.status] || t.status}
                   </span>
                 </td>
@@ -408,14 +723,12 @@ function MesasPanel() {
             <DialogDescription>Configura la mesa.</DialogDescription>
           </DialogHeader>
           <div className="grid grid-cols-2 gap-3 mt-2">
-            <label className="space-y-1 text-sm">
-              <span>Número *</span>
+            <Label className="space-y-1 text-sm"><span>Número *</span>
               <Input type="number" value={form.table_number} onChange={(e) => setForm((f) => ({ ...f, table_number: e.target.value }))} />
-            </label>
-            <label className="space-y-1 text-sm">
-              <span>Capacidad *</span>
+            </Label>
+            <Label className="space-y-1 text-sm"><span>Capacidad *</span>
               <Input type="number" value={form.capacity} onChange={(e) => setForm((f) => ({ ...f, capacity: e.target.value }))} />
-            </label>
+            </Label>
           </div>
           <DialogFooter>
             <DialogClose asChild><Button variant="outline">Cancelar</Button></DialogClose>
@@ -428,3 +741,434 @@ function MesasPanel() {
     </div>
   )
 }
+
+// ============================================================
+// 6. GESTIÓN DE PERSONAL
+// ============================================================
+function PersonalPanel() {
+  const [users, setUsers] = useState<AppUser[]>([])
+  const [loading, setLoading] = useState(true)
+  const [open, setOpen] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [editing, setEditing] = useState<AppUser | null>(null)
+  const [form, setForm] = useState({ email: "", password: "", name: "", role: "cajero" })
+
+  const fetch = () => {
+    setLoading(true)
+    api.getUsers().then(setUsers).catch(() => {}).finally(() => setLoading(false))
+  }
+
+  useEffect(() => { fetch() }, [])
+
+  const openCreate = () => {
+    setEditing(null); setForm({ email: "", password: "", name: "", role: "cajero" }); setOpen(true)
+  }
+
+  const openEdit = (u: AppUser) => {
+    setEditing(u)
+    setForm({ email: u.email, password: "", name: u.name, role: u.role })
+    setOpen(true)
+  }
+
+  const handleSave = async () => {
+    if (!form.name.trim()) return
+    if (!editing && !form.password) return
+    setSaving(true)
+    try {
+      if (editing) {
+        await api.updateUser(editing.id, { name: form.name, role: form.role })
+        setUsers((prev) => prev.map((u) => u.id === editing.id ? { ...u, name: form.name, role: form.role as any } : u))
+      } else {
+        const created = await api.createUser({ email: form.email, password: form.password, name: form.name, role: form.role })
+        setUsers((prev) => [created, ...prev])
+      }
+      setOpen(false)
+    } catch (e: any) { alert(e.message) }
+    finally { setSaving(false) }
+  }
+
+  const toggleActive = async (u: AppUser) => {
+    try {
+      await api.updateUser(u.id, { active: !u.active })
+      setUsers((prev) => prev.map((x) => x.id === u.id ? { ...x, active: !x.active } : x))
+    } catch (e: any) { alert(e.message) }
+  }
+
+  if (loading) return <div className="flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin" /></div>
+
+  return (
+    <div>
+      <div className="flex items-center justify-between mb-4">
+        <span className="text-sm text-muted-foreground">{users.length} usuarios registrados</span>
+        <Button onClick={openCreate}><Plus className="h-4 w-4 mr-2" />Nuevo Usuario</Button>
+      </div>
+      <div className="bg-card rounded-lg border overflow-hidden">
+        <table className="w-full">
+          <thead><tr className="border-b">
+            <th className="text-left p-3 text-sm font-medium text-muted-foreground">Nombre</th>
+            <th className="text-left p-3 text-sm font-medium text-muted-foreground">Email</th>
+            <th className="text-center p-3 text-sm font-medium text-muted-foreground">Rol</th>
+            <th className="text-center p-3 text-sm font-medium text-muted-foreground">Estado</th>
+            <th className="text-center p-3 text-sm font-medium text-muted-foreground">Acción</th>
+          </tr></thead>
+          <tbody>
+            {users.length === 0 ? (
+              <tr><td colSpan={5} className="p-8 text-center text-muted-foreground">Sin usuarios</td></tr>
+            ) : users.map((u) => (
+              <tr key={u.id} className="border-b last:border-0">
+                <td className="p-3 font-medium">{u.name || "—"}</td>
+                <td className="p-3 text-sm text-muted-foreground">{u.email}</td>
+                <td className="p-3 text-center">
+                  <Badge variant={u.role === "gerente" ? "default" : u.role === "cocinero" ? "secondary" : "outline"}>
+                    {u.role === "gerente" ? "Admin" : u.role === "cocinero" ? "Cocinero" : "Cajero"}
+                  </Badge>
+                </td>
+                <td className="p-3 text-center">
+                  {u.active ? <Badge variant="default" className="bg-green-100 text-green-700 hover:bg-green-100">Activo</Badge>
+                    : <Badge variant="destructive">Inactivo</Badge>}
+                </td>
+                <td className="p-3 text-center space-x-1">
+                  <Button variant="ghost" size="icon" onClick={() => openEdit(u)}><Pencil className="h-4 w-4" /></Button>
+                  <Button variant="ghost" size="icon" onClick={() => toggleActive(u)}
+                    className={u.active ? "text-destructive" : "text-green-600"}>
+                    {u.active ? <Ban className="h-4 w-4" /> : <CheckCircle2 className="h-4 w-4" />}
+                  </Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{editing ? "Editar Usuario" : "Nuevo Usuario"}</DialogTitle>
+            <DialogDescription>{editing ? "Cambia el nombre o rol del usuario." : "Crea un nuevo empleado."}</DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-3 mt-2">
+            <Label className="space-y-1 text-sm"><span>Nombre *</span>
+              <Input value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />
+            </Label>
+            <Label className="space-y-1 text-sm"><span>Email</span>
+              <Input value={form.email} disabled={!!editing} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} />
+            </Label>
+            {!editing && (
+              <Label className="space-y-1 text-sm"><span>Contraseña *</span>
+                <Input type="password" value={form.password} onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))} />
+              </Label>
+            )}
+            <Label className="space-y-1 text-sm"><span>Rol</span>
+              <select value={form.role} onChange={(e) => setForm((f) => ({ ...f, role: e.target.value }))}
+                className="w-full h-9 px-2 rounded-lg border border-border bg-background text-sm">
+                <option value="cajero">Cajero</option>
+                <option value="cocinero">Cocinero</option>
+                <option value="gerente">Administrador</option>
+              </select>
+            </Label>
+          </div>
+          <DialogFooter>
+            <DialogClose asChild><Button variant="outline">Cancelar</Button></DialogClose>
+            <Button onClick={handleSave} disabled={saving}>
+              {saving ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Guardando...</> : editing ? "Guardar cambios" : "Crear usuario"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}
+
+// ============================================================
+// 7. CONFIGURACIÓN (DIAN)
+// ============================================================
+function ConfigPanel() {
+  const [config, setConfig] = useState<RestaurantConfig | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [saveMsg, setSaveMsg] = useState<{ type: "success" | "error"; text: string } | null>(null)
+  const [form, setForm] = useState<RestaurantConfig>({
+    business_name: "", nit: "", address: "", phone: "", iva_percentage: 19, suggested_tip: 10,
+    invoice_prefix: "INV", resolution_number: "", resolution_start: "", resolution_end: "",
+    resolution_date: null, technical_key: "", cufe_test_mode: true,
+  })
+
+  useEffect(() => {
+    api.getConfig().then((data) => {
+      if (data) setForm({ ...form, ...data })
+      setLoading(false)
+    }).catch(() => setLoading(false))
+  }, [])
+
+  const handleSave = async () => {
+    setSaving(true)
+    setSaveMsg(null)
+    try {
+      const saved = await api.updateConfig(form)
+      setConfig(saved)
+      setSaveMsg({ type: "success", text: "Configuración guardada exitosamente" })
+      setTimeout(() => setSaveMsg(null), 3000)
+    } catch (e: any) {
+      setSaveMsg({ type: "error", text: e.message })
+    }
+    finally { setSaving(false) }
+  }
+
+  if (loading) return <div className="flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin" /></div>
+
+  return (
+    <div className="max-w-2xl space-y-6">
+      <Card>
+        <CardHeader><CardTitle>Datos del Negocio</CardTitle></CardHeader>
+        <CardContent className="grid gap-4">
+          <div className="grid grid-cols-2 gap-4">
+            <Label className="space-y-1 text-sm"><span>Nombre del Negocio</span>
+              <Input value={form.business_name} onChange={(e) => setForm((f) => ({ ...f, business_name: e.target.value }))} />
+            </Label>
+            <Label className="space-y-1 text-sm"><span>NIT</span>
+              <Input value={form.nit} onChange={(e) => setForm((f) => ({ ...f, nit: e.target.value }))} />
+            </Label>
+          </div>
+          <Label className="space-y-1 text-sm"><span>Dirección</span>
+            <Input value={form.address} onChange={(e) => setForm((f) => ({ ...f, address: e.target.value }))} />
+          </Label>
+          <div className="grid grid-cols-2 gap-4">
+            <Label className="space-y-1 text-sm"><span>Teléfono</span>
+              <Input value={form.phone} onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))} />
+            </Label>
+            <Label className="space-y-1 text-sm"><span>IVA %</span>
+              <Input type="number" value={form.iva_percentage} onChange={(e) => setForm((f) => ({ ...f, iva_percentage: Number(e.target.value) }))} />
+            </Label>
+          </div>
+          <Label className="space-y-1 text-sm"><span>Propina sugerida %</span>
+            <Input type="number" value={form.suggested_tip} onChange={(e) => setForm((f) => ({ ...f, suggested_tip: Number(e.target.value) }))} />
+          </Label>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader><CardTitle>Resolución de Facturación Electrónica (DIAN)</CardTitle></CardHeader>
+        <CardContent className="grid gap-4">
+          <div className="grid grid-cols-2 gap-4">
+            <Label className="space-y-1 text-sm"><span>Prefijo</span>
+              <Input value={form.invoice_prefix} onChange={(e) => setForm((f) => ({ ...f, invoice_prefix: e.target.value }))} />
+            </Label>
+            <Label className="space-y-1 text-sm"><span>N° Resolución</span>
+              <Input value={form.resolution_number} onChange={(e) => setForm((f) => ({ ...f, resolution_number: e.target.value }))} />
+            </Label>
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            <Label className="space-y-1 text-sm"><span>N° Inicial</span>
+              <Input value={form.resolution_start} onChange={(e) => setForm((f) => ({ ...f, resolution_start: e.target.value }))} />
+            </Label>
+            <Label className="space-y-1 text-sm"><span>N° Final</span>
+              <Input value={form.resolution_end} onChange={(e) => setForm((f) => ({ ...f, resolution_end: e.target.value }))} />
+            </Label>
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            <Label className="space-y-1 text-sm"><span>Fecha de Vigencia</span>
+              <Input type="date" value={form.resolution_date || ""} onChange={(e) => setForm((f) => ({ ...f, resolution_date: e.target.value || null }))} />
+            </Label>
+            <Label className="space-y-1 text-sm flex items-end pb-2 gap-2">
+              <input type="checkbox" checked={form.cufe_test_mode} onChange={(e) => setForm((f) => ({ ...f, cufe_test_mode: e.target.checked }))}
+                className="h-4 w-4" />
+              <span>Modo prueba CUFE</span>
+            </Label>
+          </div>
+          <Label className="space-y-1 text-sm"><span>Llave Técnica (Technical Key)</span>
+            <textarea value={form.technical_key} onChange={(e) => setForm((f) => ({ ...f, technical_key: e.target.value }))}
+              className="w-full h-20 px-3 py-2 rounded-lg border border-border bg-background text-sm focus:outline-none focus:ring-1 focus:ring-primary/50" />
+          </Label>
+        </CardContent>
+      </Card>
+
+      <Button onClick={handleSave} disabled={saving}>
+        {saving ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Guardando...</> : "Guardar Configuración"}
+      </Button>
+    </div>
+  )
+}
+
+// ============================================================
+// 8. REPORTES FINANCIEROS
+// ============================================================
+function ReportesPanel() {
+  return (
+    <div className="space-y-6">
+      <CajaHistorico />
+      <AuditLogViewer />
+    </div>
+  )
+}
+
+function CajaHistorico() {
+  const [records, setRecords] = useState<CashRegisterRecord[]>([])
+  const [loading, setLoading] = useState(true)
+  const [expanded, setExpanded] = useState<string | null>(null)
+  const [dateFrom, setDateFrom] = useState("")
+  const [dateTo, setDateTo] = useState("")
+
+  const fetch = () => {
+    setLoading(true)
+    api.getRegisterHistoryFiltered({ from: dateFrom ? new Date(dateFrom).toISOString() : undefined, to: dateTo ? new Date(dateTo + "T23:59:59").toISOString() : undefined })
+      .then(setRecords).catch(() => {}).finally(() => setLoading(false))
+  }
+
+  useEffect(() => { fetch() }, [])
+
+  return (
+    <Card>
+      <CardHeader className="flex flex-row items-center justify-between">
+        <CardTitle>Historial de Arqueos de Caja</CardTitle>
+        <div className="flex items-center gap-2">
+          <Input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="w-36 text-xs h-8" />
+          <Input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="w-36 text-xs h-8" />
+          <Button variant="outline" size="sm" onClick={fetch}><Loader2 className="h-3 w-3 mr-1" />Filtrar</Button>
+        </div>
+      </CardHeader>
+      <CardContent>
+        {loading ? (
+          <div className="flex justify-center py-6"><Loader2 className="h-5 w-5 animate-spin" /></div>
+        ) : records.length === 0 ? (
+          <p className="text-center text-muted-foreground py-6">Sin registros de caja</p>
+        ) : (
+          <div className="space-y-2">
+            {records.map((r) => {
+              const isOpen = r.status === "abierta"
+              return (
+                <div key={r.id} className="border rounded-lg">
+                  <button onClick={() => setExpanded(expanded === r.id ? null : r.id)}
+                    className="w-full flex items-center justify-between p-3 text-sm hover:bg-accent/50 transition-colors">
+                    <div className="flex items-center gap-3">
+                      <Badge variant={isOpen ? "default" : "secondary"} className="text-xs">
+                        {isOpen ? "Abierta" : "Cerrada"}
+                      </Badge>
+                      <span className="font-medium">{new Date(r.opened_at).toLocaleDateString("es-CO")}</span>
+                      <span className="text-muted-foreground">{new Date(r.opened_at).toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" })}</span>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <span className="font-medium">{formatCurrency(Number(r.total_sales) + Number(r.total_manual_income) - Number(r.total_manual_expenses))}</span>
+                      {r.difference != null && Number(r.difference) !== 0 && (
+                        <span className={cn("text-xs font-medium px-2 py-0.5 rounded", Number(r.difference) > 0 ? "bg-green-100 text-green-700" : "bg-red-100 text-red-700")}>
+                          {Number(r.difference) > 0 ? `+${formatCurrency(Number(r.difference))}` : formatCurrency(Number(r.difference))}
+                        </span>
+                      )}
+                      {expanded === r.id ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                    </div>
+                  </button>
+                  {expanded === r.id && (
+                    <div className="px-3 pb-3 grid grid-cols-3 gap-3 text-sm border-t pt-3">
+                      <div><span className="text-muted-foreground">Apertura:</span> <span className="font-medium">{formatCurrency(Number(r.initial_amount))}</span></div>
+                      <div><span className="text-muted-foreground">Ventas:</span> <span className="font-medium">{formatCurrency(Number(r.total_sales))}</span></div>
+                      <div><span className="text-muted-foreground">Ingresos manuales:</span> <span className="font-medium">{formatCurrency(Number(r.total_manual_income))}</span></div>
+                      <div><span className="text-muted-foreground">Egresos:</span> <span className="font-medium text-red-600">{formatCurrency(Number(r.total_manual_expenses))}</span></div>
+                      <div><span className="text-muted-foreground">Esperado:</span> <span className="font-medium">{formatCurrency(Number(r.expected_cash))}</span></div>
+                      <div><span className="text-muted-foreground">Contado:</span> <span className="font-medium">{r.counted_cash != null ? formatCurrency(Number(r.counted_cash)) : "—"}</span></div>
+                      {r.observations && <div className="col-span-3"><span className="text-muted-foreground">Observaciones:</span> {r.observations}</div>}
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+function AuditLogViewer() {
+  const [logs, setLogs] = useState<any[]>([])
+  const [loading, setLoading] = useState(true)
+  const [page, setPage] = useState(1)
+  const [total, setTotal] = useState(0)
+  const [entityFilter, setEntityFilter] = useState("")
+  const [dateFrom, setDateFrom] = useState("")
+  const [dateTo, setDateTo] = useState("")
+
+  const fetch = (p = page) => {
+    setLoading(true)
+    api.getAuditLogs(p, 30, {
+      entity: entityFilter || undefined,
+      from: dateFrom ? new Date(dateFrom).toISOString() : undefined,
+      to: dateTo ? new Date(dateTo + "T23:59:59").toISOString() : undefined,
+    }).then((res) => { setLogs(res.data); setTotal(res.count); setPage(res.page || p) })
+      .catch(() => {}).finally(() => setLoading(false))
+  }
+
+  useEffect(() => { fetch() }, [])
+
+  const entities = Array.from(new Set(logs.map((l) => l.entity)))
+
+  return (
+    <Card>
+      <CardHeader className="flex flex-row items-center justify-between flex-wrap gap-2">
+        <CardTitle>Log de Auditoría</CardTitle>
+        <div className="flex items-center gap-2">
+          <select value={entityFilter} onChange={(e) => setEntityFilter(e.target.value)}
+            className="h-8 text-xs px-2 rounded border border-border bg-background">
+            <option value="">Todas las entidades</option>
+            {entities.map((e) => <option key={e} value={e}>{e}</option>)}
+          </select>
+          <Input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="w-32 text-xs h-8" />
+          <Input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="w-32 text-xs h-8" />
+          <Button variant="outline" size="sm" onClick={() => fetch(1)}><Search className="h-3 w-3 mr-1" />Buscar</Button>
+        </div>
+      </CardHeader>
+      <CardContent>
+        {loading ? (
+          <div className="flex justify-center py-6"><Loader2 className="h-5 w-5 animate-spin" /></div>
+        ) : logs.length === 0 ? (
+          <p className="text-center text-muted-foreground py-6">Sin registros de auditoría</p>
+        ) : (
+          <>
+            <div className="bg-card rounded-lg border overflow-hidden">
+              <table className="w-full">
+                <thead><tr className="border-b">
+                  <th className="text-left p-2 text-xs font-medium text-muted-foreground">Fecha/Hora</th>
+                  <th className="text-left p-2 text-xs font-medium text-muted-foreground">Usuario</th>
+                  <th className="text-left p-2 text-xs font-medium text-muted-foreground">Entidad</th>
+                  <th className="text-center p-2 text-xs font-medium text-muted-foreground">Acción</th>
+                  <th className="text-left p-2 text-xs font-medium text-muted-foreground">Valor Anterior</th>
+                  <th className="text-left p-2 text-xs font-medium text-muted-foreground">Valor Nuevo</th>
+                </tr></thead>
+                <tbody>
+                  {logs.map((log) => (
+                    <tr key={log.id} className="border-b last:border-0 text-xs">
+                      <td className="p-2 text-muted-foreground whitespace-nowrap">
+                        {new Date(log.created_at).toLocaleString("es-CO")}
+                      </td>
+                      <td className="p-2 font-medium">{log.user_id?.slice(0, 8) || "—"}</td>
+                      <td className="p-2">{log.entity}</td>
+                      <td className="p-2 text-center">
+                        <Badge variant={log.action === "crear" ? "default" : log.action === "editar" ? "secondary" : "destructive"} className="text-xs">
+                          {log.action}
+                        </Badge>
+                      </td>
+                      <td className="p-2 max-w-[200px] truncate text-muted-foreground">
+                        {log.old_values ? JSON.stringify(log.old_values).slice(0, 60) : "—"}
+                      </td>
+                      <td className="p-2 max-w-[200px] truncate text-muted-foreground">
+                        {log.new_values ? JSON.stringify(log.new_values).slice(0, 60) : "—"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="flex items-center justify-between mt-4">
+              <span className="text-sm text-muted-foreground">{total} registros</span>
+              <div className="flex gap-2">
+                <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => fetch(page - 1)}>Anterior</Button>
+                <span className="text-sm text-muted-foreground self-center">Pág {page}</span>
+                <Button variant="outline" size="sm" disabled={page * 30 >= total} onClick={() => fetch(page + 1)}>Siguiente</Button>
+              </div>
+            </div>
+          </>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+

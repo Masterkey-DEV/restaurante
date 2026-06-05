@@ -1,8 +1,9 @@
 "use client"
 
+import { useEffect, useRef, useCallback } from "react"
 import { useState } from "react"
 import {
-  Clock, User, UtensilsCrossed, Package, Play, Check, Loader2, RefreshCw, AlertCircle,
+  Clock, User, UtensilsCrossed, Package, Play, Check, Loader2, AlertCircle, Radio,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
@@ -13,13 +14,45 @@ export default function CocinaPage() {
   const { orders, loading, error, acceptOrder, markReady, refetch } = useKitchen()
   const [selectedTab, setSelectedTab] = useState<OrderStatus | "all">("all")
   const [actionLoading, setActionLoading] = useState<string | null>(null)
+  const [realtimeStatus, setRealtimeStatus] = useState<"connected" | "disconnected" | "connecting">("disconnected")
+  const realtimeRef = useRef<any>(null)
+
+  useEffect(() => {
+    let mounted = true
+    const initRealtime = async () => {
+      try {
+        setRealtimeStatus("connecting")
+        const { createClient } = await import("@insforge/sdk")
+        const insforge = createClient({
+          baseUrl: process.env.NEXT_PUBLIC_API_URL?.replace("/api", "") || "https://n89dh6y6.us-east.insforge.app",
+          anonKey: process.env.NEXT_PUBLIC_INSFORGE_ANON_KEY || "",
+        })
+        await insforge.realtime.connect()
+        if (!mounted) return
+        setRealtimeStatus("connected")
+        const res = await insforge.realtime.subscribe("kitchen:orders")
+        if (res.ok) {
+          insforge.realtime.on("order_updated", () => { if (mounted) refetch() })
+          realtimeRef.current = insforge
+        }
+      } catch {
+        if (mounted) setRealtimeStatus("disconnected")
+      }
+    }
+    initRealtime()
+    return () => {
+      mounted = false
+      if (realtimeRef.current) {
+        realtimeRef.current.realtime.unsubscribe("kitchen:orders")
+        realtimeRef.current.realtime.disconnect()
+      }
+    }
+  }, [refetch])
 
   const filteredOrders = selectedTab === "all"
-    ? orders
-    : orders.filter((order) => order.status === selectedTab)
+    ? orders : orders.filter((order) => order.status === selectedTab)
 
-  const getOrdersByStatus = (status: OrderStatus) =>
-    orders.filter((o) => o.status === status)
+  const getOrdersByStatus = (status: OrderStatus) => orders.filter((o) => o.status === status)
 
   const statusTabs = [
     { key: "pendiente" as OrderStatus, label: "Pendientes", icon: Clock },
@@ -66,8 +99,8 @@ export default function CocinaPage() {
 
   return (
     <div className="p-6">
-      <div className="flex items-center justify-between mb-6">
-        <div className="flex gap-2">
+      <div className="flex items-center justify-between mb-6 flex-wrap gap-2">
+        <div className="flex gap-2 flex-wrap">
           <button onClick={() => setSelectedTab("all")}
             className={cn("px-4 py-2 rounded-full text-sm font-medium transition-colors",
               selectedTab === "all" ? "bg-primary text-primary-foreground" : "bg-card text-foreground border border-border hover:bg-accent")}>
@@ -89,10 +122,16 @@ export default function CocinaPage() {
           })}
         </div>
 
-        <Button variant="outline" size="sm" onClick={refetch} disabled={loading}>
-          <RefreshCw className={cn("h-4 w-4 mr-1", loading && "animate-spin")} />
-          Actualizar
-        </Button>
+        <div className="flex items-center gap-2">
+          <span className={cn("flex items-center gap-1 text-xs", realtimeStatus === "connected" ? "text-green-600" : "text-muted-foreground")}>
+            <Radio className={cn("h-3 w-3", realtimeStatus === "connected" && "animate-pulse")} />
+            {realtimeStatus === "connected" ? "En vivo" : realtimeStatus === "connecting" ? "Conectando..." : "Offline"}
+          </span>
+          <Button variant="outline" size="sm" onClick={refetch} disabled={loading}>
+            <Loader2 className={cn("h-4 w-4 mr-1", loading && "animate-spin")} />
+            Actualizar
+          </Button>
+        </div>
       </div>
 
       {error && (
@@ -102,36 +141,39 @@ export default function CocinaPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {filteredOrders.length === 0 ? (
-          <div className="col-span-3 flex flex-col items-center justify-center py-20 text-muted-foreground">
+          <div className="col-span-full flex flex-col items-center justify-center py-20 text-muted-foreground">
             <Package className="h-12 w-12 mb-2 opacity-30" />
             <p className="text-sm">No hay órdenes en esta categoría</p>
           </div>
         ) : (
           filteredOrders.map((order) => (
             <div key={order.id} className={cn("rounded-lg border-l-4 border p-4", getStatusColor(order.status))}>
-              <div className="flex items-start justify-between mb-4">
-                <div>
-                  <h3 className={cn("text-2xl font-bold",
-                    order.status === "pendiente" ? "text-[#f97316]" : "text-primary")}>
-                    {order.orderNumber}
-                  </h3>
-                  <div className="flex items-center gap-2 text-sm text-muted-foreground mt-1">
-                    {order.tableNumber ? (
-                      <><UtensilsCrossed className="h-3 w-3" /><span>Mesa {order.tableNumber}</span></>
-                    ) : (
-                      <><Package className="h-3 w-3" /><span>Para llevar</span></>
-                    )}
-                    <span className="mx-1">•</span>
-                    <User className="h-3 w-3" />
-                    <span>{order.waiter}</span>
+              <div className="mb-4">
+                <div className="flex items-start justify-between">
+                  <div>
+                    <h3 className={cn("text-2xl font-bold",
+                      order.status === "pendiente" ? "text-[#f97316]" : "text-primary")}>
+                      {order.orderNumber}
+                    </h3>
+                    <div className="flex items-center gap-2 text-sm text-muted-foreground mt-1">
+                      {order.tableNumbers && order.tableNumbers.length > 0 ? (
+                        <><UtensilsCrossed className="h-3 w-3" /><span>{order.tableLabel}</span></>
+                      ) : (
+                        <><Package className="h-3 w-3" /><span>Para llevar</span></>
+                      )}
+                      <span className="mx-1">•</span>
+                      <User className="h-3 w-3" />
+                      <span>{order.waiter}</span>
+                    </div>
                   </div>
                 </div>
-                <span className={cn("px-2 py-1 rounded text-xs font-medium flex items-center gap-1", getTimeColor(order.status))}>
-                  <Clock className="h-3 w-3" />
-                  {order.time}
-                </span>
+                {order.notes && (
+                  <div className="mt-2 px-3 py-2 bg-muted/50 rounded-lg text-xs text-muted-foreground border border-border/50">
+                    <span className="font-medium">Notas: </span>{order.notes}
+                  </div>
+                )}
               </div>
 
               <div className="space-y-3 mb-4">
@@ -151,13 +193,13 @@ export default function CocinaPage() {
               </div>
 
               {order.status === "pendiente" && (
-                <Button className="w-full bg-primary hover:bg-primary/90" onClick={() => handleAccept(order.id)} disabled={actionLoading === order.id}>
+                <Button className="w-full" onClick={() => handleAccept(order.id)} disabled={actionLoading === order.id}>
                   {actionLoading === order.id ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Play className="h-4 w-4 mr-2" />}
                   Iniciar preparación
                 </Button>
               )}
               {order.status === "preparacion" && (
-                <Button className="w-full bg-primary hover:bg-primary/90" onClick={() => handleMarkReady(order.id)} disabled={actionLoading === order.id}>
+                <Button className="w-full" onClick={() => handleMarkReady(order.id)} disabled={actionLoading === order.id}>
                   {actionLoading === order.id ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Check className="h-4 w-4 mr-2" />}
                   Marcar como Listo
                 </Button>
