@@ -190,17 +190,7 @@ function CajeroContent() {
     finally { setOpeningRegister(false) }
   }
 
-  const handleCloseRegister = async () => {
-    if (!registerId) return
-    const counted = prompt("Ingrese el conteo final de caja:")
-    if (!counted) return
-    try {
-      await api.closeRegister(registerId, { counted_cash: Number(counted) })
-      setRegisterOpen(false)
-      setRegisterId(null)
-      setShowOpenRegister(true)
-    } catch (e: any) { alert(e.message) }
-  }
+  const goToCierre = () => router.push("/dashboard/caja")
 
   const [savingDraft, setSavingDraft] = useState(false)
 
@@ -294,7 +284,7 @@ function CajeroContent() {
                 <input placeholder="Buscar plato, bebida..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)}
                   className="w-full h-9 pl-9 pr-3 text-sm rounded-lg border border-border bg-muted/30 focus:outline-none focus:ring-1 focus:ring-primary/50 focus:bg-background transition-all" />
               </div>
-              <Button variant="outline" size="sm" onClick={handleCloseRegister} className="shrink-0 text-destructive border-destructive/30 hover:bg-destructive/10">
+              <Button variant="outline" size="sm" onClick={goToCierre} className="shrink-0 text-destructive border-destructive/30 hover:bg-destructive/10">
                 <LogOut className="h-3.5 w-3.5 mr-1" /> Cerrar caja
               </Button>
             </div>

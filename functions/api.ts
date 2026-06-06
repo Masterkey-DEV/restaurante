@@ -618,9 +618,12 @@ async function handleCashRegister(req: Request, method: string, path: string[]):
     const { counted_cash, observations } = await req.json();
     const register = await db.from('cash_registers').select('*').eq('id', path[1]).single();
     if (!register.data || register.data.status === 'cerrada') return error('Caja no encontrada o ya cerrada', 400);
-    const reg = register.data;
+
+    await db.rpc('update_cash_register_totals' as any, { register_id: path[1] });
+
+    const { data: reg } = await db.from('cash_registers').select('*').eq('id', path[1]).single();
     const expected = Number(reg.initial_amount) + Number(reg.total_sales) + Number(reg.total_manual_income) - Number(reg.total_manual_expenses);
-    const diff = counted_cash - expected;
+    const diff = Number(counted_cash) - expected;
     const { data } = await db.from('cash_registers').update({
       closed_at: new Date().toISOString(),
       counted_cash, expected_cash: expected, difference: diff,

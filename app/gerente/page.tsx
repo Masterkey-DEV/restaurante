@@ -1035,36 +1035,127 @@ function CajaHistorico() {
           <div className="space-y-2">
             {records.map((r) => {
               const isOpen = r.status === "abierta"
+              const initial = Number(r.initial_amount)
+              const sales = Number(r.total_sales)
+              const income = Number(r.total_manual_income)
+              const expenses = Number(r.total_manual_expenses)
+              const expected = Number(r.expected_cash)
+              const counted = r.counted_cash != null ? Number(r.counted_cash) : null
+              const diff = r.difference != null ? Number(r.difference) : null
+              const movimiento = sales + income - expenses
+
               return (
                 <div key={r.id} className="border rounded-lg">
                   <button onClick={() => setExpanded(expanded === r.id ? null : r.id)}
                     className="w-full flex items-center justify-between p-3 text-sm hover:bg-accent/50 transition-colors">
-                    <div className="flex items-center gap-3">
-                      <Badge variant={isOpen ? "default" : "secondary"} className="text-xs">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Badge variant={isOpen ? "default" : "secondary"} className="text-xs shrink-0">
                         {isOpen ? "Abierta" : "Cerrada"}
                       </Badge>
-                      <span className="font-medium">{new Date(r.opened_at).toLocaleDateString("es-CO")}</span>
-                      <span className="text-muted-foreground">{new Date(r.opened_at).toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" })}</span>
+                      <span className="font-medium truncate">{new Date(r.opened_at).toLocaleDateString("es-CO", { day: "numeric", month: "short" })}</span>
+                      <span className="text-muted-foreground shrink-0 hidden sm:inline">{new Date(r.opened_at).toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" })}</span>
                     </div>
-                    <div className="flex items-center gap-3">
-                      <span className="font-medium">{formatCurrency(Number(r.total_sales) + Number(r.total_manual_income) - Number(r.total_manual_expenses))}</span>
-                      {r.difference != null && Number(r.difference) !== 0 && (
-                        <span className={cn("text-xs font-medium px-2 py-0.5 rounded", Number(r.difference) > 0 ? "bg-green-100 text-green-700" : "bg-red-100 text-red-700")}>
-                          {Number(r.difference) > 0 ? `+${formatCurrency(Number(r.difference))}` : formatCurrency(Number(r.difference))}
+                    <div className="flex items-center gap-2 shrink-0 ml-2">
+                      {isOpen ? (
+                        <div className="flex items-center gap-1.5 text-xs">
+                          <span className="text-muted-foreground">Inicial:</span>
+                          <span className="font-medium">{formatCurrency(initial)}</span>
+                          {movimiento !== 0 && (
+                            <span className={cn("ml-1 text-xs font-medium px-1.5 py-0.5 rounded", movimiento > 0 ? "bg-green-100 text-green-700" : "bg-red-100 text-red-700")}>
+                              {movimiento > 0 ? `+${formatCurrency(movimiento)}` : formatCurrency(movimiento)}
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <span className={cn(
+                          "text-xs font-medium px-2 py-0.5 rounded whitespace-nowrap",
+                          diff === 0 ? "bg-blue-100 text-blue-700" :
+                          diff != null && diff > 0 ? "bg-green-100 text-green-700" :
+                          diff != null && diff < 0 ? "bg-red-100 text-red-700" :
+                          "bg-gray-100 text-gray-600"
+                        )}>
+                          {diff === 0 ? "Cuadrado" :
+                           diff != null && diff > 0 ? `Sobra ${formatCurrency(diff)}` :
+                           diff != null && diff < 0 ? `Falta ${formatCurrency(Math.abs(diff))}` :
+                           "Sin cerrar"}
                         </span>
                       )}
-                      {expanded === r.id ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                      {expanded === r.id ? <ChevronUp className="h-4 w-4 shrink-0" /> : <ChevronDown className="h-4 w-4 shrink-0" />}
                     </div>
                   </button>
                   {expanded === r.id && (
-                    <div className="px-3 pb-3 grid grid-cols-3 gap-3 text-sm border-t pt-3">
-                      <div><span className="text-muted-foreground">Apertura:</span> <span className="font-medium">{formatCurrency(Number(r.initial_amount))}</span></div>
-                      <div><span className="text-muted-foreground">Ventas:</span> <span className="font-medium">{formatCurrency(Number(r.total_sales))}</span></div>
-                      <div><span className="text-muted-foreground">Ingresos manuales:</span> <span className="font-medium">{formatCurrency(Number(r.total_manual_income))}</span></div>
-                      <div><span className="text-muted-foreground">Egresos:</span> <span className="font-medium text-red-600">{formatCurrency(Number(r.total_manual_expenses))}</span></div>
-                      <div><span className="text-muted-foreground">Esperado:</span> <span className="font-medium">{formatCurrency(Number(r.expected_cash))}</span></div>
-                      <div><span className="text-muted-foreground">Contado:</span> <span className="font-medium">{r.counted_cash != null ? formatCurrency(Number(r.counted_cash)) : "—"}</span></div>
-                      {r.observations && <div className="col-span-3"><span className="text-muted-foreground">Observaciones:</span> {r.observations}</div>}
+                    <div className="px-3 pb-3 border-t pt-3">
+                      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
+                        <div className="space-y-2">
+                          <div>
+                            <span className="text-muted-foreground text-xs">Apertura (monto inicial)</span>
+                            <p className="font-medium">{formatCurrency(initial)}</p>
+                          </div>
+                          <div>
+                            <span className="text-muted-foreground text-xs">Ingresos manuales</span>
+                            <p className="font-medium text-green-600">+{formatCurrency(income)}</p>
+                          </div>
+                        </div>
+                        <div className="space-y-2">
+                          <div>
+                            <span className="text-muted-foreground text-xs">Ventas del turno</span>
+                            <p className="font-medium">+{formatCurrency(sales)}</p>
+                          </div>
+                          <div>
+                            <span className="text-muted-foreground text-xs">Egresos</span>
+                            <p className="font-medium text-red-600">−{formatCurrency(expenses)}</p>
+                          </div>
+                        </div>
+                        <div className="space-y-2">
+                          <div>
+                            <span className="text-muted-foreground text-xs">Monto esperado</span>
+                            <p className="font-bold text-base">
+                              {isOpen ? "—" : formatCurrency(expected)}
+                            </p>
+                            <span className="text-[10px] text-muted-foreground">
+                              apertura + ventas + ingresos − egresos
+                            </span>
+                          </div>
+                        </div>
+                        <div className="space-y-2">
+                          <div>
+                            <span className="text-muted-foreground text-xs">Monto contado</span>
+                            <p className="font-bold text-base">{counted !== null ? formatCurrency(counted) : "—"}</p>
+                          </div>
+                          <div className={cn("rounded-lg p-2 flex flex-col justify-center items-center",
+                            diff === 0 ? "bg-blue-50" :
+                            diff != null && diff > 0 ? "bg-green-50" :
+                            diff != null && diff < 0 ? "bg-red-50" :
+                            "bg-gray-50")}>
+                            <span className="text-[10px] text-muted-foreground">
+                              {diff === 0 ? "Cuadrado" :
+                               diff != null && diff > 0 ? "Sobrante" :
+                               diff != null && diff < 0 ? "Faltante" :
+                               "Diferencia"}
+                            </span>
+                            <p className={cn("text-base font-bold",
+                              diff === 0 ? "text-blue-700" :
+                              diff != null && diff > 0 ? "text-green-700" :
+                              diff != null && diff < 0 ? "text-red-700" :
+                              "text-gray-400")}>
+                              {diff === 0 ? "$0" :
+                               diff != null && diff > 0 ? `+${formatCurrency(diff)}` :
+                               diff != null && diff < 0 ? formatCurrency(diff) :
+                               "—"}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                      {(r.closed_at || r.observations) && (
+                        <div className="grid grid-cols-2 gap-3 text-xs mt-3 pt-3 border-t">
+                          {r.closed_at && (
+                            <div><span className="text-muted-foreground">Cierre:</span> <span className="font-medium">{new Date(r.closed_at).toLocaleString("es-CO")}</span></div>
+                          )}
+                          {r.observations && (
+                            <div className={r.closed_at ? "" : "col-span-2"}><span className="text-muted-foreground">Observaciones:</span> <span>{r.observations}</span></div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
