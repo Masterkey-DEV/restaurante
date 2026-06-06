@@ -1,0 +1,61 @@
+/* Print styles for thermal ticket 80mm */
+
+@media print {
+  @page {
+    margin: 0;
+    size: 80mm auto;
+  }
+
+  html {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+    forced-color-adjust: none;
+  }
+
+  body {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #fff !important;
+  }
+
+  /* Hide everything except the ticket */
+  body > *:not(.print-ticket-wrapper) {
+    display: none !important;
+  }
+
+  .print-ticket-wrapper {
+    display: block !important;
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 80mm;
+    font-family: 'Courier New', 'Lucida Console', monospace;
+    font-size: 11px;
+    line-height: 1.4;
+    color: #000;
+    background: #fff;
+  }
+
+  /* Remove browser print artifacts */
+  #header, #footer, .header, .footer {
+    display: none !important;
+  }
+
+  /* Ensure background colors and images print */
+  img {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  /* Avoid page breaks inside the ticket */
+  .print-ticket-wrapper {
+    page-break-after: avoid;
+    page-break-inside: avoid;
+  }
+}
+
+@media screen {
+  .print-ticket-wrapper {
+    display: none;
+  }
+}

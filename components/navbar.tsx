@@ -2,7 +2,7 @@
 
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
-import { Calendar, Utensils, ChefHat, Package, BarChart3, LogOut, User, Settings, DollarSign } from "lucide-react"
+import { Calendar, Utensils, ChefHat, Package, BarChart3, LogOut, User, Settings, DollarSign, FileText } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { useAuth } from "@/components/auth-provider"
 
@@ -30,6 +30,7 @@ export function Navbar() {
         return [
           { href: "/cajero", label: "Ventas", icon: DollarSign },
           { href: "/tables", label: "Mesas", icon: Utensils },
+          { href: "/cajero/invoices", label: "Facturas", icon: FileText },
         ]
       case "cocinero":
         return [

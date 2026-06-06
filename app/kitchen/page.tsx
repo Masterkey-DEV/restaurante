@@ -2,18 +2,17 @@
 
 import { useState } from "react"
 import {
-  Clock, User, UtensilsCrossed, Package, Play, Check, Loader2,
+  Clock, User, UtensilsCrossed, Package, Play, Check, Loader2, RefreshCw, AlertCircle,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { useKitchen } from "@/hooks/use-kitchen"
-import type { KitchenOrder, OrderStatus } from "@/hooks/use-kitchen"
+import type { OrderStatus } from "@/lib/types"
 
 export default function KitchenPage() {
-  const { orders, loading, acceptOrder, markReady } = useKitchen()
+  const { orders, loading, error, acceptOrder, markReady, refetch } = useKitchen()
   const [selectedTab, setSelectedTab] = useState<OrderStatus | "all">("all")
-  const [accepting, setAccepting] = useState<string | null>(null)
-  const [readyLoading, setReadyLoading] = useState<string | null>(null)
+  const [actionLoading, setActionLoading] = useState<string | null>(null)
 
   const filteredOrders = selectedTab === "all"
     ? orders
@@ -23,21 +22,21 @@ export default function KitchenPage() {
     orders.filter((o) => o.status === status)
 
   const statusTabs = [
-    { key: "pendiente" as OrderStatus, label: "Pendientes", icon: Clock, color: "bg-[#f97316]" },
-    { key: "preparacion" as OrderStatus, label: "En preparación", icon: UtensilsCrossed, color: "bg-primary" },
-    { key: "listo" as OrderStatus, label: "Listos", icon: Package, color: "bg-primary" },
+    { key: "pendiente" as OrderStatus, label: "Pendientes", icon: Clock },
+    { key: "preparacion" as OrderStatus, label: "En preparación", icon: UtensilsCrossed },
+    { key: "listo" as OrderStatus, label: "Listos", icon: Package },
   ]
 
   const handleAccept = async (id: string) => {
-    setAccepting(id)
+    setActionLoading(id)
     try { await acceptOrder(id) } catch (e: any) { alert(e.message) }
-    finally { setAccepting(null) }
+    finally { setActionLoading(null) }
   }
 
   const handleMarkReady = async (id: string) => {
-    setReadyLoading(id)
+    setActionLoading(id)
     try { await markReady(id) } catch (e: any) { alert(e.message) }
-    finally { setReadyLoading(null) }
+    finally { setActionLoading(null) }
   }
 
   const getStatusColor = (status: OrderStatus) => {
@@ -56,7 +55,7 @@ export default function KitchenPage() {
     }
   }
 
-  if (loading) {
+  if (loading && orders.length === 0) {
     return (
       <div className="flex h-[calc(100vh-4rem)] items-center justify-center text-muted-foreground text-sm gap-2">
         <Loader2 className="h-4 w-4 animate-spin" />
@@ -89,7 +88,19 @@ export default function KitchenPage() {
             )
           })}
         </div>
+
+        <Button variant="outline" size="sm" onClick={refetch} disabled={loading}>
+          <RefreshCw className={cn("h-4 w-4 mr-1", loading && "animate-spin")} />
+          Actualizar
+        </Button>
       </div>
+
+      {error && (
+        <div className="flex items-center gap-2 mb-4 px-4 py-3 bg-destructive/10 border border-destructive/20 rounded-lg text-destructive text-sm">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          {error}
+        </div>
+      )}
 
       <div className="grid grid-cols-3 gap-4">
         {filteredOrders.length === 0 ? (
@@ -140,14 +151,14 @@ export default function KitchenPage() {
               </div>
 
               {order.status === "pendiente" && (
-                <Button className="w-full bg-primary hover:bg-primary/90" onClick={() => handleAccept(order.id)} disabled={accepting === order.id}>
-                  {accepting === order.id ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Play className="h-4 w-4 mr-2" />}
+                <Button className="w-full bg-primary hover:bg-primary/90" onClick={() => handleAccept(order.id)} disabled={actionLoading === order.id}>
+                  {actionLoading === order.id ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Play className="h-4 w-4 mr-2" />}
                   Iniciar preparación
                 </Button>
               )}
               {order.status === "preparacion" && (
-                <Button className="w-full bg-primary hover:bg-primary/90" onClick={() => handleMarkReady(order.id)} disabled={readyLoading === order.id}>
-                  {readyLoading === order.id ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Check className="h-4 w-4 mr-2" />}
+                <Button className="w-full bg-primary hover:bg-primary/90" onClick={() => handleMarkReady(order.id)} disabled={actionLoading === order.id}>
+                  {actionLoading === order.id ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Check className="h-4 w-4 mr-2" />}
                   Marcar como Listo
                 </Button>
               )}

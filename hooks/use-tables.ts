@@ -4,13 +4,13 @@ import { useState, useEffect, useCallback } from 'react'
 import { api } from '@/lib/api'
 import type { Table } from '@/lib/types'
 
+export type TableStatus = 'libre' | 'ocupada' | 'reservada' | 'pendiente_pago' | 'en_limpieza' | 'fuera_servicio'
+
 export interface DisplayTable {
   id: string
   number: number
   capacity: number
-  status: 'libre' | 'ocupada' | 'reservada' | 'cobro'
-  time?: string
-  waiter?: string
+  status: TableStatus
 }
 
 export function useTables() {
@@ -21,16 +21,17 @@ export function useTables() {
   const fetch = useCallback(async () => {
     try {
       setLoading(true)
+      setError(null)
       const res = await api.getTables()
       const mapped: DisplayTable[] = res.data.map((t: Table) => ({
         id: t.id,
         number: t.table_number,
         capacity: t.capacity,
-        status: t.status === 'pendiente_pago' ? 'cobro' : t.status as DisplayTable['status'],
+        status: t.status as DisplayTable['status'],
       }))
       setTables(mapped)
     } catch (e: any) {
-      setError(e.message)
+      setError(e.message || 'Error al cargar mesas')
     } finally {
       setLoading(false)
     }

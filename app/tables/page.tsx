@@ -2,13 +2,17 @@
 
 import { useState, useEffect } from "react"
 import {
-  Users, Clock, Check, ArrowLeftRight, ArrowUpDown, Plus, Loader2,
+  Users, Clock, Check, ArrowLeftRight, ArrowUpDown, Plus, Loader2, ChevronDown,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import Link from "next/link"
-import { useTables, type DisplayTable } from "@/hooks/use-tables"
-import type { TableStatus } from "@/hooks/use-tables"
+import { useTables, type DisplayTable, type TableStatus } from "@/hooks/use-tables"
+import { MergeTablesModal } from "@/components/merge-tables-modal"
+import { api } from "@/lib/api"
 
 const zones = ["Salón Principal", "Terraza", "Barra"]
 
@@ -16,19 +20,40 @@ const statusConfig: Record<string, { label: string; bgColor: string; textColor: 
   libre: { label: "Libre", bgColor: "bg-card", textColor: "text-foreground", dotColor: "bg-gray-300" },
   ocupada: { label: "Ocupada", bgColor: "bg-[#fce4d6]", textColor: "text-[#c75a00]", dotColor: "bg-[#fca574]" },
   reservada: { label: "Reservada", bgColor: "bg-[#b8860b]", textColor: "text-white", dotColor: "bg-[#b8860b]" },
-  cobro: { label: "Cobro", bgColor: "bg-[#3b82f6]", textColor: "text-white", dotColor: "bg-[#3b82f6]" },
+  pendiente_pago: { label: "Cobro", bgColor: "bg-[#3b82f6]", textColor: "text-white", dotColor: "bg-[#3b82f6]" },
+  en_limpieza: { label: "Limpieza", bgColor: "bg-[#eab308]", textColor: "text-white", dotColor: "bg-[#eab308]" },
+  fuera_servicio: { label: "Fuera Servicio", bgColor: "bg-[#6b7280]", textColor: "text-white", dotColor: "bg-[#6b7280]" },
+}
+
+const statusLabels: Record<TableStatus, string> = {
+  libre: "Libre",
+  ocupada: "Ocupada",
+  reservada: "Reservada",
+  pendiente_pago: "Cobro",
+  en_limpieza: "Limpieza",
+  fuera_servicio: "Fuera Servicio",
 }
 
 export default function TablesPage() {
-  const { tables, loading } = useTables()
+  const { tables, loading, refetch } = useTables()
   const [selectedZone, setSelectedZone] = useState("Salón Principal")
   const [selectedTable, setSelectedTable] = useState<DisplayTable | null>(null)
+  const [mergeOpen, setMergeOpen] = useState(false)
 
   useEffect(() => {
     if (tables.length > 0 && !selectedTable) {
       setSelectedTable(tables[0])
     }
   }, [tables, selectedTable])
+
+  const handleStatusChange = async (tableId: string, status: TableStatus) => {
+    try {
+      await api.updateTableStatus(tableId, status)
+      refetch()
+    } catch (e: any) {
+      alert(e.message || "Error al cambiar estado")
+    }
+  }
 
   if (loading) {
     return (
@@ -68,29 +93,46 @@ export default function TablesPage() {
             const config = statusConfig[table.status] || statusConfig.libre
             const isSelected = selectedTable?.id === table.id
             return (
-              <button key={table.id} onClick={() => setSelectedTable(table)}
-                className={cn("relative p-4 rounded-lg border-2 transition-all min-h-[120px] flex flex-col",
-                  config.bgColor, config.textColor,
-                  isSelected ? "border-primary ring-2 ring-primary/20" : "border-transparent",
-                  "hover:shadow-md")}>
+              <div key={table.id} className={cn("relative p-4 rounded-lg border-2 transition-all min-h-[120px] flex flex-col cursor-pointer",
+                config.bgColor, config.textColor,
+                isSelected ? "border-primary ring-2 ring-primary/20" : "border-transparent",
+                "hover:shadow-md")} onClick={() => setSelectedTable(table)}>
                 <div className="flex items-center justify-between text-xs opacity-80">
                   <div className="flex items-center gap-1">
                     <Users className="h-3 w-3" />
                     {table.capacity}
                   </div>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
+                      <button className="rounded-full p-1 hover:bg-black/10 transition-colors">
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-44">
+                      {Object.entries(statusLabels).map(([key, label]) => {
+                        if (key === table.status) return null
+                        return (
+                          <DropdownMenuItem key={key} onClick={(e) => { e.stopPropagation(); handleStatusChange(table.id, key as TableStatus) }}>
+                            <span className={cn("w-2 h-2 rounded-full mr-2", statusConfig[key]?.dotColor || "bg-gray-300")} />
+                            {label}
+                          </DropdownMenuItem>
+                        )
+                      })}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 </div>
                 <div className="flex-1 flex items-center justify-center">
                   <span className="text-4xl font-bold">{table.number}</span>
                 </div>
                 <div className="text-xs text-center">
-                  {table.status === "libre" ? "Libre" : table.status === "cobro" ? <div className="flex items-center justify-center gap-1"><span>💳</span> Cobro</div> : null}
+                  {table.status === "libre" ? "Libre" : table.status === "pendiente_pago" ? <div className="flex items-center justify-center gap-1"><span>💳</span> Cobro</div> : table.status === "en_limpieza" ? "Limpieza" : table.status === "fuera_servicio" ? "Fuera Servicio" : null}
                 </div>
                 {isSelected && (
                   <div className="absolute -top-2 -right-2 w-6 h-6 bg-primary rounded-full flex items-center justify-center">
                     <Check className="h-4 w-4 text-primary-foreground" />
                   </div>
                 )}
-              </button>
+              </div>
             )
           })}
         </div>
@@ -128,7 +170,7 @@ export default function TablesPage() {
             </div>
 
             <div className="space-y-2">
-              <Button variant="outline" className="w-full justify-start">
+              <Button variant="outline" className="w-full justify-start" onClick={() => setMergeOpen(true)}>
                 <ArrowUpDown className="h-4 w-4 mr-3" /> Unir mesas
               </Button>
               <Button variant="outline" className="w-full justify-start">
@@ -145,6 +187,8 @@ export default function TablesPage() {
           </div>
         )}
       </div>
+
+      <MergeTablesModal open={mergeOpen} onOpenChange={setMergeOpen} onSuccess={refetch} />
     </div>
   )
 }

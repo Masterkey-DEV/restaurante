@@ -1,12 +1,14 @@
 "use client"
 
 import { useState, useEffect, useMemo, useRef } from "react"
-import { useSearchParams } from "next/navigation"
+import { useSearchParams, useRouter } from "next/navigation"
 import { Search, Minus, Plus, Save, CreditCard, ChevronDown, ChevronUp, UtensilsCrossed, Loader2, DollarSign, LogOut } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { formatCOP, IVA_RATE, CURRENCY } from "@/lib/format"
 import Image from "next/image"
 import { useProducts } from "@/hooks/use-products"
 import { useAuth } from "@/components/auth-provider"
+import MixedPaymentModal from "@/components/mixed-payment-modal"
 import { api } from "@/lib/api"
 import { Button } from "@/components/ui/button"
 
@@ -23,14 +25,6 @@ interface ItemOrden {
   quantity: number
   notes?: string
 }
-
-type MetodoPago = "Efectivo" | "Tarjeta débito" | "Tarjeta crédito" | "Transferencia" | "QR" | "Pago mixto"
-
-const IVA_RATE = 0.08
-const CURRENCY = "COP"
-
-const formatCOP = (value: number) =>
-  new Intl.NumberFormat("es-CO", { style: "currency", currency: CURRENCY, maximumFractionDigits: 0 }).format(value)
 
 function ProductCard({ product, onAdd }: { product: ProductoDisplay; onAdd: () => void }) {
   return (
@@ -57,58 +51,30 @@ function ProductCard({ product, onAdd }: { product: ProductoDisplay; onAdd: () =
   )
 }
 
-function OrderItemRow({ item, onUpdate }: { item: ItemOrden; onUpdate: (delta: number) => void }) {
+function OrderItemRow({ item, onUpdate, onNotesChange }: { item: ItemOrden; onUpdate: (delta: number) => void; onNotesChange?: (notes: string) => void }) {
   return (
-    <div className="flex items-center gap-2 py-2.5 border-b border-border/50 last:border-0">
-      <div className="flex-1 min-w-0">
-        <p className="text-sm font-medium leading-tight truncate">{item.product.name}</p>
-        {item.notes && <p className="text-[11px] text-muted-foreground mt-0.5 truncate">{item.notes}</p>}
+    <div className="flex flex-col gap-1.5 py-2.5 border-b border-border/50 last:border-0">
+      <div className="flex items-center gap-2">
+        <div className="flex-1 min-w-0">
+          <p className="text-sm font-medium leading-tight truncate">{item.product.name}</p>
+        </div>
+        <div className="flex items-center border border-border rounded-lg overflow-hidden shrink-0">
+          <button onClick={() => onUpdate(-1)} aria-label="Reducir cantidad" className="p-1.5 hover:bg-destructive/10 hover:text-destructive transition-colors"><Minus className="h-3 w-3" /></button>
+          <span className="px-2.5 text-sm font-semibold min-w-[1.5rem] text-center">{item.quantity}</span>
+          <button onClick={() => onUpdate(1)} aria-label="Aumentar cantidad" className="p-1.5 hover:bg-primary/10 hover:text-primary transition-colors"><Plus className="h-3 w-3" /></button>
+        </div>
+        <span className="text-sm font-semibold w-20 text-right shrink-0 tabular-nums">{formatCOP(item.product.price * item.quantity)}</span>
       </div>
-      <div className="flex items-center border border-border rounded-lg overflow-hidden shrink-0">
-        <button onClick={() => onUpdate(-1)} aria-label="Reducir cantidad" className="p-1.5 hover:bg-destructive/10 hover:text-destructive transition-colors"><Minus className="h-3 w-3" /></button>
-        <span className="px-2.5 text-sm font-semibold min-w-[1.5rem] text-center">{item.quantity}</span>
-        <button onClick={() => onUpdate(1)} aria-label="Aumentar cantidad" className="p-1.5 hover:bg-primary/10 hover:text-primary transition-colors"><Plus className="h-3 w-3" /></button>
-      </div>
-      <span className="text-sm font-semibold w-20 text-right shrink-0 tabular-nums">{formatCOP(item.product.price * item.quantity)}</span>
+      {onNotesChange && (
+        <input value={item.notes || ""} onChange={(e) => onNotesChange(e.target.value)}
+          placeholder="Nota del producto (ej: sin sal, bien cocido)"
+          className="w-full h-7 px-2 text-xs rounded border border-border bg-muted/30 focus:outline-none focus:ring-1 focus:ring-primary/50" />
+      )}
     </div>
   )
 }
 
-function PaymentModal({ open, onClose, total, onConfirm, processing }: {
-  open: boolean; onClose: () => void; total: number; onConfirm: (method: MetodoPago) => void; processing: boolean
-}) {
-  const [method, setMethod] = useState<MetodoPago>("Efectivo")
-  if (!open) return null
-  const metodos: MetodoPago[] = ["Efectivo", "Tarjeta débito", "Tarjeta crédito", "Transferencia", "QR", "Pago mixto"]
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={onClose}>
-      <div className="bg-card border border-border rounded-2xl shadow-2xl w-full max-w-sm mx-4 overflow-hidden" onClick={(e) => e.stopPropagation()}>
-        <div className="p-5 border-b border-border">
-          <h2 className="text-base font-bold">Método de pago</h2>
-          <p className="text-xs text-muted-foreground mt-0.5">Total a cobrar: <span className="font-semibold text-foreground">{formatCOP(total)}</span></p>
-        </div>
-        <div className="p-5">
-          <div className="grid grid-cols-2 gap-2">
-            {metodos.map((m) => (
-              <button key={m} onClick={() => setMethod(m)}
-                className={cn("px-3 py-2.5 rounded-lg text-sm font-medium border transition-all text-left",
-                  method === m ? "bg-primary text-primary-foreground border-primary" : "bg-muted/50 border-border hover:border-primary/50 hover:bg-muted")}>{m}</button>
-            ))}
-          </div>
-        </div>
-        <div className="px-5 pb-5 flex gap-2">
-          <button onClick={onClose} disabled={processing}
-            className="flex-1 py-2.5 rounded-lg border border-border text-sm font-medium hover:bg-muted transition-colors disabled:opacity-50">Cancelar</button>
-          <button onClick={() => onConfirm(method)} disabled={processing}
-            className="flex-1 py-2.5 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 active:scale-[0.98] transition-all disabled:opacity-50 flex items-center justify-center gap-2">
-            {processing && <Loader2 className="h-4 w-4 animate-spin" />}
-            {processing ? "Procesando..." : "Confirmar pago"}
-          </button>
-        </div>
-      </div>
-    </div>
-  )
-}
+
 
 interface InvoiceData {
   clientName: string; docType: string; docNumber: string; clientEmail: string; clientPhone: string; clientAddress: string
@@ -147,6 +113,7 @@ function InvoiceFields({ open, data, onChange }: {
 import { Suspense } from "react"
 
 function CajeroContent() {
+  const router = useRouter()
   const searchParams = useSearchParams()
   const tableNumber = searchParams.get("table") || ""
   const { products: apiProducts, categories: apiCategories, loading: productsLoading } = useProducts()
@@ -235,32 +202,55 @@ function CajeroContent() {
     } catch (e: any) { alert(e.message) }
   }
 
-  const handleConfirmPayment = async (method: MetodoPago) => {
+  const [savingDraft, setSavingDraft] = useState(false)
+
+  const handleSaveDraft = async () => {
     if (orderItems.length === 0 || !user) return
+    setSavingDraft(true)
+    try {
+      const tableId = tableNumber ? tableMap[Number(tableNumber)] : undefined
+      await api.createOrder({
+        table_id: tableId || undefined,
+        notes: additionalNotes || undefined,
+        items: orderItems.map((i) => ({ product_id: i.product.id, quantity: i.quantity, unit_price: i.product.price, notes: i.notes })),
+      })
+      setOrderItems([])
+      setAdditionalNotes("")
+    } catch (e: any) { alert(e.message) }
+    finally { setSavingDraft(false) }
+  }
+
+  const handleConfirmPayment = async (splits: { type: string; amount: number; reference?: string }[]) => {
+    if (orderItems.length === 0 || !user || splits.length === 0) return
     setProcessing(true)
     try {
       const tableId = tableNumber ? tableMap[Number(tableNumber)] : undefined
       const order = await api.createOrder({
-        table_id: tableId || null,
+        table_id: tableId || undefined,
         notes: additionalNotes || undefined,
         items: orderItems.map((i) => ({ product_id: i.product.id, quantity: i.quantity, unit_price: i.product.price, notes: i.notes })),
       })
-      const paymentTypeMap: Record<string, string> = {
-        "Efectivo": "efectivo", "Tarjeta débito": "tarjeta_debito", "Tarjeta crédito": "tarjeta_credito",
-        "Transferencia": "transferencia", "QR": "qr", "Pago mixto": "efectivo",
-      }
-      await api.createPayment({ order_id: order.id, type: paymentTypeMap[method] || "efectivo", amount: order.total })
-      if (showInvoiceFields && invoiceData.clientName) {
-        await api.createInvoice({
-          order_id: order.id, customer_name: invoiceData.clientName,
-          customer_document_type: invoiceData.docType, customer_document_number: invoiceData.docNumber,
-          customer_email: invoiceData.clientEmail || undefined, customer_phone: invoiceData.clientPhone || undefined,
-          customer_address: invoiceData.clientAddress || undefined,
-        })
-      }
+      const hasCustomerData = showInvoiceFields && invoiceData.clientName
+      const paymentResult = await api.createMixedPayment({
+        order_id: order.id, splits,
+        customer_name: hasCustomerData ? invoiceData.clientName : undefined,
+        customer_document_type: hasCustomerData ? invoiceData.docType : undefined,
+        customer_document_number: hasCustomerData ? invoiceData.docNumber : undefined,
+        customer_email: invoiceData.clientEmail || undefined,
+        customer_phone: invoiceData.clientPhone || undefined,
+        customer_address: invoiceData.clientAddress || undefined,
+      })
+      let invoiceId = ""
+      const invoice = await api.getInvoiceByOrderId(order.id)
+      if (invoice) invoiceId = invoice.id
       setOrderItems([])
       setAdditionalNotes("")
       setPaymentModalOpen(false)
+      const change = (paymentResult as any)?.change || 0
+      const params = new URLSearchParams()
+      if (change > 0) params.set("change", String(change))
+      params.set("autoPrint", "true")
+      if (invoiceId) router.push(`/recibo/${invoiceId}?${params}`)
     } catch (e: any) { alert(e.message) }
     finally { setProcessing(false) }
   }
@@ -350,7 +340,8 @@ function CajeroContent() {
             ) : (
               <>
                 {orderItems.map((item) => (
-                  <OrderItemRow key={item.product.id} item={item} onUpdate={(delta) => updateQuantity(item.product.id, delta)} />
+                  <OrderItemRow key={item.product.id} item={item} onUpdate={(delta) => updateQuantity(item.product.id, delta)}
+                    onNotesChange={(notes) => setOrderItems((prev) => prev.map((i) => i.product.id === item.product.id ? { ...i, notes } : i))} />
                 ))}
                 <div ref={orderEndRef} />
               </>
@@ -377,9 +368,9 @@ function CajeroContent() {
               <InvoiceFields open={showInvoiceFields} data={invoiceData} onChange={handleInvoiceField} />
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <button disabled={orderItems.length === 0}
+              <button disabled={orderItems.length === 0 || savingDraft} onClick={handleSaveDraft}
                 className="flex items-center justify-center gap-1.5 py-2.5 rounded-lg border border-border text-sm font-medium hover:bg-muted transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
-                <Save className="h-4 w-4" /> Guardar
+                {savingDraft ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Guardar
               </button>
               <button disabled={orderItems.length === 0} onClick={() => setPaymentModalOpen(true)}
                 className="flex items-center justify-center gap-1.5 py-2.5 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 active:scale-[0.98] transition-all disabled:opacity-40 disabled:cursor-not-allowed">
@@ -389,7 +380,7 @@ function CajeroContent() {
           </div>
         </div>
       </div>
-      <PaymentModal open={paymentModalOpen} onClose={() => setPaymentModalOpen(false)} total={total} onConfirm={handleConfirmPayment} processing={processing} />
+      <MixedPaymentModal open={paymentModalOpen} onClose={() => setPaymentModalOpen(false)} total={total} onConfirm={handleConfirmPayment} processing={processing} />
     </>
   )
 }

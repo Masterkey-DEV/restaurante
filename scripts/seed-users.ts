@@ -19,14 +19,16 @@ async function main() {
     });
 
     if (error) {
-      console.log(`User ${u.email}: ${error.error} - ${error.message}`);
+      console.log(`User ${u.email}: ${error.error || error.message}`);
     } else {
-      console.log(`User ${u.email} created: ${data?.user?.id}`);
+      console.log(`✓ User ${u.email} created: ${data?.user?.id}`);
       if (data?.accessToken) {
-        const { data: profile } = await INSforge.auth.setProfile({
-          role: u.role,
+        const client = createClient({
+          baseUrl: 'https://n89dh6y6.us-east.insforge.app',
+          edgeFunctionToken: data.accessToken,
         });
-        console.log(`  Profile set with role: ${u.role}`);
+        const { data: profile } = await client.auth.setProfile({ role: u.role });
+        console.log(`  ✓ Profile set with role: ${u.role}`);
       }
     }
   }

@@ -9,22 +9,37 @@ export interface KitchenOrder {
   id: string
   orderNumber: string
   tableNumber?: number
+  tableNumbers?: number[]
+  tableLabel: string
   type: 'mesa' | 'para_llevar'
   waiter: string
   time: string
   status: OrderStatus
+  notes?: string
   items: { name: string; quantity: number; notes?: string; completed?: boolean }[]
 }
 
 function orderToKitchen(raw: Order): KitchenOrder {
+  const tables = raw.order_tables?.map((ot: any) => ot.tables?.table_number).filter(Boolean) || []
+  if (raw.tables?.table_number && !tables.includes(raw.tables.table_number)) {
+    tables.unshift(raw.tables.table_number)
+  }
+  const tableLabel = tables.length > 1
+    ? `Mesas ${tables.sort((a: number, b: number) => a - b).join(', ')}`
+    : tables.length === 1
+      ? `Mesa ${tables[0]}`
+      : 'Para llevar'
   return {
     id: raw.id,
     orderNumber: `#${raw.id.slice(0, 6).toUpperCase()}`,
-    tableNumber: raw.tables?.table_number,
-    type: raw.table_id ? 'mesa' : 'para_llevar',
+    tableNumber: tables[0],
+    tableNumbers: tables,
+    tableLabel,
+    type: tables.length > 0 ? 'mesa' : 'para_llevar',
     waiter: raw.user_id?.slice(0, 8) || '—',
     time: formatElapsed(raw.created_at),
     status: STATUS_MAP[raw.status] || 'pendiente',
+    notes: raw.notes || undefined,
     items: (raw.order_items || []).map((oi) => ({
       name: oi.products?.name || 'Producto',
       quantity: oi.quantity,
@@ -49,12 +64,13 @@ export function useKitchen() {
   const fetch = useCallback(async () => {
     try {
       setLoading(true)
+      setError(null)
       const queue = await api.getKitchenQueue()
       const readyOrders = await api.getKitchenReady()
       const raw = [...queue, ...readyOrders]
       setOrders(raw.map(orderToKitchen))
     } catch (e: any) {
-      setError(e.message)
+      setError(e.message || 'Error al cargar órdenes')
     } finally {
       setLoading(false)
     }
@@ -69,7 +85,7 @@ export function useKitchen() {
   const acceptOrder = useCallback(async (id: string) => {
     await api.acceptOrder(id)
     setOrders((prev) =>
-      prev.map((o) => (o.id === id ? { ...o, status: 'preparacion' as OrderStatus } : o))
+      prev.map((o) => (o.id === id ? { ...o, status: 'preparacion' as OrderStatus, time: '00:00' } : o))
     )
   }, [])
 
