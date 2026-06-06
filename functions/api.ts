@@ -46,22 +46,53 @@ function getRoute(req: Request): { path: string[]; method: string } {
 // ============================================================
 // Shared helpers
 // ============================================================
+function calculateInvoiceDetails(items: any[], config?: any) {
+  const subtotal = items.reduce((s: number, i: any) => s + Number(i.unit_price) * i.quantity, 0);
+  const ivaGroups = new Map<number, { base: number; tax: number }>();
+  for (const item of items) {
+    const pct = Number(item.products?.iva_percentage || 19);
+    const base = Number(item.unit_price) * item.quantity;
+    const g = ivaGroups.get(pct) || { base: 0, tax: 0 };
+    g.base += base;
+    g.tax += base * (pct / 100);
+    ivaGroups.set(pct, g);
+  }
+  const ivaTotal = Array.from(ivaGroups.values()).reduce((s, g) => s + g.tax, 0);
+  const ivaBreakdown = Array.from(ivaGroups.entries()).map(([pct, g]) => ({ base: g.base, percentage: pct, tax: g.tax }));
+
+  const impoconsumo = items.reduce((s: number, i: any) => s + Number(i.unit_price) * i.quantity * 0.08, 0);
+  const bagTax = 0;
+  const totalNeto = subtotal + ivaTotal + impoconsumo + bagTax;
+  const totalLineas = items.length;
+
+  const invoiceNum = `INV-${Date.now()}`;
+  const cufe = `CUFE-${crypto.randomUUID().replace(/-/g, '').toUpperCase()}`;
+  const trackId = crypto.randomUUID().replace(/-/g, '').toUpperCase().slice(0, 20);
+  const qr = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${cufe}`;
+
+  return { subtotal, ivaTotal, ivaBreakdown, impoconsumo, bagTax, totalNeto, totalLineas, invoiceNum, cufe, trackId, qr };
+}
+
 async function autoCreateInvoice(db: any, orderId: string, userId: string, customerData?: Record<string, any>): Promise<void> {
   const { data: order } = await db.from('orders').select('*, order_items(*, products(name, iva_percentage))').eq('id', orderId).single();
   if (!order) return;
   const { data: existing } = await db.from('invoices').select('id').eq('order_id', orderId).maybeSingle();
-  if (existing) return; // already has an invoice
+  if (existing) return;
 
-  const invoiceNum = `INV-${Date.now()}`;
-  const cufe = `CUFE-${crypto.randomUUID().replace(/-/g, '').toUpperCase()}`;
-  const qr = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${cufe}`;
   const items = order.order_items || [];
-  const subtotal = items.reduce((s: number, i: any) => s + Number(i.unit_price) * i.quantity, 0);
-  const ivaTotal = items.reduce((s: number, i: any) => s + Number(i.unit_price) * i.quantity * (Number(i.products?.iva_percentage || 19) / 100), 0);
+  const { data: config } = await db.from('restaurant_config').select('resolution_number, resolution_date, resolution_start, resolution_end, invoice_prefix').maybeSingle();
+  const calc = calculateInvoiceDetails(items, config);
 
   const { data: invoice } = await db.from('invoices').insert([{
-    order_id: orderId, invoice_number: invoiceNum, status: 'emitida', external_status: 'pendiente',
-    subtotal, total: Number(order.total), iva_total: ivaTotal, cufe, qr_code: qr,
+    order_id: orderId, invoice_number: calc.invoiceNum, status: 'emitida', external_status: 'pendiente',
+    subtotal: calc.subtotal, total: Number(order.total), iva_total: calc.ivaTotal,
+    impoconsumo_total: calc.impoconsumo, impuesto_bolsas_total: calc.bagTax,
+    total_neto: calc.totalNeto, total_lineas: calc.totalLineas,
+    cufe: calc.cufe, qr_code: calc.qr, track_id: calc.trackId,
+    resolucion_dian: config?.resolution_number || null,
+    fecha_resolucion: config?.resolution_date || null,
+    rango_desde: config?.resolution_start || null,
+    rango_hasta: config?.resolution_end || null,
     ...(customerData?.customer_name ? { customer_name: customerData.customer_name } : {}),
     ...(customerData?.customer_document_type ? { customer_document_type: customerData.customer_document_type } : {}),
     ...(customerData?.customer_document_number ? { customer_document_number: customerData.customer_document_number } : {}),
@@ -1167,23 +1198,27 @@ async function handleInvoices(req: Request, method: string, path: string[]): Pro
     if (!order) return error('Pedido no encontrado', 404);
     if (order.status !== 'PAGADO' && order.status !== 'FINALIZADO') return error('El pedido debe estar pagado', 400);
 
-    const invoiceNum = `INV-${Date.now()}`;
-    const cufe = `CUFE-${crypto.randomUUID().replace(/-/g, '').toUpperCase()}`;
-    const qr = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${cufe}`;
-
     const items = order.order_items || [];
+    const { data: config } = await db.from('restaurant_config').select('resolution_number, resolution_date, resolution_start, resolution_end, invoice_prefix').maybeSingle();
+    const calc = calculateInvoiceDetails(items, config);
     const subtotal = items.reduce((s: number, i: any) => s + Number(i.unit_price) * i.quantity, 0);
 
     const { data: invoice } = await db.from('invoices').insert([{
-      order_id, invoice_number: invoiceNum, status: 'emitida',
+      order_id, invoice_number: calc.invoiceNum, status: 'emitida', external_status: 'pendiente',
       customer_name: customer.customer_name, customer_document_type: customer.customer_document_type,
       customer_document_number: customer.customer_document_number, customer_email: customer.customer_email,
       customer_phone: customer.customer_phone, customer_address: customer.customer_address,
-      subtotal, total: Number(order.total), iva_total: Number(order.iva), cufe, qr_code: qr,
+      subtotal: calc.subtotal, total: calc.totalNeto, iva_total: calc.ivaTotal,
+      impoconsumo_total: calc.impoconsumo, impuesto_bolsas_total: calc.bagTax,
+      total_neto: calc.totalNeto, total_lineas: calc.totalLineas,
+      cufe: calc.cufe, qr_code: calc.qr, track_id: calc.trackId,
+      resolucion_dian: config?.resolution_number || null,
+      fecha_resolucion: config?.resolution_date || null,
+      rango_desde: config?.resolution_start || null,
+      rango_hasta: config?.resolution_end || null,
     }]).select().single();
     if (!invoice) return error('Error al crear factura', 500);
 
-    // Create invoice items
     for (const item of order.order_items || []) {
       await db.from('invoice_items').insert([{
         invoice_id: invoice.id, product_id: item.product_id,
@@ -1194,8 +1229,7 @@ async function handleInvoices(req: Request, method: string, path: string[]): Pro
       }]);
     }
 
-    // Simulate email
-    console.log(`[EMAIL] Factura ${invoiceNum} enviada a ${customer.customer_email || 'N/A'}`);
+    console.log(`[EMAIL] Factura ${calc.invoiceNum} enviada a ${customer.customer_email || 'N/A'}`);
     await db.from('invoices').update({ email_sent: true, sent_at: new Date().toISOString() }).eq('id', invoice.id);
 
     const { data: finalInvoice } = await db.from('invoices').select('*, invoice_items(*, products(name))').eq('id', invoice.id).single();

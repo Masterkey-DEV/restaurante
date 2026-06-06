@@ -69,17 +69,6 @@ export default function MixedPaymentModal({ open, onClose, total, onConfirm, pro
       return
     }
 
-    // If overpaid, cap splits proportionally to the total
-    if (sum > total) {
-      const factor = total / sum
-      parsed = parsed.map((p) => ({ ...p, amount: Math.round(p.amount * factor) }))
-      const cappedTotal = parsed.reduce((s, p) => s + p.amount, 0)
-      const diff = Math.round(total - cappedTotal)
-      if (diff !== 0 && parsed.length > 0) {
-        parsed[parsed.length - 1].amount += diff
-      }
-    }
-
     const valid = parsed.filter((p) => p.amount > 0)
     if (valid.length === 0) {
       setError("Debe ingresar al menos un pago con monto mayor a 0")

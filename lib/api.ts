@@ -60,7 +60,18 @@ export interface Invoice {
   customer_address?: string
   subtotal: number
   iva: number
+  iva_total: number
+  impoconsumo_total: number
+  impuesto_bolsas_total: number
+  total_neto: number
   total: number
+  total_lineas: number
+  cufe?: string
+  track_id?: string
+  resolucion_dian?: string
+  fecha_resolucion?: string
+  rango_desde?: string
+  rango_hasta?: string
   status: string
   created_at: string
 }

@@ -221,7 +221,7 @@ function CajeroContent() {
         items: orderItems.map((i) => ({ product_id: i.product.id, quantity: i.quantity, unit_price: i.product.price, notes: i.notes })),
       })
       const hasCustomerData = showInvoiceFields && invoiceData.clientName
-      await api.createMixedPayment({
+      const paymentResult = await api.createMixedPayment({
         order_id: order.id, splits,
         customer_name: hasCustomerData ? invoiceData.clientName : undefined,
         customer_document_type: hasCustomerData ? invoiceData.docType : undefined,
@@ -236,7 +236,11 @@ function CajeroContent() {
       setOrderItems([])
       setAdditionalNotes("")
       setPaymentModalOpen(false)
-      if (invoiceId) router.push(`/recibo/${invoiceId}`)
+      const change = (paymentResult as any)?.change || 0
+      const params = new URLSearchParams()
+      if (change > 0) params.set("change", String(change))
+      params.set("autoPrint", "true")
+      if (invoiceId) router.push(`/recibo/${invoiceId}?${params}`)
     } catch (e: any) { alert(e.message) }
     finally { setProcessing(false) }
   }

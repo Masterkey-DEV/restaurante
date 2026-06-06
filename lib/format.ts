@@ -8,8 +8,15 @@ export function formatCOP(value: number) {
 
 export const PAYMENT_LABELS: Record<string, string> = {
   efectivo: "Efectivo",
-  tarjeta_debito: "Tarjeta débito",
-  tarjeta_credito: "Tarjeta crédito",
+  tarjeta_debito: "Tarjeta Débito",
+  tarjeta_credito: "Tarjeta Crédito",
   transferencia: "Transferencia",
   qr: "QR",
+  nequi: "Nequi",
+  daviplata: "Daviplata",
 }
+
+export const FORMATO_NUMERO = new Intl.NumberFormat("es-CO", {
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 0,
+})
