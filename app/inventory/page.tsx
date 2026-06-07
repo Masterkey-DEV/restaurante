@@ -3,6 +3,7 @@
 import { useMemo, useState, useEffect } from "react"
 import { Plus, AlertTriangle, Pencil, Trash2, Trophy, Loader2 } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
@@ -105,7 +106,7 @@ export default function InventoryPage() {
       })
       closeDialog()
     } catch (e: any) {
-      alert(e.message)
+      toast.error(e.message || "Error")
     } finally {
       setSaving(false)
     }

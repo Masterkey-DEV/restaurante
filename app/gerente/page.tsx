@@ -4,11 +4,12 @@ import { useEffect, useRef, useState, useCallback } from "react"
 import {
   LayoutDashboard, Utensils, Package, Table2, Users, Settings, ChefHat, BarChart3,
   Plus, Pencil, Trash2, Loader2, Search, AlertTriangle, DollarSign, ShoppingCart,
-  TrendingUp, TrendingDown, Hash, CheckCircle2, XCircle, Clock, Eye, Ban, ChevronDown, ChevronUp,
+  TrendingUp, TrendingDown, Hash, CheckCircle2, XCircle, Clock, Eye, EyeOff, Ban, ChevronDown, ChevronUp,
   FileText, CreditCard,
 } from "lucide-react"
 import { api } from "@/lib/api"
 import { cn } from "@/lib/utils"
+import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
@@ -270,14 +271,14 @@ function ProductosPanel() {
         setProducts((prev) => [created, ...prev])
       }
       setOpen(false)
-    } catch (e: any) { alert(e.message) }
+    } catch (e: any) { toast.error(e.message || "Error") }
     finally { setSaving(false) }
   }
 
   const handleDelete = async (id: string) => {
     if (!confirm("¿Desactivar este producto?")) return
     try { await api.deleteProduct(id); setProducts((prev) => prev.filter((p) => p.id !== id)) }
-    catch (e: any) { alert(e.message) }
+    catch (e: any) { toast.error(e.message || "Error") }
   }
 
   const filtered = products.filter((p) =>
@@ -406,7 +407,7 @@ function InventarioPanel() {
       })
       setItems((prev) => prev.map((i) => (i.id === editing.id ? { ...i, ...updated } : i)))
       setOpen(false)
-    } catch (e: any) { alert(e.message) }
+    } catch (e: any) { toast.error(e.message || "Error") }
     finally { setSaving(false) }
   }
 
@@ -529,14 +530,14 @@ function RecetasPanel() {
       })
       await fetchData()
       setOpen(false)
-    } catch (e: any) { alert(e.message) }
+    } catch (e: any) { toast.error(e.message || "Error") }
     finally { setSaving(false) }
   }
 
   const handleDelete = async (id: string) => {
     if (!confirm("¿Eliminar este ingrediente de la receta?")) return
     try { await api.deleteRecipe(id); setRecipes((prev) => prev.filter((r) => r.id !== id)) }
-    catch (e: any) { alert(e.message) }
+    catch (e: any) { toast.error(e.message || "Error") }
   }
 
   if (loading) return <div className="flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin" /></div>
@@ -665,14 +666,14 @@ function MesasPanel() {
         setTables((prev) => [created, ...prev])
       }
       setOpen(false)
-    } catch (e: any) { alert(e.message) }
+    } catch (e: any) { toast.error(e.message || "Error") }
     finally { setSaving(false) }
   }
 
   const handleDelete = async (id: string) => {
     if (!confirm("¿Eliminar esta mesa?")) return
     try { await api.deleteTable(id); setTables((prev) => prev.filter((t) => t.id !== id)) }
-    catch (e: any) { alert(e.message) }
+    catch (e: any) { toast.error(e.message || "Error") }
   }
 
   const statusLabel: Record<string, string> = { libre: "Libre", ocupada: "Ocupada", reservada: "Reservada", pendiente_pago: "Cobro", en_limpieza: "Limpieza", fuera_servicio: "Fuera" }
@@ -752,6 +753,9 @@ function PersonalPanel() {
   const [saving, setSaving] = useState(false)
   const [editing, setEditing] = useState<AppUser | null>(null)
   const [form, setForm] = useState({ email: "", password: "", name: "", role: "cajero" })
+  const [showPassword, setShowPassword] = useState(false)
+  const [deleteConfirm, setDeleteConfirm] = useState<AppUser | null>(null)
+  const [deleting, setDeleting] = useState(false)
 
   const fetch = () => {
     setLoading(true)
@@ -761,12 +765,13 @@ function PersonalPanel() {
   useEffect(() => { fetch() }, [])
 
   const openCreate = () => {
-    setEditing(null); setForm({ email: "", password: "", name: "", role: "cajero" }); setOpen(true)
+    setEditing(null); setForm({ email: "", password: "", name: "", role: "cajero" }); setShowPassword(false); setOpen(true)
   }
 
   const openEdit = (u: AppUser) => {
     setEditing(u)
     setForm({ email: u.email, password: "", name: u.name, role: u.role })
+    setShowPassword(false)
     setOpen(true)
   }
 
@@ -776,23 +781,38 @@ function PersonalPanel() {
     setSaving(true)
     try {
       if (editing) {
-        await api.updateUser(editing.id, { name: form.name, role: form.role })
+        const payload: Record<string, any> = { name: form.name, role: form.role }
+        if (form.password) payload.password = form.password
+        await api.updateUser(editing.id, payload)
         setUsers((prev) => prev.map((u) => u.id === editing.id ? { ...u, name: form.name, role: form.role as any } : u))
       } else {
         const created = await api.createUser({ email: form.email, password: form.password, name: form.name, role: form.role })
         setUsers((prev) => [created, ...prev])
       }
       setOpen(false)
-    } catch (e: any) { alert(e.message) }
+    } catch (e: any) { toast.error(e.message || "Error") }
     finally { setSaving(false) }
+  }
+
+  const handleDelete = async () => {
+    if (!deleteConfirm) return
+    setDeleting(true)
+    try {
+      await api.deleteUser(deleteConfirm.id)
+      setUsers((prev) => prev.filter((u) => u.id !== deleteConfirm.id))
+      setDeleteConfirm(null)
+    } catch (e: any) { toast.error(e.message || "Error") }
+    finally { setDeleting(false) }
   }
 
   const toggleActive = async (u: AppUser) => {
     try {
       await api.updateUser(u.id, { active: !u.active })
       setUsers((prev) => prev.map((x) => x.id === u.id ? { ...x, active: !x.active } : x))
-    } catch (e: any) { alert(e.message) }
+    } catch (e: any) { toast.error(e.message || "Error") }
   }
+
+  const gerenteCount = users.filter((u) => u.role === "gerente" && u.active).length
 
   if (loading) return <div className="flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin" /></div>
 
@@ -833,6 +853,7 @@ function PersonalPanel() {
                     className={u.active ? "text-destructive" : "text-green-600"}>
                     {u.active ? <Ban className="h-4 w-4" /> : <CheckCircle2 className="h-4 w-4" />}
                   </Button>
+                  <Button variant="ghost" size="icon" onClick={() => setDeleteConfirm(u)} className="text-destructive"><Trash2 className="h-4 w-4" /></Button>
                 </td>
               </tr>
             ))}
@@ -844,7 +865,7 @@ function PersonalPanel() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{editing ? "Editar Usuario" : "Nuevo Usuario"}</DialogTitle>
-            <DialogDescription>{editing ? "Cambia el nombre o rol del usuario." : "Crea un nuevo empleado."}</DialogDescription>
+            <DialogDescription>{editing ? "Cambia nombre, rol o contraseña del usuario." : "Crea un nuevo empleado."}</DialogDescription>
           </DialogHeader>
           <div className="grid gap-3 mt-2">
             <Label className="space-y-1 text-sm"><span>Nombre *</span>
@@ -853,11 +874,22 @@ function PersonalPanel() {
             <Label className="space-y-1 text-sm"><span>Email</span>
               <Input value={form.email} disabled={!!editing} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} />
             </Label>
-            {!editing && (
-              <Label className="space-y-1 text-sm"><span>Contraseña *</span>
-                <Input type="password" value={form.password} onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))} />
-              </Label>
-            )}
+            <Label className="space-y-1 text-sm">
+              <span>{editing ? "Nueva contraseña (dejar vacío para no cambiar)" : "Contraseña *"}</span>
+              <div className="relative">
+                <Input
+                  type={showPassword ? "text" : "password"}
+                  value={form.password}
+                  onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))}
+                />
+                {form.password && (
+                  <button type="button" onClick={() => setShowPassword(!showPassword)}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-muted-foreground hover:text-foreground">
+                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                )}
+              </div>
+            </Label>
             <Label className="space-y-1 text-sm"><span>Rol</span>
               <select value={form.role} onChange={(e) => setForm((f) => ({ ...f, role: e.target.value }))}
                 className="w-full h-9 px-2 rounded-lg border border-border bg-background text-sm">
@@ -871,6 +903,24 @@ function PersonalPanel() {
             <DialogClose asChild><Button variant="outline">Cancelar</Button></DialogClose>
             <Button onClick={handleSave} disabled={saving}>
               {saving ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Guardando...</> : editing ? "Guardar cambios" : "Crear usuario"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!deleteConfirm} onOpenChange={() => setDeleteConfirm(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Eliminar Usuario</DialogTitle>
+            <DialogDescription>
+              Esta acción es permanente. ¿Estás seguro de eliminar a{" "}
+              <strong>{deleteConfirm?.name || deleteConfirm?.email}</strong>?
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeleteConfirm(null)}>Cancelar</Button>
+            <Button variant="destructive" onClick={handleDelete} disabled={deleting}>
+              {deleting ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Eliminando...</> : "Eliminar"}
             </Button>
           </DialogFooter>
         </DialogContent>

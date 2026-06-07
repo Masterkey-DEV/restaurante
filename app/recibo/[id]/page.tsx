@@ -2,9 +2,9 @@
 
 import { useEffect, useState, useRef, useCallback } from "react"
 import { useParams, useSearchParams } from "next/navigation"
-import { Loader2, Printer, ArrowLeft, Settings2 } from "lucide-react"
+import { Loader2, Printer, ArrowLeft, Settings2, FileDown, FileCode } from "lucide-react"
 import Link from "next/link"
-import { api, type Invoice } from "@/lib/api"
+import { api, facturasApi, type Invoice } from "@/lib/api"
 import Receipt from "@/components/receipt"
 import type { ReceiptHandle } from "@/components/receipt"
 import { useThermalPrint } from "@/hooks/use-thermal-print"
@@ -99,6 +99,28 @@ function ReciboContent() {
     }
   }, [invoice, id, change, printInvoice])
 
+  const handleDownloadPdf = useCallback(async () => {
+    if (!invoice?.cufe || !invoice?.invoice_number) return
+    try {
+      const blob = await facturasApi.descargarPdf(invoice.invoice_number)
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement("a")
+      a.href = url; a.download = `${invoice.invoice_number}.pdf`
+      a.click(); URL.revokeObjectURL(url)
+    } catch { /* facturas API not available */ }
+  }, [invoice])
+
+  const handleDownloadXml = useCallback(async () => {
+    if (!invoice?.cufe || !invoice?.invoice_number) return
+    try {
+      const blob = await facturasApi.descargarXml(invoice.invoice_number)
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement("a")
+      a.href = url; a.download = `${invoice.invoice_number}.xml`
+      a.click(); URL.revokeObjectURL(url)
+    } catch { /* facturas API not available */ }
+  }, [invoice])
+
   if (loading) {
     return (
       <div className="flex h-[calc(100vh-4rem)] items-center justify-center text-muted-foreground text-sm gap-2">
@@ -124,11 +146,27 @@ function ReciboContent() {
           <ArrowLeft className="h-4 w-4" />
           Volver
         </Link>
-        <button onClick={handlePrint}
-          className="flex items-center gap-1.5 px-4 py-2 bg-primary text-primary-foreground rounded-lg text-sm font-semibold hover:bg-primary/90 transition-colors">
-          <Printer className="h-4 w-4" />
-          Imprimir Factura
-        </button>
+        <div className="flex items-center gap-2">
+          {invoice.cufe && (
+            <>
+              <button onClick={handleDownloadPdf}
+                title="Descargar PDF factura electrónica"
+                className="flex items-center justify-center h-9 w-9 rounded-lg bg-green-100 text-green-700 hover:bg-green-200 transition-colors">
+                <FileDown className="h-4 w-4" />
+              </button>
+              <button onClick={handleDownloadXml}
+                title="Descargar XML firmado DIAN"
+                className="flex items-center justify-center h-9 w-9 rounded-lg bg-blue-100 text-blue-700 hover:bg-blue-200 transition-colors">
+                <FileCode className="h-4 w-4" />
+              </button>
+            </>
+          )}
+          <button onClick={handlePrint}
+            className="flex items-center gap-1.5 px-4 py-2 bg-primary text-primary-foreground rounded-lg text-sm font-semibold hover:bg-primary/90 transition-colors">
+            <Printer className="h-4 w-4" />
+            Imprimir
+          </button>
+        </div>
       </div>
       <Receipt
         ref={receiptRef}

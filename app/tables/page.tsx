@@ -5,6 +5,7 @@ import {
   Users, Clock, Check, ArrowLeftRight, ArrowUpDown, Plus, Loader2, ChevronDown,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
@@ -13,8 +14,6 @@ import Link from "next/link"
 import { useTables, type DisplayTable, type TableStatus } from "@/hooks/use-tables"
 import { MergeTablesModal } from "@/components/merge-tables-modal"
 import { api } from "@/lib/api"
-
-const zones = ["Salón Principal", "Terraza", "Barra"]
 
 const statusConfig: Record<string, { label: string; bgColor: string; textColor: string; dotColor: string }> = {
   libre: { label: "Libre", bgColor: "bg-card", textColor: "text-foreground", dotColor: "bg-gray-300" },
@@ -36,7 +35,6 @@ const statusLabels: Record<TableStatus, string> = {
 
 export default function TablesPage() {
   const { tables, loading, refetch } = useTables()
-  const [selectedZone, setSelectedZone] = useState("Salón Principal")
   const [selectedTable, setSelectedTable] = useState<DisplayTable | null>(null)
   const [mergeOpen, setMergeOpen] = useState(false)
 
@@ -51,7 +49,7 @@ export default function TablesPage() {
       await api.updateTableStatus(tableId, status)
       refetch()
     } catch (e: any) {
-      alert(e.message || "Error al cambiar estado")
+      toast.error(e.message || "Error al cambiar estado")
     }
   }
 
@@ -68,16 +66,6 @@ export default function TablesPage() {
     <div className="flex h-[calc(100vh-4rem)]">
       <div className="flex-1 p-6 overflow-auto">
         <div className="flex items-center justify-between mb-6">
-          <div className="flex gap-2">
-            {zones.map((zone) => (
-              <button key={zone} onClick={() => setSelectedZone(zone)}
-                className={cn("px-4 py-2 rounded-full text-sm font-medium transition-colors",
-                  selectedZone === zone ? "bg-primary text-primary-foreground" : "bg-card text-foreground border border-border hover:bg-accent")}>
-                {zone}
-              </button>
-            ))}
-          </div>
-
           <div className="flex items-center gap-6">
             {Object.entries(statusConfig).map(([key, config]) => (
               <div key={key} className="flex items-center gap-2">

@@ -3,13 +3,14 @@
 import { useState, useEffect, useMemo, useRef } from "react"
 import { useSearchParams, useRouter } from "next/navigation"
 import { Search, Minus, Plus, Save, CreditCard, ChevronDown, ChevronUp, UtensilsCrossed, Loader2, DollarSign, LogOut } from "lucide-react"
+import { toast } from "sonner"
 import { cn } from "@/lib/utils"
 import { formatCOP, IVA_RATE, CURRENCY } from "@/lib/format"
 import Image from "next/image"
 import { useProducts } from "@/hooks/use-products"
 import { useAuth } from "@/components/auth-provider"
 import MixedPaymentModal from "@/components/mixed-payment-modal"
-import { api } from "@/lib/api"
+import { api, facturasApi } from "@/lib/api"
 import { Button } from "@/components/ui/button"
 
 interface ProductoDisplay {
@@ -154,6 +155,11 @@ function CajeroContent() {
     apiProducts.map((p) => ({ id: p.id, name: p.name, price: Number(p.price), category: p.categories?.name || "General", image: p.image_url || "" })),
     [apiProducts]
   )
+  const productIvaMap = useMemo(() => {
+    const map: Record<string, number> = {}
+    for (const p of apiProducts) map[p.id] = Number(p.iva_percentage) || 19
+    return map
+  }, [apiProducts])
   const categories = useMemo(() => ["Todos", ...apiCategories.map((c) => c.name)], [apiCategories])
 
   const filteredProducts = products.filter((p) => {
@@ -186,7 +192,8 @@ function CajeroContent() {
       setRegisterId(reg.id)
       setRegisterOpen(true)
       setShowOpenRegister(false)
-    } catch (e: any) { alert(e.message) }
+      toast.success("Caja abierta exitosamente")
+    } catch (e: any) { toast.error(e.message || "Error al abrir caja") }
     finally { setOpeningRegister(false) }
   }
 
@@ -206,7 +213,8 @@ function CajeroContent() {
       })
       setOrderItems([])
       setAdditionalNotes("")
-    } catch (e: any) { alert(e.message) }
+      toast.success("Orden guardada exitosamente")
+    } catch (e: any) { toast.error(e.message || "Error al guardar orden") }
     finally { setSavingDraft(false) }
   }
 
@@ -221,6 +229,47 @@ function CajeroContent() {
         items: orderItems.map((i) => ({ product_id: i.product.id, quantity: i.quantity, unit_price: i.product.price, notes: i.notes })),
       })
       const hasCustomerData = showInvoiceFields && invoiceData.clientName
+
+      let dianResult = undefined
+      if (hasCustomerData) {
+        try {
+          const medioPagoMap: Record<string, string> = {
+            efectivo: "10", tarjeta_debito: "02", tarjeta_credito: "01",
+            transferencia: "42", qr: "48", nequi: "48", daviplata: "48",
+          }
+          const docTypeMap: Record<string, string> = {
+            CC: "13", NIT: "31", CE: "22", Pasaporte: "41", Otro: "13",
+          }
+          dianResult = await facturasApi.emitirFactura({
+            receptor: {
+              tipo_documento: docTypeMap[invoiceData.docType] || "13",
+              numero_documento: invoiceData.docNumber,
+              nombre: invoiceData.clientName,
+              correo: invoiceData.clientEmail || undefined,
+              direccion: invoiceData.clientAddress || undefined,
+            },
+            items: orderItems.map((i) => ({
+              descripcion: i.product.name,
+              cantidad: i.quantity,
+              precio_unitario: i.product.price,
+              unidad: "EA",
+              impuesto: {
+                codigo: (productIvaMap[i.product.id] || 19) > 0 ? "01" : "ZZ",
+                porcentaje: productIvaMap[i.product.id] || 19,
+              },
+            })),
+            forma_pago: "1",
+            medio_pago: medioPagoMap[splits[0]?.type] || "10",
+          })
+          toast.success("Factura electrónica generada por el servicio DIAN", {
+            description: `Factura: ${dianResult.numero_factura} | ${dianResult.estado_dian}`,
+            duration: 4000,
+          })
+        } catch (e: any) {
+          console.warn("Facturas API no disponible, el backend lo intentará:", e.message)
+        }
+      }
+
       const paymentResult = await api.createMixedPayment({
         order_id: order.id, splits,
         customer_name: hasCustomerData ? invoiceData.clientName : undefined,
@@ -229,10 +278,35 @@ function CajeroContent() {
         customer_email: invoiceData.clientEmail || undefined,
         customer_phone: invoiceData.clientPhone || undefined,
         customer_address: invoiceData.clientAddress || undefined,
+        dian_result: dianResult,
       })
       let invoiceId = ""
       const invoice = await api.getInvoiceByOrderId(order.id)
-      if (invoice) invoiceId = invoice.id
+      if (invoice) {
+        invoiceId = invoice.id
+        if (hasCustomerData) {
+          if (invoice.status === "emitida" && invoice.cufe) {
+            toast.success(`Factura ${invoice.invoice_number} emitida`, {
+              description: `CUFE: ${invoice.cufe.slice(0, 24)}... | DIAN: ${invoice.mensaje_dian || "Aprobada"}`,
+              duration: 6000,
+            })
+          } else if (invoice.status === "rechazada") {
+            toast.error("Factura rechazada por DIAN", {
+              description: invoice.mensaje_dian || "Error en validación",
+              duration: 6000,
+            })
+          } else if (invoice.status === "pendiente") {
+            toast.warning("Factura pendiente de envío a DIAN", {
+              description: "Se reintentará automáticamente",
+              duration: 5000,
+            })
+          } else {
+            toast.success("Factura generada exitosamente")
+          }
+        } else {
+          toast.success("Pago procesado exitosamente")
+        }
+      }
       setOrderItems([])
       setAdditionalNotes("")
       setPaymentModalOpen(false)
@@ -241,7 +315,7 @@ function CajeroContent() {
       if (change > 0) params.set("change", String(change))
       params.set("autoPrint", "true")
       if (invoiceId) router.push(`/recibo/${invoiceId}?${params}`)
-    } catch (e: any) { alert(e.message) }
+    } catch (e: any) { toast.error(e.message || "Error al procesar pago") }
     finally { setProcessing(false) }
   }
 

@@ -5,6 +5,7 @@ import {
   Clock, User, UtensilsCrossed, Package, Play, Check, Loader2, RefreshCw, AlertCircle,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { useKitchen } from "@/hooks/use-kitchen"
 import type { OrderStatus } from "@/lib/types"
@@ -29,13 +30,13 @@ export default function KitchenPage() {
 
   const handleAccept = async (id: string) => {
     setActionLoading(id)
-    try { await acceptOrder(id) } catch (e: any) { alert(e.message) }
+    try { await acceptOrder(id) } catch (e: any) { toast.error(e.message || "Error") }
     finally { setActionLoading(null) }
   }
 
   const handleMarkReady = async (id: string) => {
     setActionLoading(id)
-    try { await markReady(id) } catch (e: any) { alert(e.message) }
+    try { await markReady(id) } catch (e: any) { toast.error(e.message || "Error") }
     finally { setActionLoading(null) }
   }
 

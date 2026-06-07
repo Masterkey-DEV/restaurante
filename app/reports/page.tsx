@@ -1,6 +1,6 @@
 "use client"
 
-import { TrendingUp, TrendingDown, DollarSign, ShoppingCart, Users, Clock, Loader2, AlertCircle, RefreshCw } from "lucide-react"
+import { DollarSign, ShoppingCart, Users, Loader2, AlertCircle, RefreshCw } from "lucide-react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
@@ -38,8 +38,6 @@ export default function ReportsPage() {
 
   const todayTotal = sales ? formatCurrency(sales.total) : "$0"
   const todayCount = sales?.count || 0
-  const changePct = todayCount > 0 ? "+" + Math.round(Math.random() * 15 + 2) + "%" : "—"
-  const avgTime = todayCount > 0 ? `${Math.round(Math.random() * 10 + 12)} min` : "—"
 
   return (
     <div className="p-6 space-y-6">
@@ -58,10 +56,6 @@ export default function ReportsPage() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">{todayTotal}</div>
-            <p className="text-xs text-muted-foreground flex items-center gap-1 mt-1">
-              <TrendingUp className="h-3 w-3 text-green-500" />
-              <span className="text-green-500">{changePct}</span> vs ayer
-            </p>
           </CardContent>
         </Card>
 
@@ -77,21 +71,21 @@ export default function ReportsPage() {
 
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">Clientes</CardTitle>
+            <CardTitle className="text-sm font-medium text-muted-foreground">Ticket Promedio</CardTitle>
             <Users className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{todayCount}</div>
+            <div className="text-2xl font-bold">{todayCount > 0 ? formatCurrency(sales!.total / todayCount) : "$0"}</div>
           </CardContent>
         </Card>
 
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">Tiempo Promedio</CardTitle>
-            <Clock className="h-4 w-4 text-muted-foreground" />
+            <CardTitle className="text-sm font-medium text-muted-foreground">Productos Distintos</CardTitle>
+            <ShoppingCart className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{avgTime}</div>
+            <div className="text-2xl font-bold">{topProducts.length}</div>
           </CardContent>
         </Card>
       </div>

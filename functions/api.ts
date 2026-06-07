@@ -12,6 +12,9 @@ const CORS_HEADERS = {
   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
 };
 
+const FACTURAS_API_URL = Deno.env.get('FACTURAS_API_URL') || '';
+const DIAN_ENABLED = FACTURAS_API_URL.length > 0;
+
 type UserRole = 'gerente' | 'cajero' | 'cocinero';
 type AuthUser = { id: string; email: string; role: UserRole };
 
@@ -73,44 +76,152 @@ function calculateInvoiceDetails(items: any[], config?: any) {
   return { subtotal, ivaTotal, ivaBreakdown, impoconsumo, bagTax, totalNeto, totalLineas, invoiceNum, cufe, trackId, qr };
 }
 
-async function autoCreateInvoice(db: any, orderId: string, userId: string, customerData?: Record<string, any>): Promise<void> {
-  const { data: order } = await db.from('orders').select('*, order_items(*, products(name, iva_percentage))').eq('id', orderId).single();
+const DOC_TYPE_MAP: Record<string, string> = {
+  'CC': '13', 'NIT': '31', 'CE': '22', 'Pasaporte': '41', 'Otro': '13',
+};
+const PAYMENT_TYPE_MAP: Record<string, string> = {
+  'Efectivo': '10', 'Tarjeta Debito': '02', 'Tarjeta Credito': '01', 'Transferencia': '42',
+};
+
+function mapDocType(docType: string): string { return DOC_TYPE_MAP[docType] || '13'; }
+function mapPaymentType(paymentType: string): string { return PAYMENT_TYPE_MAP[paymentType] || '10'; }
+
+interface DianBackendResponse {
+  numero_factura: string;
+  cufe: string;
+  track_id?: string;
+  fecha_emision: string;
+  estado_dian: string;
+  mensaje_dian: string;
+  totales: { subtotal: string; total_iva: string; total_a_pagar: string; moneda: string };
+  xml_bytes: number;
+}
+
+function hasCustomerInvoiceData(cd?: Record<string, any>): boolean {
+  return !!(cd?.customer_name && cd?.customer_document_type && cd?.customer_document_number && cd?.customer_email);
+}
+
+function buildDianPayload(items: any[], customerData: Record<string, any>, payments?: any[]): Record<string, any> {
+  return {
+    receptor: {
+      tipo_documento: mapDocType(customerData.customer_document_type || 'CC'),
+      numero_documento: customerData.customer_document_number || '',
+      nombre: customerData.customer_name || 'Consumidor Final',
+      correo: customerData.customer_email || 'sin-correo@anonimo.com',
+      direccion: customerData.customer_address || 'No especificada',
+      ciudad: 'Colombia',
+      departamento_codigo: '11',
+    },
+    items: items.map((item) => {
+      const pct = Number(item.products?.iva_percentage || 19);
+      const price = Number(item.unit_price);
+      return {
+        descripcion: item.products?.name || item.description || 'Producto',
+        cantidad: Number(item.quantity),
+        precio_unitario: Number(price.toFixed(2)),
+        unidad: 'EA',
+        impuesto: { codigo: pct > 0 ? '01' : 'ZZ', porcentaje: pct },
+      };
+    }),
+    forma_pago: '1',
+    medio_pago: payments?.length ? mapPaymentType(payments[0].type) : '10',
+    nota: null,
+  };
+}
+
+async function callDianBackend(payload: Record<string, any>): Promise<DianBackendResponse | null> {
+  if (!DIAN_ENABLED) return null;
+  try {
+    const res = await fetch(`${FACTURAS_API_URL}/facturas`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const errBody = await res.text();
+      console.error(`[DIAN] Error ${res.status}: ${errBody}`);
+      return null;
+    }
+    return await res.json() as DianBackendResponse;
+  } catch (e: any) {
+    console.error(`[DIAN] Network error: ${e.message}`);
+    return null;
+  }
+}
+
+async function autoCreateInvoice(db: any, orderId: string, userId: string, customerData?: Record<string, any>, frontendDianResult?: DianBackendResponse | null): Promise<void> {
+  const { data: order } = await db.from('orders').select('id, total, subtotal').eq('id', orderId).single();
   if (!order) return;
   const { data: existing } = await db.from('invoices').select('id').eq('order_id', orderId).maybeSingle();
   if (existing) return;
 
-  const items = order.order_items || [];
-  const { data: config } = await db.from('restaurant_config').select('resolution_number, resolution_date, resolution_start, resolution_end, invoice_prefix').maybeSingle();
-  const calc = calculateInvoiceDetails(items, config);
+  const { data: items } = await db.from('order_items').select('product_id, quantity, unit_price, discount').eq('order_id', orderId);
+  if (!items?.length) return;
 
-  const { data: invoice } = await db.from('invoices').insert([{
-    order_id: orderId, invoice_number: calc.invoiceNum, status: 'emitida', external_status: 'pendiente',
-    subtotal: calc.subtotal, total: Number(order.total), iva_total: calc.ivaTotal,
-    impoconsumo_total: calc.impoconsumo, impuesto_bolsas_total: calc.bagTax,
-    total_neto: calc.totalNeto, total_lineas: calc.totalLineas,
-    cufe: calc.cufe, qr_code: calc.qr, track_id: calc.trackId,
-    resolucion_dian: config?.resolution_number || null,
-    fecha_resolucion: config?.resolution_date || null,
-    rango_desde: config?.resolution_start || null,
-    rango_hasta: config?.resolution_end || null,
-    ...(customerData?.customer_name ? { customer_name: customerData.customer_name } : {}),
-    ...(customerData?.customer_document_type ? { customer_document_type: customerData.customer_document_type } : {}),
-    ...(customerData?.customer_document_number ? { customer_document_number: customerData.customer_document_number } : {}),
-    ...(customerData?.customer_email ? { customer_email: customerData.customer_email } : {}),
-    ...(customerData?.customer_phone ? { customer_phone: customerData.customer_phone } : {}),
-    ...(customerData?.customer_address ? { customer_address: customerData.customer_address } : {}),
-  }]).select().single();
+  const subtotal = items.reduce((s: number, i: any) => s + (Number(i.unit_price) * i.quantity - Number(i.discount || 0)), 0);
+  const ivaTotal = subtotal * 0.19;
 
+  const cufe = `CUFE-${crypto.randomUUID().replace(/-/g, '').toUpperCase()}`;
+  let invoiceNumber = `INV-${Date.now()}`;
+  let status = 'emitida';
+  let externalStatus = 'pendiente';
+  let dianMsg: string | null = null;
+
+  if (frontendDianResult) {
+    invoiceNumber = frontendDianResult.numero_factura;
+    externalStatus = frontendDianResult.estado_dian === 'VALIDADA' ? 'validada' : 'rechazada';
+    status = frontendDianResult.estado_dian === 'VALIDADA' ? 'emitida' : 'rechazada';
+    dianMsg = frontendDianResult.mensaje_dian;
+  } else if (hasCustomerInvoiceData(customerData)) {
+    const payload = {
+      receptor: {
+        tipo_documento: mapDocType(customerData!.customer_document_type || 'CC'),
+        numero_documento: customerData!.customer_document_number || '',
+        nombre: customerData!.customer_name || 'Consumidor Final',
+        correo: customerData!.customer_email || 'sin-correo@anonimo.com',
+        direccion: customerData!.customer_address || 'No especificada',
+        ciudad: 'Colombia', departamento_codigo: '11',
+      },
+      items: items.map((i: any) => ({
+        descripcion: 'Producto', cantidad: i.quantity,
+        precio_unitario: Number(Number(i.unit_price).toFixed(2)),
+        unidad: 'EA', impuesto: { codigo: '01', porcentaje: 19 },
+      })),
+      forma_pago: '1', medio_pago: '10', nota: null,
+    };
+    const dianRes = await callDianBackend(payload);
+    if (dianRes) {
+      invoiceNumber = dianRes.numero_factura;
+      externalStatus = dianRes.estado_dian === 'VALIDADA' ? 'validada' : 'rechazada';
+      status = dianRes.estado_dian === 'VALIDADA' ? 'emitida' : 'rechazada';
+      dianMsg = dianRes.mensaje_dian;
+    } else {
+      status = 'pendiente';
+    }
+  }
+
+  const invoiceData: Record<string, any> = {
+    order_id: orderId, invoice_number: invoiceNumber, status, external_status: externalStatus,
+    subtotal, total: Number(order.total), iva_total: ivaTotal,
+    cufe, qr_code: `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(cufe)}`,
+  };
+  if (customerData?.customer_name) invoiceData.customer_name = customerData.customer_name;
+  if (customerData?.customer_document_type) invoiceData.customer_document_type = customerData.customer_document_type;
+  if (customerData?.customer_document_number) invoiceData.customer_document_number = customerData.customer_document_number;
+  if (customerData?.customer_email) invoiceData.customer_email = customerData.customer_email;
+  if (customerData?.customer_phone) invoiceData.customer_phone = customerData.customer_phone;
+  if (customerData?.customer_address) invoiceData.customer_address = customerData.customer_address;
+  if (dianMsg) invoiceData.mensaje_dian = dianMsg;
+
+  const { data: invoice } = await db.from('invoices').insert([invoiceData]).select().single();
   if (!invoice) return;
 
   for (const item of items) {
+    const amt = Number(item.unit_price) * item.quantity;
     await db.from('invoice_items').insert([{
       invoice_id: invoice.id, product_id: item.product_id,
-      description: item.products?.name, quantity: item.quantity,
-      unit_price: Number(item.unit_price),
-      iva_percentage: item.products?.iva_percentage || 19,
-      iva_amount: Number(item.unit_price) * item.quantity * (Number(item.products?.iva_percentage || 19) / 100),
-      subtotal: Number(item.unit_price) * item.quantity,
+      quantity: item.quantity, unit_price: Number(item.unit_price),
+      iva_percentage: 19, iva_amount: amt * 0.19, subtotal: amt,
     }]);
   }
 }
@@ -754,7 +865,7 @@ async function handleOrders(req: Request, method: string, path: string[]): Promi
     const r = requireRole(user, ['gerente', 'cajero']);
     if (r) return r;
     const body = await req.json();
-    const { order_id, groups } = body;
+    const { order_id, groups, dian_result } = body;
     if (!order_id || !groups || !Array.isArray(groups) || groups.length < 2) {
       return error('Se requiere order_id y al menos 2 grupos de ítems', 400);
     }
@@ -822,14 +933,14 @@ async function handleOrders(req: Request, method: string, path: string[]): Promi
         customer_document_number: body.customer_document_number, customer_email: body.customer_email,
         customer_phone: body.customer_phone, customer_address: body.customer_address,
       };
-      await autoCreateInvoice(db, order_id, user.id, custData);
+      await autoCreateInvoice(db, order_id, user.id, custData, dian_result);
     }
 
     return json({ groups: groups.map((g: any) => g.label), payments: results }, 201);
   }
 
   // Guard: only match POST /orders (not POST /orders/:id/...)
-  if (method === 'POST' && !path[1]) {
+  if (method === 'POST' && !path[0]) {
     const r = requireRole(user, ['gerente', 'cajero']);
     if (r) return r;
     const reg = await db.from('cash_registers').select('id').eq('status', 'abierta').maybeSingle();
@@ -1039,7 +1150,7 @@ async function handlePayments(req: Request, method: string, path: string[]): Pro
     const r = requireRole(user, ['gerente', 'cajero']);
     if (r) return r;
     const body = await req.json();
-    const { order_id, splits } = body;
+    const { order_id, splits, dian_result } = body;
     if (!order_id || !splits?.length) return error('Se requiere order_id y al menos un split de pago', 400);
 
     const { data: order } = await db.from('orders').select('total, status').eq('id', order_id).single();
@@ -1091,7 +1202,7 @@ async function handlePayments(req: Request, method: string, path: string[]): Pro
         customer_document_number: body.customer_document_number, customer_email: body.customer_email,
         customer_phone: body.customer_phone, customer_address: body.customer_address,
       };
-      await autoCreateInvoice(db, order_id, user.id, customerData);
+      await autoCreateInvoice(db, order_id, user.id, customerData, dian_result);
     }
 
     return json({ payments: created, change }, 201);
@@ -1102,7 +1213,7 @@ async function handlePayments(req: Request, method: string, path: string[]): Pro
     const r = requireRole(user, ['gerente', 'cajero']);
     if (r) return r;
     const body = await req.json();
-    const { order_id, type, amount, reference } = body;
+    const { order_id, type, amount, reference, dian_result } = body;
 
     // Validate payment doesn't exceed total
     const { data: order } = await db.from('orders').select('total, status').eq('id', order_id).single();
@@ -1128,7 +1239,7 @@ async function handlePayments(req: Request, method: string, path: string[]): Pro
         customer_document_number: body.customer_document_number, customer_email: body.customer_email,
         customer_phone: body.customer_phone, customer_address: body.customer_address,
       };
-      await autoCreateInvoice(db, order_id, user.id, customerData);
+      await autoCreateInvoice(db, order_id, user.id, customerData, dian_result);
     }
 
     return json(payment, 201);
@@ -1155,9 +1266,35 @@ async function handleInvoices(req: Request, method: string, path: string[]): Pro
         .eq('order_id', sp.get('order_id')).maybeSingle();
       return json(data);
     }
-    const { from, to, pageSize } = paginate(page);
-    const { data, count } = await db.from('invoices').select('*, orders(table_id, tables(table_number))', { count: 'exact' })
-      .range(from, to).order('created_at', { ascending: false });
+
+    // Sorting
+    const sortBy = sp.get('sort_by') || 'created_at';
+    const sortOrder = sp.get('sort_order') || 'desc';
+    const allowedSorts = ['created_at', 'invoice_number', 'total', 'customer_name', 'status', 'iva_total'];
+    const safeSort = allowedSorts.includes(sortBy) ? sortBy : 'created_at';
+    const safeOrder = sortOrder === 'asc' ? { ascending: true } : { ascending: false };
+
+    const pageSize = parseInt(sp.get('pageSize') || '10');
+    const { from, to } = paginate(page, pageSize);
+
+    // Build base select with relations
+    let query = db.from('invoices').select('*, orders(table_id, tables(table_number))', { count: 'exact' });
+
+    // Filters
+    const statusFilter = sp.get('status');
+    if (statusFilter && statusFilter !== 'todas') {
+      query = query.eq('status', statusFilter);
+    }
+
+    const searchQ = sp.get('search');
+    if (searchQ) {
+      query = query.or(`invoice_number.ilike.%${searchQ}%,customer_name.ilike.%${searchQ}%,customer_document_number.ilike.%${searchQ}%`);
+    }
+
+    const { data, count } = await query
+      .range(from, to)
+      .order(safeSort, safeOrder);
+
     return json({ data, count, page, pageSize });
   }
 
@@ -1188,7 +1325,38 @@ async function handleInvoices(req: Request, method: string, path: string[]): Pro
     return json({ success: true, message: 'Factura reenviada' });
   }
 
-  if (method === 'POST') {
+  if (method === 'POST' && path[0] === 'send-to-dian' && path[1]) {
+    const r = requireRole(user, ['gerente', 'cajero']);
+    if (r) return r;
+    const { data: invoice } = await db.from('invoices').select('*, invoice_items(*, products(name, iva_percentage))').eq('id', path[1]).single();
+    if (!invoice) return error('Factura no encontrada', 404);
+    if (!hasCustomerInvoiceData(invoice)) return error('La factura no tiene datos del cliente completos', 400);
+
+    const items = invoice.invoice_items || [];
+    const { data: payments } = await db.from('payments').select('type').eq('order_id', invoice.order_id).limit(1);
+    const dianResult = await callDianBackend(buildDianPayload(items, invoice, payments as any[]));
+
+    if (!dianResult) return error('No se pudo conectar con el servicio de facturación electrónica', 502);
+
+    const qr = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(dianResult.cufe)}`;
+    const newStatus = dianResult.estado_dian === 'VALIDADA' ? 'emitida' : 'rechazada';
+    const newExternalStatus = dianResult.estado_dian === 'VALIDADA' ? 'validada' : 'rechazada';
+
+    await db.from('invoices').update({
+      invoice_number: dianResult.numero_factura,
+      cufe: dianResult.cufe,
+      track_id: dianResult.track_id || invoice.track_id,
+      qr_code: qr,
+      status: newStatus,
+      external_status: newExternalStatus,
+      mensaje_dian: dianResult.mensaje_dian,
+    }).eq('id', path[1]);
+
+    const { data: updated } = await db.from('invoices').select('*, invoice_items(*, products(name))').eq('id', path[1]).single();
+    return json(updated);
+  }
+
+  if (method === 'POST' && !path[0]) {
     const r = requireRole(user, ['gerente', 'cajero']);
     if (r) return r;
     const body = await req.json();
@@ -1201,22 +1369,51 @@ async function handleInvoices(req: Request, method: string, path: string[]): Pro
     const items = order.order_items || [];
     const { data: config } = await db.from('restaurant_config').select('resolution_number, resolution_date, resolution_start, resolution_end, invoice_prefix').maybeSingle();
     const calc = calculateInvoiceDetails(items, config);
-    const subtotal = items.reduce((s: number, i: any) => s + Number(i.unit_price) * i.quantity, 0);
 
-    const { data: invoice } = await db.from('invoices').insert([{
-      order_id, invoice_number: calc.invoiceNum, status: 'emitida', external_status: 'pendiente',
+    let dianResult: DianBackendResponse | null = null;
+    const { data: payments } = await db.from('payments').select('type').eq('order_id', order_id).limit(1);
+
+    if (hasCustomerInvoiceData(customer)) {
+      dianResult = await callDianBackend(buildDianPayload(items, customer, payments as any[]));
+    }
+
+    let invoiceNumber = calc.invoiceNum;
+    let cufe = calc.cufe;
+    let trackId = calc.trackId;
+    let qr = calc.qr;
+    let status = 'emitida';
+    let externalStatus = 'pendiente';
+    let dianMsg: string | null = null;
+
+    if (dianResult) {
+      invoiceNumber = dianResult.numero_factura;
+      cufe = dianResult.cufe;
+      trackId = dianResult.track_id || calc.trackId;
+      qr = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(dianResult.cufe)}`;
+      externalStatus = dianResult.estado_dian === 'VALIDADA' ? 'validada' : 'rechazada';
+      status = dianResult.estado_dian === 'VALIDADA' ? 'emitida' : 'rechazada';
+      dianMsg = dianResult.mensaje_dian;
+    } else if (hasCustomerInvoiceData(customer)) {
+      status = 'pendiente';
+    }
+
+    const invoiceData: Record<string, any> = {
+      order_id, invoice_number: invoiceNumber, status, external_status: externalStatus,
       customer_name: customer.customer_name, customer_document_type: customer.customer_document_type,
       customer_document_number: customer.customer_document_number, customer_email: customer.customer_email,
       customer_phone: customer.customer_phone, customer_address: customer.customer_address,
       subtotal: calc.subtotal, total: calc.totalNeto, iva_total: calc.ivaTotal,
       impoconsumo_total: calc.impoconsumo, impuesto_bolsas_total: calc.bagTax,
       total_neto: calc.totalNeto, total_lineas: calc.totalLineas,
-      cufe: calc.cufe, qr_code: calc.qr, track_id: calc.trackId,
+      cufe, qr_code: qr, track_id: trackId,
       resolucion_dian: config?.resolution_number || null,
       fecha_resolucion: config?.resolution_date || null,
       rango_desde: config?.resolution_start || null,
       rango_hasta: config?.resolution_end || null,
-    }]).select().single();
+    };
+    if (dianMsg) invoiceData.mensaje_dian = dianMsg;
+
+    const { data: invoice } = await db.from('invoices').insert([invoiceData]).select().single();
     if (!invoice) return error('Error al crear factura', 500);
 
     for (const item of order.order_items || []) {
@@ -1229,7 +1426,7 @@ async function handleInvoices(req: Request, method: string, path: string[]): Pro
       }]);
     }
 
-    console.log(`[EMAIL] Factura ${calc.invoiceNum} enviada a ${customer.customer_email || 'N/A'}`);
+    console.log(`[EMAIL] Factura ${invoiceNumber} enviada a ${customer.customer_email || 'N/A'}`);
     await db.from('invoices').update({ email_sent: true, sent_at: new Date().toISOString() }).eq('id', invoice.id);
 
     const { data: finalInvoice } = await db.from('invoices').select('*, invoice_items(*, products(name))').eq('id', invoice.id).single();
@@ -1304,8 +1501,14 @@ async function handleSuppliers(req: Request, method: string, path: string[]): Pr
   const { client, user } = auth;
   const db = client.database;
 
-  if (method === 'GET') {
+  if (method === 'GET' && !path[0]) {
     const { data } = await db.from('suppliers').select('*').order('name');
+    return json(data);
+  }
+
+  if (method === 'GET' && path[0]) {
+    const { data } = await db.from('suppliers').select('*').eq('id', path[0]).single();
+    if (!data) return error('Proveedor no encontrado', 404);
     return json(data);
   }
 
@@ -1474,6 +1677,7 @@ async function handleNotifications(req: Request, method: string, path: string[])
 // AUDIT HANDLER
 // ============================================================
 async function handleAudit(req: Request, method: string, path: string[]): Promise<Response> {
+  if (method !== 'GET') return error('Método no permitido', 405);
   const auth = await authenticate(req);
   if (auth instanceof Response) return auth;
   const { client, user } = auth;
@@ -1536,8 +1740,12 @@ async function handleUsers(req: Request, method: string, path: string[]): Promis
     if (!email || !password) return error('Email y contraseña requeridos', 400);
 
     try {
-      const { data: newUser } = await client.auth.signUp({ email, password, options: { data: { name, role } } });
+      const { data: newUser, error: signUpError } = await client.auth.signUp({ email, password, name });
+      if (signUpError) return error(signUpError.message || 'Error al crear usuario', 400);
       if (!newUser?.user) return error('Error al crear usuario', 500);
+
+      await client.auth.setProfile({ role });
+
       return json({ id: newUser.user.id, email: newUser.user.email, name, role }, 201);
     } catch (e: any) {
       return error(e.message || 'Error al crear usuario', 400);
@@ -1545,29 +1753,46 @@ async function handleUsers(req: Request, method: string, path: string[]): Promis
   }
 
   if (method === 'PUT' && path[0]) {
-    const { name, role, active } = await req.json();
+    const { name, role, active, password } = await req.json();
     const updates: Record<string, any> = {};
     if (name !== undefined) updates.name = name;
     if (role !== undefined) updates.role = role;
     if (active !== undefined) updates.active = active;
 
     try {
-      // Try to update via auth_users view
       const { data: current } = await db.from('auth_users').select('profile').eq('id', path[0]).maybeSingle();
       if (current) {
         const mergedProfile = { ...(current as any).profile, ...updates };
         await db.from('auth_users').update({ profile: mergedProfile }).eq('id', path[0]);
       }
     } catch {
-      // Fallback: use auth SDK to update user metadata
       try {
         await client.auth.setProfile({ id: path[0], ...updates });
       } catch {
-        // If both fail, just return success since we can't modify auth.users directly
         console.error('Could not update user profile');
       }
     }
-    return json({ id: path[0], ...updates, success: true });
+
+    if (password) {
+      try {
+        const adminClient = createClient({ baseUrl: BASE_URL, apiKey: API_KEY });
+        await adminClient.auth.admin.updateUserById(path[0], { password });
+      } catch (e: any) {
+        return error(e.message || 'Error al cambiar la contraseña', 400);
+      }
+    }
+
+    return json({ id: path[0], ...updates, passwordChanged: !!password, success: true });
+  }
+
+  if (method === 'DELETE' && path[0]) {
+    try {
+      const adminClient = createClient({ baseUrl: BASE_URL, apiKey: API_KEY });
+      await adminClient.auth.admin.deleteUser(path[0]);
+      return json({ success: true });
+    } catch (e: any) {
+      return error(e.message || 'Error al eliminar usuario', 400);
+    }
   }
 
   return error('Método no permitido', 405);
