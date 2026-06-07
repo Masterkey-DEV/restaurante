@@ -230,6 +230,14 @@ function ProductosPanel() {
   const [saving, setSaving] = useState(false)
   const [form, setForm] = useState({ name: "", price: "", code: "", category_id: "", description: "", image_url: "", iva_percentage: "19" })
 
+  // Category management state
+  const [catOpen, setCatOpen] = useState(false)
+  const [catEditing, setCatEditing] = useState<Category | null>(null)
+  const [catSaving, setCatSaving] = useState(false)
+  const [catForm, setCatForm] = useState({ name: "", description: "" })
+
+  const loadCategories = () => api.getCategories().then((c) => setCategories(c.data)).catch(() => {})
+
   useEffect(() => {
     Promise.all([api.getProducts(), api.getCategories()])
       .then(([p, c]) => { setProducts(p.data); setCategories(c.data) })
@@ -280,6 +288,43 @@ function ProductosPanel() {
     catch (e: any) { alert(e.message) }
   }
 
+  // Category handlers
+  const openCreateCat = () => {
+    setCatEditing(null)
+    setCatForm({ name: "", description: "" })
+    setCatOpen(true)
+  }
+
+  const openEditCat = (c: Category) => {
+    setCatEditing(c)
+    setCatForm({ name: c.name, description: c.description || "" })
+    setCatOpen(true)
+  }
+
+  const handleSaveCat = async () => {
+    if (!catForm.name.trim()) return
+    setCatSaving(true)
+    try {
+      const payload = { name: catForm.name.trim(), description: catForm.description.trim() || undefined }
+      if (catEditing) {
+        await api.updateCategory(catEditing.id, payload)
+      } else {
+        await api.createCategory(payload)
+      }
+      await loadCategories()
+      setCatOpen(false)
+    } catch (e: any) { alert(e.message) }
+    finally { setCatSaving(false) }
+  }
+
+  const handleDeleteCat = async (id: string) => {
+    if (!confirm("¿Eliminar esta categoría? Los productos vinculados quedarán sin categoría.")) return
+    try {
+      await api.deleteCategory(id)
+      setCategories((prev) => prev.filter((c) => c.id !== id))
+    } catch (e: any) { alert(e.message) }
+  }
+
   const filtered = products.filter((p) =>
     p.name.toLowerCase().includes(search.toLowerCase()) || p.code.toLowerCase().includes(search.toLowerCase())
   )
@@ -290,7 +335,10 @@ function ProductosPanel() {
     <div>
       <div className="flex items-center justify-between mb-4">
         <Input placeholder="Buscar producto..." value={search} onChange={(e) => setSearch(e.target.value)} className="max-w-xs" />
-        <Button onClick={openCreate}><Plus className="h-4 w-4 mr-2" />Nuevo Producto</Button>
+        <div className="flex gap-2">
+          <Button variant="outline" onClick={openCreateCat}><Pencil className="h-4 w-4 mr-2" />Gestionar Categorías</Button>
+          <Button onClick={openCreate}><Plus className="h-4 w-4 mr-2" />Nuevo Producto</Button>
+        </div>
       </div>
       <div className="bg-card rounded-lg border overflow-hidden">
         <table className="w-full">
@@ -322,6 +370,7 @@ function ProductosPanel() {
         </table>
       </div>
 
+      {/* Product Dialog */}
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
           <DialogHeader>
@@ -365,6 +414,66 @@ function ProductosPanel() {
               {saving ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Guardando...</> : editing ? "Guardar cambios" : "Crear producto"}
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Category Management Dialog */}
+      <Dialog open={catOpen} onOpenChange={setCatOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Gestionar Categorías</DialogTitle>
+            <DialogDescription>Crea, edita o elimina categorías de productos.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 mt-2">
+            <div className="flex items-center justify-between">
+              <span className="text-sm text-muted-foreground">{categories.length} categorías</span>
+              <Button size="sm" onClick={openCreateCat}><Plus className="h-4 w-4 mr-1" />Nueva Categoría</Button>
+            </div>
+            <div className="bg-card rounded-lg border overflow-hidden max-h-60 overflow-y-auto">
+              <table className="w-full">
+                <thead><tr className="border-b">
+                  <th className="text-left p-2 text-sm font-medium text-muted-foreground">Nombre</th>
+                  <th className="text-left p-2 text-sm font-medium text-muted-foreground">Descripción</th>
+                  <th className="text-center p-2 text-sm font-medium text-muted-foreground">Acción</th>
+                </tr></thead>
+                <tbody>
+                  {categories.length === 0 ? (
+                    <tr><td colSpan={3} className="p-6 text-center text-muted-foreground">Sin categorías</td></tr>
+                  ) : categories.map((c) => (
+                    <tr key={c.id} className="border-b last:border-0">
+                      <td className="p-2 text-sm font-medium">{c.name}</td>
+                      <td className="p-2 text-sm text-muted-foreground">{c.description || "—"}</td>
+                      <td className="p-2 text-center space-x-1">
+                        <Button variant="ghost" size="icon" onClick={() => openEditCat(c)}><Pencil className="h-4 w-4" /></Button>
+                        <Button variant="ghost" size="icon" onClick={() => handleDeleteCat(c.id)} className="text-destructive"><Trash2 className="h-4 w-4" /></Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Category Edit/Create Form */}
+          {(catEditing || catForm.name || catOpen) && (
+            <div className="border-t pt-3 mt-1 space-y-3">
+              <p className="text-sm font-medium">{catEditing ? "Editar Categoría" : "Nueva Categoría"}</p>
+              <Label className="space-y-1 text-sm"><span>Nombre *</span>
+                <Input value={catForm.name} onChange={(e) => setCatForm((f) => ({ ...f, name: e.target.value }))} />
+              </Label>
+              <Label className="space-y-1 text-sm"><span>Descripción</span>
+                <Input value={catForm.description} onChange={(e) => setCatForm((f) => ({ ...f, description: e.target.value }))} />
+              </Label>
+              <div className="flex justify-end gap-2">
+                <Button variant="outline" size="sm" onClick={() => { setCatEditing(null); setCatForm({ name: "", description: "" }) }}>
+                  Cancelar
+                </Button>
+                <Button size="sm" onClick={handleSaveCat} disabled={catSaving}>
+                  {catSaving ? <><Loader2 className="h-4 w-4 mr-1 animate-spin" />Guardando...</> : catEditing ? "Guardar cambios" : "Crear categoría"}
+                </Button>
+              </div>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
     </div>
