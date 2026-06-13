@@ -4,6 +4,7 @@ import { useState, Suspense, useRef, useEffect, useMemo } from "react"
 import { useSearchParams, useRouter } from "next/navigation"
 import { Search, Minus, Plus, Save, CreditCard, ChevronDown, ChevronUp, UtensilsCrossed, Loader2, Users } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { toast } from "sonner"
 import { formatCOP, IVA_RATE } from "@/lib/format"
 import Image from "next/image"
 import { useProducts } from "@/hooks/use-products"
@@ -265,7 +266,7 @@ function SalesContent() {
       setSplitItems(items)
       setSplitOpen(true)
     } catch (e: any) {
-      alert(e.message || "Error al crear pedido")
+      toast.error(e.message || "Error al crear pedido")
     } finally {
       setProcessing(false)
     }
@@ -287,7 +288,7 @@ function SalesContent() {
       })
       setOrderItems([])
       setAdditionalNotes("")
-    } catch (e: any) { alert(e.message) }
+    } catch (e: any) { toast.error(e.message || "Error") }
     finally { setSavingDraft(false) }
   }
 
@@ -342,9 +343,8 @@ function SalesContent() {
       })
 
       let invoiceId = ""
-      const invoices = await api.getInvoices()
-      const found = (invoices.data || []).find((i: any) => i.order_id === order.id)
-      if (found) invoiceId = found.id
+      const invoice = await api.getInvoiceByOrderId(order.id)
+      if (invoice) invoiceId = invoice.id
 
       setOrderItems([])
       setAdditionalNotes("")
@@ -355,7 +355,7 @@ function SalesContent() {
       params.set("autoPrint", "true")
       if (invoiceId) router.push(`/recibo/${invoiceId}?${params}`)
     } catch (e: any) {
-      alert(e.message)
+      toast.error(e.message || "Error")
     } finally {
       setProcessing(false)
     }

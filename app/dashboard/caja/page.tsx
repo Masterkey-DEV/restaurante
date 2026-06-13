@@ -1,0 +1,317 @@
+"use client"
+
+import { useState, useEffect, useMemo } from "react"
+import { useRouter } from "next/navigation"
+import { api } from "@/lib/api"
+import { formatCOP } from "@/lib/format"
+import { cn } from "@/lib/utils"
+import type { CashRegister } from "@/lib/api"
+import { Loader2, ArrowLeft, Lock, Calculator, Wallet, Coins, Clock, AlertTriangle, RefreshCw } from "lucide-react"
+import Link from "next/link"
+
+export default function CierreCajaPage() {
+  const router = useRouter()
+  const [register, setRegister] = useState<CashRegister | null>(null)
+  const [loadingFetch, setLoadingFetch] = useState(true)
+  const [fetchError, setFetchError] = useState("")
+  const [montoContado, setMontoContado] = useState("")
+  const [observaciones, setObservaciones] = useState("")
+  const [submitting, setSubmitting] = useState(false)
+  const [submitError, setSubmitError] = useState("")
+  const [refreshing, setRefreshing] = useState(false)
+
+  const fetchRegister = () => {
+    setRefreshing(true)
+    setFetchError("")
+    api.getCurrentRegister()
+      .then((reg) => {
+        if (!reg) {
+          setFetchError("No hay una caja abierta actualmente.")
+          setRegister(null)
+          return
+        }
+        setRegister(reg)
+      })
+      .catch(() => setFetchError("Error al consultar la caja."))
+      .finally(() => { setLoadingFetch(false); setRefreshing(false) })
+  }
+
+  useEffect(() => {
+    setLoadingFetch(true)
+    fetchRegister()
+  }, [])
+
+  const montoInicial = register ? Number(register.initial_amount) : 0
+  const ventasTurno = register ? Number(register.total_sales) : 0
+  const ingresosManuales = register ? Number(register.total_manual_income) : 0
+  const egresos = register ? Number(register.total_manual_expenses) : 0
+  const horasAbierta = register ? Math.round((Date.now() - new Date(register.opened_at).getTime()) / (1000 * 60 * 60) * 10) / 10 : 0
+  const cajaVencida = horasAbierta > 24
+
+  const montoEsperado = useMemo(
+    () => montoInicial + ventasTurno + ingresosManuales - egresos,
+    [montoInicial, ventasTurno, ingresosManuales, egresos],
+  )
+
+  const contadoNum = montoContado === "" ? 0 : Number(montoContado)
+
+  const diferencia = useMemo(() => contadoNum - montoEsperado, [contadoNum, montoEsperado])
+
+  const sobrante = useMemo(() => (diferencia > 0 ? diferencia : 0), [diferencia])
+  const faltante = useMemo(() => (diferencia < 0 ? Math.abs(diferencia) : 0), [diferencia])
+  const cuadrado = diferencia === 0 && montoContado !== ""
+
+  const handleSubmit = async () => {
+    if (!register) return
+    if (montoContado === "" || isNaN(Number(montoContado))) {
+      setSubmitError("Debe ingresar el monto contado (dinero físico en caja).")
+      return
+    }
+    setSubmitting(true)
+    setSubmitError("")
+    try {
+      await api.closeRegister(register.id, {
+        counted_cash: contadoNum,
+        observations: observaciones.trim() || undefined,
+      })
+      router.push("/cajero")
+    } catch (e: any) {
+      setSubmitError(e.message || "Error al cerrar la caja.")
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  if (loadingFetch) {
+    return (
+      <div className="flex h-[calc(100vh-4rem)] items-center justify-center bg-zinc-950">
+        <div className="flex flex-col items-center gap-3">
+          <Loader2 className="h-6 w-6 animate-spin text-zinc-400" />
+          <p className="text-sm text-zinc-400">Consultando caja activa...</p>
+        </div>
+      </div>
+    )
+  }
+
+  if (fetchError) {
+    return (
+      <div className="flex h-[calc(100vh-4rem)] items-center justify-center bg-zinc-950 p-4">
+        <div className="flex flex-col items-center gap-4 text-center max-w-sm">
+          <div className="inline-flex h-12 w-12 items-center justify-center rounded-full bg-zinc-800">
+            <Wallet className="h-6 w-6 text-zinc-400" />
+          </div>
+          <p className="text-zinc-300 text-sm">{fetchError}</p>
+          <Link
+            href="/cajero"
+            className="inline-flex items-center gap-2 rounded-lg bg-zinc-800 px-4 py-2 text-sm text-zinc-200 hover:bg-zinc-700 transition-colors"
+          >
+            <ArrowLeft className="h-4 w-4" /> Volver al punto de venta
+          </Link>
+        </div>
+      </div>
+    )
+  }
+
+  if (!register) return null
+
+  return (
+    <div className="min-h-[calc(100vh-4rem)] bg-zinc-950 flex flex-col items-center justify-center p-4">
+      <div className="w-full max-w-lg">
+        <Link
+          href="/cajero"
+          className="inline-flex items-center gap-1.5 text-xs text-zinc-500 hover:text-zinc-300 mb-4 transition-colors"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" /> Volver al punto de venta
+        </Link>
+
+        <div className="bg-zinc-900 border border-zinc-800 rounded-2xl shadow-2xl overflow-hidden">
+          <div className="border-b border-zinc-800 px-6 py-5">
+            <div className="flex items-center gap-3 mb-1">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-zinc-800">
+                <Calculator className="h-5 w-5 text-zinc-300" />
+              </div>
+              <div className="flex-1">
+                <h1 className="text-lg font-bold text-white">Cierre de Caja</h1>
+                <p className="text-xs text-zinc-500">
+                  Abierta desde {new Date(register.opened_at).toLocaleString("es-CO", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
+                  {" · "}<span className={cn(horasAbierta > 24 ? "text-amber-400" : "", "font-medium")}>{horasAbierta}h abierta</span>
+                </p>
+              </div>
+              <button onClick={fetchRegister} disabled={refreshing}
+                className="flex items-center gap-1 text-xs text-zinc-500 hover:text-zinc-300 transition-colors disabled:opacity-50">
+                <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
+                {refreshing ? "Actualizando..." : "Refrescar"}
+              </button>
+            </div>
+          </div>
+
+          {cajaVencida && (
+            <div className="bg-amber-950/30 border border-amber-800/50 rounded-xl px-4 py-3 flex items-start gap-2.5 mx-6 mt-4">
+              <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+              <div>
+                <p className="text-sm text-amber-300 font-medium">Caja vencida</p>
+                <p className="text-xs text-amber-400/80">Esta caja lleva más de 24 horas abierta. Revise los valores cuidadosamente antes de cerrar.</p>
+              </div>
+            </div>
+          )}
+
+          <div className="px-6 py-5 space-y-5">
+            {/* Monto Inicial */}
+            <div>
+              <label className="flex items-center gap-1.5 text-xs font-medium text-zinc-500 mb-1.5">
+                <Lock className="h-3 w-3" /> Monto Inicial de Apertura
+              </label>
+              <p className="text-2xl font-bold text-white tabular-nums">
+                {formatCOP(montoInicial)}
+              </p>
+              <p className="text-[11px] text-zinc-600 mt-0.5">
+                Valor fijado al abrir la caja — no se modifica
+              </p>
+            </div>
+
+            <div className="h-px bg-zinc-800" />
+
+            {/* Resumen de movimientos */}
+            <div className="grid grid-cols-3 gap-3 text-center">
+              <div className="bg-zinc-800/50 rounded-lg px-3 py-2.5">
+                <span className="block text-[10px] text-zinc-500 mb-0.5">Ventas del Turno</span>
+                <span className="text-sm font-semibold text-white tabular-nums">+{formatCOP(ventasTurno)}</span>
+              </div>
+              <div className="bg-zinc-800/50 rounded-lg px-3 py-2.5">
+                <span className="block text-[10px] text-zinc-500 mb-0.5">Ingresos Manuales</span>
+                <span className="text-sm font-semibold text-white tabular-nums">+{formatCOP(ingresosManuales)}</span>
+              </div>
+              <div className="bg-zinc-800/50 rounded-lg px-3 py-2.5">
+                <span className="block text-[10px] text-zinc-500 mb-0.5">Egresos</span>
+                <span className="text-sm font-semibold text-red-400 tabular-nums">−{formatCOP(egresos)}</span>
+              </div>
+            </div>
+
+            <div className="h-px bg-zinc-800" />
+
+            {/* Monto Esperado */}
+            <div className="bg-zinc-800/30 border border-zinc-800 rounded-xl px-4 py-3.5">
+              <div className="flex items-center gap-1.5 mb-1">
+                <Calculator className="h-3.5 w-3.5 text-zinc-500" />
+                <span className="text-xs font-medium text-zinc-500">Monto Esperado en Caja</span>
+              </div>
+              <p className="text-2xl font-bold text-white tabular-nums">{formatCOP(montoEsperado)}</p>
+              <p className="text-[10px] text-zinc-600 mt-1 font-mono">
+                apertura + ventas + ingresos − egresos
+              </p>
+            </div>
+
+            {/* Monto Contado */}
+            <div>
+              <label htmlFor="monto-contado" className="flex items-center gap-1.5 text-xs font-medium text-zinc-400 mb-1.5">
+                <Coins className="h-3.5 w-3.5" /> Monto Contado (Efectivo Real)
+              </label>
+              <div className="relative">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500 text-sm font-medium">$</span>
+                <input
+                  id="monto-contado"
+                  type="number"
+                  inputMode="numeric"
+                  value={montoContado}
+                  onChange={(e) => {
+                    setMontoContado(e.target.value)
+                    setSubmitError("")
+                  }}
+                  placeholder="0"
+                  className="w-full h-12 pl-8 pr-4 text-lg font-bold text-white bg-zinc-800 border border-zinc-700 rounded-xl placeholder:text-zinc-600 focus:outline-none focus:ring-2 focus:ring-amber-500/50 focus:border-amber-500/50 transition-all tabular-nums"
+                />
+              </div>
+              <p className="text-[11px] text-zinc-600 mt-1.5">
+                Digite manualmente el dinero físico que tiene en la caja
+              </p>
+            </div>
+
+            {/* Sobrante / Faltante / Cuadrado */}
+            {montoContado !== "" && (
+              <div
+                className={`border rounded-xl px-4 py-4 text-center transition-all ${
+                  cuadrado
+                    ? "bg-blue-950/30 border-blue-900"
+                    : sobrante > 0
+                      ? "bg-emerald-950/30 border-emerald-900"
+                      : "bg-red-950/30 border-red-900"
+                }`}
+              >
+                {cuadrado ? (
+                  <>
+                    <p className="text-xs font-medium text-blue-400 uppercase tracking-wider mb-1">Caja Cuadrada</p>
+                    <p className="text-2xl font-bold text-blue-300">$0</p>
+                    <p className="text-[11px] text-blue-500/70 mt-1">
+                      El monto contado coincide exactamente con el esperado
+                    </p>
+                  </>
+                ) : sobrante > 0 ? (
+                  <>
+                    <p className="text-xs font-medium text-emerald-400 uppercase tracking-wider mb-1">Sobrante</p>
+                    <p className="text-2xl font-bold text-emerald-300">+{formatCOP(sobrante)}</p>
+                    <p className="text-[11px] text-emerald-500/70 mt-1">
+                      Hay dinero excedente en caja
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-xs font-medium text-red-400 uppercase tracking-wider mb-1">Faltante</p>
+                    <p className="text-2xl font-bold text-red-300">{formatCOP(faltante)}</p>
+                    <p className="text-[11px] text-red-500/70 mt-1">
+                      Hace falta dinero en caja
+                    </p>
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* Observaciones */}
+            <div>
+              <label htmlFor="observaciones" className="block text-xs font-medium text-zinc-500 mb-1.5">
+                Observaciones (opcional)
+              </label>
+              <textarea
+                id="observaciones"
+                value={observaciones}
+                onChange={(e) => setObservaciones(e.target.value)}
+                placeholder="Ej: Faltante por pago a proveedor pendiente..."
+                rows={2}
+                className="w-full px-3 py-2.5 text-sm text-white bg-zinc-800 border border-zinc-700 rounded-xl placeholder:text-zinc-600 focus:outline-none focus:ring-2 focus:ring-amber-500/50 focus:border-amber-500/50 transition-all resize-none"
+              />
+            </div>
+
+            {/* Submit error */}
+            {submitError && (
+              <div className="bg-red-950/50 border border-red-900/50 rounded-lg px-3 py-2.5 text-xs text-red-400">
+                {submitError}
+              </div>
+            )}
+
+            {/* Botón confirmar */}
+            <button
+              onClick={handleSubmit}
+              disabled={submitting || montoContado === ""}
+              className="w-full h-12 flex items-center justify-center gap-2 rounded-xl bg-amber-600 text-white font-bold text-sm hover:bg-amber-500 active:scale-[0.98] transition-all disabled:opacity-30 disabled:cursor-not-allowed disabled:active:scale-100 shadow-lg shadow-amber-600/20"
+            >
+              {submitting ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Cerrando caja...
+                </>
+              ) : (
+                <>
+                  <Lock className="h-4 w-4" />
+                  Confirmar Cierre de Caja
+                </>
+              )}
+            </button>
+
+            <p className="text-center text-[10px] text-zinc-600">
+              Esta acción es irreversible. Verifique los valores antes de confirmar.
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}

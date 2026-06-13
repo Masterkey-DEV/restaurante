@@ -1,6 +1,7 @@
 import type {
   Product, Category, Table, Reservation, InventoryItem, Order, OrderItem,
   AppUser, RestaurantConfig, RecipeIngredient, DashboardData, CashRegisterRecord,
+  AnalyticsDailySummary, AnalyticsHourlySales,
 } from '@/lib/types'
 
 export interface ApiListResponse<T> {
@@ -68,11 +69,13 @@ export interface Invoice {
   total_lineas: number
   cufe?: string
   track_id?: string
+  mensaje_dian?: string
   resolucion_dian?: string
   fecha_resolucion?: string
   rango_desde?: string
   rango_hasta?: string
   status: string
+  external_status?: string
   created_at: string
 }
 
@@ -98,13 +101,6 @@ export interface SalesReport {
   orders: Order[]
   total: number
   count: number
-}
-
-export interface TopProductsReport {
-  product_id: string
-  name: string
-  quantity: number
-  total: number
 }
 
 export interface Notification {
@@ -221,6 +217,7 @@ export const api = {
 
   // Cash register
   getCurrentRegister: () => request<CashRegister | null>('/cash-register/current'),
+  getRegisterDebug: () => request<any>('/cash-register/debug'),
   getRegisterHistory: () => request<CashRegister[]>('/cash-register/history'),
   openRegister: (data: { initial_amount: number; observations?: string }) =>
     request<CashRegister>('/cash-register/open', { method: 'POST', body: JSON.stringify(data) }),
@@ -266,12 +263,12 @@ export const api = {
     request<Order>(`/orders/status/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) }),
 
   // Kitchen
-  getKitchenQueue: () => request<KitchenOrder[]>('/kitchen/queue'),
-  getKitchenReady: () => request<KitchenOrder[]>('/kitchen/ready'),
+  getKitchenQueue: () => request<any[]>('/kitchen/queue'),
+  getKitchenReady: () => request<any[]>('/kitchen/ready'),
   acceptOrder: (id: string) =>
-    request<KitchenOrder>(`/kitchen/accept/${id}`, { method: 'POST' }),
+    request<any>(`/kitchen/accept/${id}`, { method: 'POST' }),
   markOrderReady: (id: string) =>
-    request<KitchenOrder>(`/kitchen/mark-ready/${id}`, { method: 'POST' }),
+    request<any>(`/kitchen/mark-ready/${id}`, { method: 'POST' }),
   updateItemStatus: (id: string, status: string) =>
     request<OrderItem>(`/kitchen/item-status/${id}`, { method: 'POST', body: JSON.stringify({ status }) }),
 
@@ -287,21 +284,32 @@ export const api = {
     splits: { type: string; amount: number; reference?: string }[];
     customer_name?: string; customer_document_type?: string; customer_document_number?: string;
     customer_email?: string; customer_phone?: string; customer_address?: string;
+    dian_result?: any;
   }) =>
     request<{ payments: Payment[]; change: number }>('/payments/mixed', { method: 'POST', body: JSON.stringify(data) }),
 
   // Invoices
-  getInvoices: (page = 1) =>
-    request<ApiListResponse<Invoice>>(`/invoices?page=${page}`),
+  getInvoices: (params?: { page?: number; pageSize?: number; sort_by?: string; sort_order?: string; status?: string; search?: string }) => {
+    const sp = new URLSearchParams()
+    if (params?.page) sp.set('page', String(params.page))
+    if (params?.pageSize) sp.set('pageSize', String(params.pageSize))
+    if (params?.sort_by) sp.set('sort_by', params.sort_by)
+    if (params?.sort_order) sp.set('sort_order', params.sort_order)
+    if (params?.status) sp.set('status', params.status)
+    if (params?.search) sp.set('search', params.search)
+    return request<ApiListResponse<Invoice>>(`/invoices?${sp}`)
+  },
   getInvoiceByOrderId: (orderId: string) =>
     request<Invoice | null>(`/invoices?order_id=${orderId}`),
   getInvoice: (id: string) => request<Invoice>(`/invoices/${id}`),
   createInvoice: (data: Partial<Invoice>) =>
     request<Invoice>('/invoices', { method: 'POST', body: JSON.stringify(data) }),
   createCreditNote: (data: any) =>
-    request<Invoice>('/invoices/credit-note', { method: 'POST', body: JSON.stringify(data) }),
+    request<any>('/invoices/credit-note', { method: 'POST', body: JSON.stringify(data) }),
   resendInvoiceEmail: (id: string) =>
     request<{ message: string }>(`/invoices/resend-email/${id}`, { method: 'POST' }),
+  sendInvoiceToDian: (id: string) =>
+    request<Invoice>(`/invoices/send-to-dian/${id}`, { method: 'POST' }),
 
   // Inventory
   getInventory: () => request<InventoryItem[]>('/inventory'),
@@ -339,7 +347,7 @@ export const api = {
     const sp = new URLSearchParams()
     if (from) sp.set('from', from)
     if (to) sp.set('to', to)
-    return request<{ top: TopProductsReport[]; bottom: TopProductsReport[] }>(`/reports/top-products?${sp}`)
+    return request<{ top: [string, { name: string; quantity: number }][]; bottom: [string, { name: string; quantity: number }][] }>(`/reports/top-products?${sp}`)
   },
   getProfitReport: (from?: string, to?: string) => {
     const sp = new URLSearchParams()
@@ -378,8 +386,10 @@ export const api = {
   getUsers: () => request<AppUser[]>('/users'),
   createUser: (data: { email: string; password: string; name: string; role: string }) =>
     request<AppUser>('/users', { method: 'POST', body: JSON.stringify(data) }),
-  updateUser: (id: string, data: { name?: string; role?: string; active?: boolean }) =>
-    request<AppUser>(`/users/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  updateUser: (id: string, data: { name?: string; role?: string; active?: boolean; password?: string }) =>
+    request<AppUser & { passwordChanged?: boolean; success: boolean }>(`/users/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  deleteUser: (id: string) =>
+    request<{ success: boolean }>(`/users/${id}`, { method: 'DELETE' }),
 
   // Config
   getConfig: () => request<RestaurantConfig>('/config'),
@@ -403,7 +413,7 @@ export const api = {
 
   // Manual cash register movement (income/expense)
   createRegisterMovement: (data: { type: 'ingreso_manual' | 'egreso_manual'; amount: number; description?: string; cash_register_id?: string }) =>
-    request<CashRegisterRecord>('/cash-register/movement', { method: 'POST', body: JSON.stringify(data) }),
+    request<any>('/cash-register/movement', { method: 'POST', body: JSON.stringify(data) }),
 
   // Cash register history with filters
   getRegisterHistoryFiltered: (params?: { from?: string; to?: string; user_id?: string }) => {
@@ -413,4 +423,119 @@ export const api = {
     if (params?.user_id) sp.set('user_id', params.user_id)
     return request<CashRegisterRecord[]>(`/cash-register/history?${sp}`)
   },
+
+  // Auto-close stale registers
+  autoCloseRegisters: () =>
+    request<{ closed: string[]; message: string }>('/cash-register/auto-close', { method: 'POST' }),
+
+  // Analytics
+  getAnalyticsDailySummary: (date?: string) => {
+    const sp = new URLSearchParams()
+    if (date) sp.set('date', date)
+    return request<AnalyticsDailySummary>(`/analytics/daily?${sp}`)
+  },
+  getAnalyticsRange: (from: string, to: string) =>
+    request<AnalyticsDailySummary[]>(`/analytics/range?from=${from}&to=${to}`),
+  getAnalyticsHourly: (date?: string) => {
+    const sp = new URLSearchParams()
+    if (date) sp.set('date', date)
+    return request<AnalyticsHourlySales[]>(`/analytics/hourly?${sp}`)
+  },
+  refreshAnalytics: (date?: string) => {
+    const sp = new URLSearchParams()
+    if (date) sp.set('date', date)
+    return request<{ success: boolean }>(`/analytics/refresh?${sp}`, { method: 'POST' })
+  },
+  getDashboardAnalytics: (date?: string) => {
+    const sp = new URLSearchParams()
+    if (date) sp.set('date', date)
+    return request<DashboardData>(`/dashboard?${sp}`)
+  },
 }
+
+interface FacturaElectronicaItem {
+  descripcion: string
+  cantidad: number
+  precio_unitario: number
+  unidad?: string
+  impuesto?: { codigo?: string; porcentaje?: number }
+}
+
+interface FacturaElectronicaReceptor {
+  tipo_documento?: string
+  numero_documento: string
+  nombre: string
+  correo?: string
+  direccion?: string
+  ciudad?: string
+  departamento_codigo?: string
+}
+
+interface FacturaElectronicaRequest {
+  receptor: FacturaElectronicaReceptor
+  items: FacturaElectronicaItem[]
+  forma_pago?: string
+  medio_pago?: string
+  nota?: string
+}
+
+interface FacturaElectronicaResponse {
+  numero_factura: string
+  cufe: string
+  track_id?: string
+  fecha_emision: string
+  estado_dian: string
+  mensaje_dian: string
+  totales: { subtotal: string; total_iva: string; total_a_pagar: string; moneda: string }
+  xml_bytes: number
+}
+
+const FACTURAS_URL = process.env.NEXT_PUBLIC_FACTURAS_API_URL || 'http://localhost:8000'
+
+async function facturasRequest<T = unknown>(path: string, options: RequestInit = {}): Promise<T> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(options.headers as Record<string, string> || {}),
+  }
+  const res = await fetch(`${FACTURAS_URL}${path}`, { ...options, headers })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: 'Error de conexión con el servicio de facturación' }))
+    throw new Error(err.detail || `Error ${res.status}`)
+  }
+  return res.json()
+}
+
+export const facturasApi = {
+  emitirFactura: (data: FacturaElectronicaRequest) =>
+    facturasRequest<FacturaElectronicaResponse>('/facturas', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  consultarFactura: (numeroFactura: string) =>
+    facturasRequest<Record<string, any>>(`/facturas/${numeroFactura}`),
+
+  listarFacturas: (limit = 50, offset = 0) =>
+    facturasRequest<Record<string, any>[]>(`/facturas?limit=${limit}&offset=${offset}`),
+
+  descargarPdf: async (numeroFactura: string) => {
+    const url = `${FACTURAS_URL}/facturas/${numeroFactura}/pdf`
+    const res = await fetch(url)
+    if (!res.ok) throw new Error('Error al descargar PDF')
+    return res.blob()
+  },
+
+  descargarXml: async (numeroFactura: string) => {
+    const url = `${FACTURAS_URL}/facturas/${numeroFactura}/xml`
+    const res = await fetch(url)
+    if (!res.ok) throw new Error('Error al descargar XML')
+    return res.blob()
+  },
+
+  obtenerEmpresa: () =>
+    facturasRequest<Record<string, any>>('/empresa'),
+
+  health: () => facturasRequest<Record<string, any>>('/health'),
+}
+
+export type { FacturaElectronicaItem, FacturaElectronicaReceptor, FacturaElectronicaRequest, FacturaElectronicaResponse }

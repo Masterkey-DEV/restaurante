@@ -4,6 +4,7 @@ import { useState, useEffect } from "react"
 import { Loader2, Table2, Users } from "lucide-react"
 import { useRouter } from "next/navigation"
 import { cn } from "@/lib/utils"
+import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, DialogClose,
@@ -54,7 +55,7 @@ export function MergeTablesModal({ open, onOpenChange, onSuccess }: MergeTablesM
       const numbers = res.table_numbers as number[]
       router.push(`/sales?table=${numbers[0]}&merged=${numbers.join(',')}&order=${res.order_id}`)
     } catch (e: any) {
-      alert(e.message || "Error al unir mesas")
+      toast.error(e.message || "Error al unir mesas")
     } finally {
       setLoading(false)
     }

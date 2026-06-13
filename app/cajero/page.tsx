@@ -2,14 +2,15 @@
 
 import { useState, useEffect, useMemo, useRef } from "react"
 import { useSearchParams, useRouter } from "next/navigation"
-import { Search, Minus, Plus, Save, CreditCard, ChevronDown, ChevronUp, UtensilsCrossed, Loader2, DollarSign, LogOut } from "lucide-react"
+import { Search, Minus, Plus, Save, CreditCard, ChevronDown, ChevronUp, UtensilsCrossed, Loader2, DollarSign, LogOut, AlertTriangle, ArrowDownToLine, ArrowUpFromLine, X } from "lucide-react"
+import { toast } from "sonner"
 import { cn } from "@/lib/utils"
 import { formatCOP, IVA_RATE, CURRENCY } from "@/lib/format"
 import Image from "next/image"
 import { useProducts } from "@/hooks/use-products"
 import { useAuth } from "@/components/auth-provider"
 import MixedPaymentModal from "@/components/mixed-payment-modal"
-import { api } from "@/lib/api"
+import { api, facturasApi } from "@/lib/api"
 import { Button } from "@/components/ui/button"
 
 interface ProductoDisplay {
@@ -122,8 +123,14 @@ function CajeroContent() {
   const [registerOpen, setRegisterOpen] = useState<boolean | null>(null)
   const [registerId, setRegisterId] = useState<string | null>(null)
   const [showOpenRegister, setShowOpenRegister] = useState(false)
-  const [initialAmount, setInitialAmount] = useState("100000")
+  const [initialAmount, setInitialAmount] = useState("")
   const [openingRegister, setOpeningRegister] = useState(false)
+  const [staleRegisterWarning, setStaleRegisterWarning] = useState(false)
+  const [closingStale, setClosingStale] = useState(false)
+  const [showMovementForm, setShowMovementForm] = useState<"ingreso" | "egreso" | null>(null)
+  const [movementAmount, setMovementAmount] = useState("")
+  const [movementDesc, setMovementDesc] = useState("")
+  const [processingMovement, setProcessingMovement] = useState(false)
 
   const [selectedCategory, setSelectedCategory] = useState("Todos")
   const [searchQuery, setSearchQuery] = useState("")
@@ -140,7 +147,13 @@ function CajeroContent() {
 
   useEffect(() => {
     api.getCurrentRegister().then((reg) => {
-      if (reg) { setRegisterOpen(true); setRegisterId(reg.id) }
+      if (reg) {
+        setRegisterOpen(true)
+        setRegisterId(reg.id)
+        const openedAt = new Date(reg.opened_at)
+        const hoursOpen = (Date.now() - openedAt.getTime()) / (1000 * 60 * 60)
+        if (hoursOpen > 24) setStaleRegisterWarning(true)
+      }
       else { setRegisterOpen(false); setShowOpenRegister(true) }
     }).catch(() => setRegisterOpen(false))
     api.getTables().then((res) => {
@@ -154,6 +167,11 @@ function CajeroContent() {
     apiProducts.map((p) => ({ id: p.id, name: p.name, price: Number(p.price), category: p.categories?.name || "General", image: p.image_url || "" })),
     [apiProducts]
   )
+  const productIvaMap = useMemo(() => {
+    const map: Record<string, number> = {}
+    for (const p of apiProducts) map[p.id] = Number(p.iva_percentage) || 19
+    return map
+  }, [apiProducts])
   const categories = useMemo(() => ["Todos", ...apiCategories.map((c) => c.name)], [apiCategories])
 
   const filteredProducts = products.filter((p) => {
@@ -180,27 +198,66 @@ function CajeroContent() {
   const handleInvoiceField = (field: keyof InvoiceData, value: string) => setInvoiceData((prev) => ({ ...prev, [field]: value }))
 
   const handleOpenRegister = async () => {
+    const amount = Number(initialAmount)
+    if (!initialAmount || isNaN(amount) || amount <= 0) {
+      toast.error("Debe ingresar un monto de apertura válido mayor a $0")
+      return
+    }
+    if (amount < 1000) {
+      toast.error("El monto de apertura debe ser al menos $1,000")
+      return
+    }
     setOpeningRegister(true)
     try {
-      const reg = await api.openRegister({ initial_amount: Number(initialAmount) })
+      const reg = await api.openRegister({ initial_amount: amount })
       setRegisterId(reg.id)
       setRegisterOpen(true)
       setShowOpenRegister(false)
-    } catch (e: any) { alert(e.message) }
+      setStaleRegisterWarning(false)
+      toast.success("Caja abierta exitosamente")
+    } catch (e: any) { toast.error(e.message || "Error al abrir caja") }
     finally { setOpeningRegister(false) }
   }
 
-  const handleCloseRegister = async () => {
-    if (!registerId) return
-    const counted = prompt("Ingrese el conteo final de caja:")
-    if (!counted) return
+  const handleAutoCloseStale = async () => {
+    setClosingStale(true)
     try {
-      await api.closeRegister(registerId, { counted_cash: Number(counted) })
+      const result = await api.autoCloseRegisters()
+      toast.success(result.message)
       setRegisterOpen(false)
       setRegisterId(null)
       setShowOpenRegister(true)
-    } catch (e: any) { alert(e.message) }
+      setStaleRegisterWarning(false)
+    } catch (e: any) { toast.error(e.message || "Error al cerrar cajas vencidas") }
+    finally { setClosingStale(false) }
   }
+
+  const handleManualMovement = async () => {
+    const amount = Number(movementAmount)
+    if (!movementAmount || isNaN(amount) || amount <= 0) {
+      toast.error("Debe ingresar un monto válido mayor a $0")
+      return
+    }
+    if (!movementDesc.trim()) {
+      toast.error("Debe ingresar un motivo o descripción")
+      return
+    }
+    setProcessingMovement(true)
+    try {
+      await api.createRegisterMovement({
+        type: showMovementForm === "ingreso" ? "ingreso_manual" : "egreso_manual",
+        amount,
+        description: movementDesc.trim(),
+      })
+      toast.success(`${showMovementForm === "ingreso" ? "Ingreso" : "Egreso"} registrado: ${formatCOP(amount)}`)
+      setShowMovementForm(null)
+      setMovementAmount("")
+      setMovementDesc("")
+    } catch (e: any) { toast.error(e.message || "Error al registrar movimiento") }
+    finally { setProcessingMovement(false) }
+  }
+
+  const goToCierre = () => router.push("/dashboard/caja")
 
   const [savingDraft, setSavingDraft] = useState(false)
 
@@ -216,7 +273,8 @@ function CajeroContent() {
       })
       setOrderItems([])
       setAdditionalNotes("")
-    } catch (e: any) { alert(e.message) }
+      toast.success("Orden guardada exitosamente")
+    } catch (e: any) { toast.error(e.message || "Error al guardar orden") }
     finally { setSavingDraft(false) }
   }
 
@@ -231,6 +289,47 @@ function CajeroContent() {
         items: orderItems.map((i) => ({ product_id: i.product.id, quantity: i.quantity, unit_price: i.product.price, notes: i.notes })),
       })
       const hasCustomerData = showInvoiceFields && invoiceData.clientName
+
+      let dianResult = undefined
+      if (hasCustomerData) {
+        try {
+          const medioPagoMap: Record<string, string> = {
+            efectivo: "10", tarjeta_debito: "02", tarjeta_credito: "01",
+            transferencia: "42", qr: "48", nequi: "48", daviplata: "48",
+          }
+          const docTypeMap: Record<string, string> = {
+            CC: "13", NIT: "31", CE: "22", Pasaporte: "41", Otro: "13",
+          }
+          dianResult = await facturasApi.emitirFactura({
+            receptor: {
+              tipo_documento: docTypeMap[invoiceData.docType] || "13",
+              numero_documento: invoiceData.docNumber,
+              nombre: invoiceData.clientName,
+              correo: invoiceData.clientEmail || undefined,
+              direccion: invoiceData.clientAddress || undefined,
+            },
+            items: orderItems.map((i) => ({
+              descripcion: i.product.name,
+              cantidad: i.quantity,
+              precio_unitario: i.product.price,
+              unidad: "EA",
+              impuesto: {
+                codigo: (productIvaMap[i.product.id] || 19) > 0 ? "01" : "ZZ",
+                porcentaje: productIvaMap[i.product.id] || 19,
+              },
+            })),
+            forma_pago: "1",
+            medio_pago: medioPagoMap[splits[0]?.type] || "10",
+          })
+          toast.success("Factura electrónica generada por el servicio DIAN", {
+            description: `Factura: ${dianResult.numero_factura} | ${dianResult.estado_dian}`,
+            duration: 4000,
+          })
+        } catch (e: any) {
+          console.warn("Facturas API no disponible, el backend lo intentará:", e.message)
+        }
+      }
+
       const paymentResult = await api.createMixedPayment({
         order_id: order.id, splits,
         customer_name: hasCustomerData ? invoiceData.clientName : undefined,
@@ -239,10 +338,35 @@ function CajeroContent() {
         customer_email: invoiceData.clientEmail || undefined,
         customer_phone: invoiceData.clientPhone || undefined,
         customer_address: invoiceData.clientAddress || undefined,
+        dian_result: dianResult,
       })
       let invoiceId = ""
       const invoice = await api.getInvoiceByOrderId(order.id)
-      if (invoice) invoiceId = invoice.id
+      if (invoice) {
+        invoiceId = invoice.id
+        if (hasCustomerData) {
+          if (invoice.status === "emitida" && invoice.cufe) {
+            toast.success(`Factura ${invoice.invoice_number} emitida`, {
+              description: `CUFE: ${invoice.cufe.slice(0, 24)}... | DIAN: ${invoice.mensaje_dian || "Aprobada"}`,
+              duration: 6000,
+            })
+          } else if (invoice.status === "rechazada") {
+            toast.error("Factura rechazada por DIAN", {
+              description: invoice.mensaje_dian || "Error en validación",
+              duration: 6000,
+            })
+          } else if (invoice.status === "pendiente") {
+            toast.warning("Factura pendiente de envío a DIAN", {
+              description: "Se reintentará automáticamente",
+              duration: 5000,
+            })
+          } else {
+            toast.success("Factura generada exitosamente")
+          }
+        } else {
+          toast.success("Pago procesado exitosamente")
+        }
+      }
       setOrderItems([])
       setAdditionalNotes("")
       setPaymentModalOpen(false)
@@ -251,7 +375,7 @@ function CajeroContent() {
       if (change > 0) params.set("change", String(change))
       params.set("autoPrint", "true")
       if (invoiceId) router.push(`/recibo/${invoiceId}?${params}`)
-    } catch (e: any) { alert(e.message) }
+    } catch (e: any) { toast.error(e.message || "Error al procesar pago") }
     finally { setProcessing(false) }
   }
 
@@ -275,11 +399,14 @@ function CajeroContent() {
             <p className="text-sm text-muted-foreground mt-1">Ingresa el monto inicial para abrir la caja registradora</p>
           </div>
           <div>
-            <label className="block text-sm font-medium mb-1.5">Monto inicial ({CURRENCY})</label>
+            <label className="block text-sm font-medium mb-1.5">Monto inicial ({CURRENCY}) <span className="text-destructive">*</span></label>
             <input type="number" value={initialAmount} onChange={(e) => setInitialAmount(e.target.value)}
+              placeholder="Ej: 200000"
+              min="1000" step="100"
               className="w-full h-11 px-3 text-lg font-bold text-center rounded-xl border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/50" />
+            <p className="text-xs text-muted-foreground mt-1.5 text-center">Mínimo $1,000 COP. Este es el dinero con que inicia su turno.</p>
           </div>
-          <Button className="w-full h-11 text-base" onClick={handleOpenRegister} disabled={openingRegister}>
+          <Button className="w-full h-11 text-base" onClick={handleOpenRegister} disabled={openingRegister || !initialAmount}>
             {openingRegister ? <Loader2 className="h-5 w-5 animate-spin" /> : "Abrir Caja"}
           </Button>
         </div>
@@ -289,6 +416,18 @@ function CajeroContent() {
 
   return (
     <>
+      {staleRegisterWarning && (
+        <div className="bg-amber-950/30 border-b border-amber-800/50 px-4 py-2.5 flex items-center justify-between text-sm">
+          <span className="text-amber-300 flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4" />
+            Esta caja lleva abierta más de 24 horas. Se recomienda cerrarla.
+          </span>
+          <button onClick={handleAutoCloseStale} disabled={closingStale}
+            className="px-3 py-1 text-xs rounded bg-amber-700/50 text-amber-200 hover:bg-amber-700/80 transition-colors disabled:opacity-50">
+            {closingStale ? "Cerrando..." : "Cerrar ahora"}
+          </button>
+        </div>
+      )}
       <div className="flex h-[calc(100vh-4rem)]">
         <div className="flex-1 flex flex-col overflow-hidden">
           <div className="p-4 border-b border-border space-y-3 shrink-0">
@@ -298,10 +437,41 @@ function CajeroContent() {
                 <input placeholder="Buscar plato, bebida..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)}
                   className="w-full h-9 pl-9 pr-3 text-sm rounded-lg border border-border bg-muted/30 focus:outline-none focus:ring-1 focus:ring-primary/50 focus:bg-background transition-all" />
               </div>
-              <Button variant="outline" size="sm" onClick={handleCloseRegister} className="shrink-0 text-destructive border-destructive/30 hover:bg-destructive/10">
+              <Button variant="outline" size="sm" onClick={() => setShowMovementForm("ingreso")} className="shrink-0 text-green-600 border-green-500/30 hover:bg-green-500/10">
+                <ArrowDownToLine className="h-3.5 w-3.5 mr-1" /> Ingreso
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => setShowMovementForm("egreso")} className="shrink-0 text-red-500 border-red-500/30 hover:bg-red-500/10">
+                <ArrowUpFromLine className="h-3.5 w-3.5 mr-1" /> Egreso
+              </Button>
+              <Button variant="outline" size="sm" onClick={goToCierre} className="shrink-0 text-destructive border-destructive/30 hover:bg-destructive/10">
                 <LogOut className="h-3.5 w-3.5 mr-1" /> Cerrar caja
               </Button>
             </div>
+            {showMovementForm && (
+              <div className="flex items-end gap-2 p-3 rounded-lg border border-border bg-muted/30">
+                <div className="flex-1 space-y-1">
+                  <label className="block text-xs font-medium text-muted-foreground">
+                    {showMovementForm === "ingreso" ? "Monto del ingreso" : "Monto del egreso"} ({CURRENCY})
+                  </label>
+                  <input type="number" value={movementAmount} onChange={(e) => setMovementAmount(e.target.value)}
+                    placeholder="0" min="1"
+                    className="w-full h-8 px-2 text-sm rounded border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/50" />
+                </div>
+                <div className="flex-[2] space-y-1">
+                  <label className="block text-xs font-medium text-muted-foreground">Motivo</label>
+                  <input value={movementDesc} onChange={(e) => setMovementDesc(e.target.value)}
+                    placeholder={showMovementForm === "ingreso" ? "Ej: Recarga de efectivo" : "Ej: Pago a proveedor"}
+                    className="w-full h-8 px-2 text-sm rounded border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/50" />
+                </div>
+                <Button size="sm" onClick={handleManualMovement} disabled={processingMovement}
+                  className={showMovementForm === "ingreso" ? "bg-green-600 hover:bg-green-500" : "bg-red-600 hover:bg-red-500"}>
+                  {processingMovement ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : (showMovementForm === "ingreso" ? "Registrar ingreso" : "Registrar egreso")}
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => { setShowMovementForm(null); setMovementAmount(""); setMovementDesc("") }}>
+                  <X className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            )}
             <div className="flex gap-1.5 overflow-x-auto pb-0.5 scrollbar-none">
               {categories.map((cat) => (
                 <button key={cat} onClick={() => setSelectedCategory(cat)}

@@ -140,6 +140,49 @@ export interface RecipeIngredient {
   inventory?: { id: string; stock_current: number; unit_of_measure: string; products?: { name: string } }
 }
 
+export interface AnalyticsDailySummary {
+  id: string
+  summary_date: string
+  total_sales: number
+  total_orders: number
+  avg_ticket: number
+  total_iva: number
+  total_discount: number
+  cash_orders: number
+  card_orders: number
+  transfer_orders: number
+  other_payment_orders: number
+  cash_total: number
+  card_total: number
+  transfer_total: number
+  other_payment_total: number
+  total_expenses: number
+  total_manual_income: number
+  peak_hour: number | null
+  peak_hour_sales: number
+  active_cash_registers: number
+  closed_cash_registers: number
+  total_counted_cash: number
+  total_expected_cash: number
+  cash_difference: number
+}
+
+export interface AnalyticsHourlySales {
+  id: string
+  hour: number
+  sales_date: string
+  total: number
+  order_count: number
+  avg_ticket: number
+}
+
+export interface DashboardTrend {
+  current: number
+  previous: number
+  change_pct: number
+  direction: 'up' | 'down' | 'flat'
+}
+
 export interface DashboardData {
   totalSales: number
   orderCount: number
@@ -152,6 +195,23 @@ export interface DashboardData {
   pendingInvoices: any[]
   from: string
   to: string
+  trends?: {
+    sales: DashboardTrend
+    orders: DashboardTrend
+    expenses: DashboardTrend
+    avgTicket: DashboardTrend
+  }
+  paymentBreakdown?: {
+    cash: number
+    card: number
+    transfer: number
+    other: number
+  }
+  hourlySales?: AnalyticsHourlySales[]
+  dailySummary?: AnalyticsDailySummary
+  previousDailySummary?: AnalyticsDailySummary
+  openRegisters?: number
+  openRegistersStale?: number
 }
 
 export interface CashRegisterRecord {

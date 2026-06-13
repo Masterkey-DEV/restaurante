@@ -2,8 +2,9 @@
 
 import { useEffect, useState, useCallback } from "react"
 import { useRouter } from "next/navigation"
-import { Search, FileText, ChevronLeft, ChevronRight, Loader2, Eye } from "lucide-react"
-import { api, type Invoice, type ApiListResponse } from "@/lib/api"
+import { Search, FileText, ChevronLeft, ChevronRight, Loader2, Eye, FileDown, FileCode } from "lucide-react"
+import { toast } from "sonner"
+import { api, facturasApi, type Invoice, type ApiListResponse } from "@/lib/api"
 import { formatCOP } from "@/lib/format"
 
 const STATUS_LABELS: Record<string, string> = {
@@ -21,13 +22,10 @@ const STATUS_COLORS: Record<string, string> = {
 }
 
 interface InvoiceRow extends Invoice {
-  orders?: {
-    table_id?: string
-    tables?: {
-      table_number?: number
-    }
-  }
+  orders?: { table_id?: string; tables?: { table_number?: number } }
 }
+
+const PAGE_SIZE = 10
 
 export default function InvoiceHistoryPage() {
   const router = useRouter()
@@ -36,70 +34,110 @@ export default function InvoiceHistoryPage() {
   const [page, setPage] = useState(1)
   const [totalCount, setTotalCount] = useState(0)
   const [search, setSearch] = useState("")
-  const pageSize = 10
+  const [statusFilter, setStatusFilter] = useState("todas")
+  const [sortBy, setSortBy] = useState("created_at")
+  const [sortOrder, setSortOrder] = useState("desc")
 
   const fetchInvoices = useCallback(async (p: number) => {
     setLoading(true)
     try {
-      const res = await api.getInvoices(p) as ApiListResponse<InvoiceRow>
-      setInvoices(res.data)
-      setTotalCount(res.count)
+      const res = await api.getInvoices({
+        page: p,
+        pageSize: PAGE_SIZE,
+        sort_by: sortBy,
+        sort_order: sortOrder,
+        status: statusFilter !== "todas" ? statusFilter : undefined,
+        search: search || undefined,
+      })
+      if (!res) { setInvoices([]); setTotalCount(0); return }
+      setInvoices((res as ApiListResponse<InvoiceRow>).data ?? [])
+      setTotalCount((res as ApiListResponse<InvoiceRow>).count ?? 0)
     } catch (e: any) {
-      console.error("Error al cargar facturas", e)
+      toast.error(e.message || "Error al cargar facturas")
     } finally {
       setLoading(false)
     }
+  }, [sortBy, sortOrder, statusFilter, search])
+
+  useEffect(() => { fetchInvoices(page) }, [page, fetchInvoices])
+
+  const handleDownloadPdf = useCallback(async (inv: InvoiceRow) => {
+    if (!inv.cufe) return
+    try {
+      const blob = await facturasApi.descargarPdf(inv.invoice_number)
+      const a = document.createElement("a")
+      a.href = URL.createObjectURL(blob); a.download = `${inv.invoice_number}.pdf`
+      a.click(); URL.revokeObjectURL(a.href)
+      toast.success("PDF descargado")
+    } catch { toast.error("No se pudo descargar el PDF") }
   }, [])
 
-  useEffect(() => {
-    fetchInvoices(page)
-  }, [page, fetchInvoices])
+  const handleDownloadXml = useCallback(async (inv: InvoiceRow) => {
+    if (!inv.cufe) return
+    try {
+      const blob = await facturasApi.descargarXml(inv.invoice_number)
+      const a = document.createElement("a")
+      a.href = URL.createObjectURL(blob); a.download = `${inv.invoice_number}.xml`
+      a.click(); URL.revokeObjectURL(a.href)
+      toast.success("XML firmado descargado")
+    } catch { toast.error("No se pudo descargar el XML") }
+  }, [])
 
-  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize))
+  const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE))
 
-  const filtered = search
-    ? invoices.filter((inv) => {
-        const q = search.toLowerCase()
-        return (
-          inv.invoice_number?.toLowerCase().includes(q) ||
-          inv.customer_name?.toLowerCase().includes(q) ||
-          inv.customer_document_number?.toLowerCase().includes(q)
-        )
-      })
-    : invoices
+  const clearFilters = () => { setSearch(""); setStatusFilter("todas"); setSortBy("created_at"); setSortOrder("desc"); setPage(1) }
+  const hasFilters = search || statusFilter !== "todas" || sortBy !== "created_at"
 
   return (
     <div className="min-h-[calc(100vh-4rem)] bg-background">
-      <div className="max-w-6xl mx-auto p-6 space-y-6">
+      <div className="max-w-7xl mx-auto p-6 space-y-6">
         <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight">Historial de Facturas</h1>
-            <p className="text-sm text-muted-foreground mt-1">
-              Total: {totalCount} factura{totalCount !== 1 ? "s" : ""}
-            </p>
-          </div>
+          <h1 className="text-2xl font-bold tracking-tight">Historial de Facturas</h1>
         </div>
 
-        <div className="relative max-w-sm">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Buscar por número, cliente o documento..."
-            className="w-full h-9 pl-9 pr-3 text-sm rounded-lg border border-border bg-muted/30 focus:outline-none focus:ring-1 focus:ring-primary/50 focus:bg-background transition-all"
-          />
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative flex-1 min-w-[200px] max-w-sm">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+            <input value={search} onChange={(e) => { setSearch(e.target.value); setPage(1) }}
+              placeholder="Buscar por número, cliente o NIT..."
+              className="w-full h-9 pl-9 pr-3 text-sm rounded-lg border border-border bg-muted/30 focus:outline-none focus:ring-1 focus:ring-primary/50" />
+          </div>
+          <select value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1) }}
+            className="h-9 px-2.5 text-sm rounded-lg border border-border bg-background">
+            <option value="todas">Todos los estados</option>
+            <option value="emitida">Emitida</option>
+            <option value="pendiente">Pendiente</option>
+            <option value="rechazada">Rechazada</option>
+            <option value="anulada">Anulada</option>
+          </select>
+          <select value={`${sortBy}-${sortOrder}`} onChange={(e) => { const [f, o] = e.target.value.split("-"); setSortBy(f); setSortOrder(o as any); setPage(1) }}
+            className="h-9 px-2.5 text-sm rounded-lg border border-border bg-background">
+            <option value="created_at-desc">Más recientes</option>
+            <option value="created_at-asc">Más antiguos</option>
+            <option value="total-desc">Mayor total</option>
+            <option value="total-asc">Menor total</option>
+            <option value="customer_name-asc">Cliente A-Z</option>
+            <option value="customer_name-desc">Cliente Z-A</option>
+            <option value="invoice_number-asc"># Factura A-Z</option>
+            <option value="invoice_number-desc"># Factura Z-A</option>
+          </select>
+          {hasFilters && (
+            <button onClick={clearFilters} className="text-xs text-primary underline hover:no-underline">Limpiar filtros</button>
+          )}
         </div>
 
         <div className="border border-border rounded-xl overflow-hidden bg-card">
           {loading ? (
             <div className="flex items-center justify-center h-48 text-muted-foreground text-sm gap-2">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              Cargando facturas...
+              <Loader2 className="h-4 w-4 animate-spin" /> Cargando facturas...
             </div>
-          ) : filtered.length === 0 ? (
+          ) : invoices.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-48 text-muted-foreground gap-2">
               <FileText className="h-8 w-8 opacity-30" />
               <p className="text-sm">No se encontraron facturas</p>
+              {hasFilters && (
+                <button onClick={clearFilters} className="text-xs text-primary underline">Limpiar filtros</button>
+              )}
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -116,7 +154,7 @@ export default function InvoiceHistoryPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/50">
-                  {filtered.map((inv) => (
+                  {invoices.map((inv) => (
                     <tr key={inv.id} className="hover:bg-muted/30 transition-colors">
                       <td className="px-4 py-3 font-mono text-xs font-medium">{inv.invoice_number}</td>
                       <td className="px-4 py-3 max-w-[200px] truncate">
@@ -127,33 +165,36 @@ export default function InvoiceHistoryPage() {
                           <span className="inline-flex items-center justify-center h-6 w-6 rounded-full bg-muted text-xs font-bold">
                             {inv.orders.tables.table_number}
                           </span>
-                        ) : (
-                          <span className="text-muted-foreground">—</span>
-                        )}
+                        ) : <span className="text-muted-foreground">—</span>}
                       </td>
                       <td className="px-4 py-3 text-right font-semibold tabular-nums">{formatCOP(Number(inv.total))}</td>
                       <td className="px-4 py-3 text-center">
-                        <span className={`inline-flex px-2 py-0.5 text-[11px] font-semibold rounded-full border ${STATUS_COLORS[inv.status] || "bg-gray-100 text-gray-600 border-gray-200"}`}>
+                        <span className={`inline-flex px-2 py-0.5 text-[11px] font-semibold rounded-full border ${STATUS_COLORS[inv.status] || ""}`}>
                           {STATUS_LABELS[inv.status] || inv.status}
                         </span>
                       </td>
                       <td className="px-4 py-3 text-center text-muted-foreground text-xs tabular-nums">
-                        {new Date(inv.created_at).toLocaleDateString("es-CO", {
-                          day: "2-digit",
-                          month: "2-digit",
-                          year: "numeric",
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
+                        {new Date(inv.created_at).toLocaleDateString("es-CO", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })}
                       </td>
                       <td className="px-4 py-3 text-center">
-                        <button
-                          onClick={() => router.push(`/recibo/${inv.id}`)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md bg-primary/10 text-primary hover:bg-primary/20 transition-colors"
-                        >
-                          <Eye className="h-3 w-3" />
-                          Ver
-                        </button>
+                        <div className="flex items-center justify-center gap-1">
+                          <button onClick={() => router.push(`/recibo/${inv.id}`)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md bg-primary/10 text-primary hover:bg-primary/20">
+                            <Eye className="h-3 w-3" /> Ver
+                          </button>
+                          {inv.cufe && (
+                            <>
+                              <button onClick={() => handleDownloadPdf(inv)} title="PDF factura electrónica"
+                                className="inline-flex items-center justify-center h-7 w-7 rounded-md bg-green-100 text-green-700 hover:bg-green-200">
+                                <FileDown className="h-3.5 w-3.5" />
+                              </button>
+                              <button onClick={() => handleDownloadXml(inv)} title="XML firmado DIAN"
+                                className="inline-flex items-center justify-center h-7 w-7 rounded-md bg-blue-100 text-blue-700 hover:bg-blue-200">
+                                <FileCode className="h-3.5 w-3.5" />
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -165,24 +206,16 @@ export default function InvoiceHistoryPage() {
 
         {totalPages > 1 && (
           <div className="flex items-center justify-center gap-4">
-            <button
-              disabled={page <= 1}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-              className="flex items-center gap-1 px-3 py-1.5 text-sm rounded-lg border border-border hover:bg-muted disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-            >
-              <ChevronLeft className="h-4 w-4" />
-              Anterior
+            <button disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="flex items-center gap-1 px-3 py-1.5 text-sm rounded-lg border border-border hover:bg-muted disabled:opacity-30 disabled:cursor-not-allowed">
+              <ChevronLeft className="h-4 w-4" /> Anterior
             </button>
             <span className="text-sm text-muted-foreground tabular-nums">
-              Pág. {page} de {totalPages}
+              Pág. {page} de {totalPages} ({totalCount} facturas)
             </span>
-            <button
-              disabled={page >= totalPages}
-              onClick={() => setPage((p) => p + 1)}
-              className="flex items-center gap-1 px-3 py-1.5 text-sm rounded-lg border border-border hover:bg-muted disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-            >
-              Siguiente
-              <ChevronRight className="h-4 w-4" />
+            <button disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)}
+              className="flex items-center gap-1 px-3 py-1.5 text-sm rounded-lg border border-border hover:bg-muted disabled:opacity-30 disabled:cursor-not-allowed">
+              Siguiente <ChevronRight className="h-4 w-4" />
             </button>
           </div>
         )}

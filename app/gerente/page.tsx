@@ -4,11 +4,12 @@ import { useEffect, useRef, useState, useCallback } from "react"
 import {
   LayoutDashboard, Utensils, Package, Table2, Users, Settings, ChefHat, BarChart3,
   Plus, Pencil, Trash2, Loader2, Search, AlertTriangle, DollarSign, ShoppingCart,
-  TrendingUp, TrendingDown, Hash, CheckCircle2, XCircle, Clock, Eye, Ban, ChevronDown, ChevronUp,
-  FileText, CreditCard,
+  TrendingUp, TrendingDown, Hash, CheckCircle2, XCircle, Clock, Eye, EyeOff, Ban, ChevronDown, ChevronUp,
+  FileText, CreditCard, Calendar, BarChartHorizontal, PieChart, Activity, Layers,
 } from "lucide-react"
 import { api } from "@/lib/api"
 import { cn } from "@/lib/utils"
+import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
@@ -74,17 +75,17 @@ function DashboardPanel() {
   const [data, setData] = useState<DashboardData | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0])
   const realtimeRef = useRef<any>(null)
 
-  const fetch = useCallback(() => {
+  const fetch = useCallback((date?: string) => {
     setLoading(true)
     setError(null)
-    api.getDashboard().then(setData).catch((e) => setError(e.message)).finally(() => setLoading(false))
+    api.getDashboardAnalytics(date).then(setData).catch((e) => setError(e.message)).finally(() => setLoading(false))
   }, [])
 
   useEffect(() => {
-    fetch()
-    // Set up realtime subscription for live updates
+    fetch(selectedDate)
     let mounted = true
     const initRealtime = async () => {
       try {
@@ -98,7 +99,7 @@ function DashboardPanel() {
         const res = await insforge.realtime.subscribe("admin:dashboard")
         if (res.ok) {
           insforge.realtime.on("data_changed", () => {
-            if (mounted) fetch()
+            if (mounted) fetch(selectedDate)
           })
           realtimeRef.current = insforge
         }
@@ -112,40 +113,95 @@ function DashboardPanel() {
         realtimeRef.current.realtime.disconnect()
       }
     }
-  }, [fetch])
+  }, [fetch, selectedDate])
 
   if (loading) return <div className="flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin" /></div>
   if (error) return (
     <div className="text-center py-10">
       <p className="text-destructive font-medium mb-2">Error al cargar dashboard</p>
       <p className="text-sm text-muted-foreground mb-4">{error}</p>
-      <Button variant="outline" size="sm" onClick={fetch}>Reintentar</Button>
+      <Button variant="outline" size="sm" onClick={() => fetch(selectedDate)}>Reintentar</Button>
     </div>
   )
   if (!data) return <p className="text-center text-muted-foreground py-10">Error al cargar dashboard</p>
 
   const tablePct = data.totalTables > 0 ? Math.round((data.occupiedTables / data.totalTables) * 100) : 0
+  const trends = data.trends
+  const payment = data.paymentBreakdown
+  const hourly = data.hourlySales || []
+  const maxHourlyTotal = hourly.length > 0 ? Math.max(...hourly.map((h) => h.total), 1) : 1
+
+  const TrendBadge = ({ trend }: { trend?: { current: number; previous: number; change_pct: number; direction: string } }) => {
+    if (!trend) return null
+    return (
+      <div className={cn("flex items-center gap-0.5 text-xs font-medium",
+        trend.direction === 'up' ? "text-green-600" : trend.direction === 'down' ? "text-red-600" : "text-muted-foreground")}>
+        {trend.direction === 'up' ? <TrendingUp className="h-3 w-3" /> : trend.direction === 'down' ? <TrendingDown className="h-3 w-3" /> : null}
+        {trend.change_pct !== 0 ? `${trend.change_pct > 0 ? '+' : ''}${trend.change_pct}%` : '—'}
+      </div>
+    )
+  }
+
+  const quickDates = [
+    { label: "Hoy", value: new Date().toISOString().split('T')[0] },
+    { label: "Ayer", value: new Date(Date.now() - 86400000).toISOString().split('T')[0] },
+    { label: "Anteayer", value: new Date(Date.now() - 2 * 86400000).toISOString().split('T')[0] },
+  ]
 
   return (
     <div className="space-y-6">
+      {/* Date selector */}
+      <div className="flex items-center gap-2 flex-wrap">
+        <Calendar className="h-4 w-4 text-muted-foreground" />
+        <input
+          type="date"
+          value={selectedDate}
+          onChange={(e) => { setSelectedDate(e.target.value); fetch(e.target.value) }}
+          className="h-8 px-2 text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/50"
+        />
+        {quickDates.map((qd) => (
+          <button key={qd.value} onClick={() => { setSelectedDate(qd.value); fetch(qd.value) }}
+            className={cn("px-3 py-1 text-xs rounded-full transition-colors",
+              selectedDate === qd.value ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground")}>
+            {qd.label}
+          </button>
+        ))}
+      </div>
+
       {/* KPIs */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
         <Card>
-          <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Ventas del Día</CardTitle></CardHeader>
-          <CardContent><div className="text-2xl font-bold text-green-600">{formatCurrency(data.totalSales)}</div></CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Pedidos</CardTitle></CardHeader>
-          <CardContent><div className="text-2xl font-bold flex items-center gap-2"><ShoppingCart className="h-5 w-5 text-primary" />{data.orderCount}</div></CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Egresos</CardTitle></CardHeader>
-          <CardContent><div className="text-2xl font-bold text-red-600">{formatCurrency(data.totalExpenses)}</div></CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Mesas Ocupadas</CardTitle></CardHeader>
+          <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">Ventas del Día</CardTitle></CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold flex items-center gap-2">
+            <div className="text-xl font-bold text-green-600">{formatCurrency(data.totalSales)}</div>
+            {trends && <TrendBadge trend={trends.sales} />}
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">Pedidos</CardTitle></CardHeader>
+          <CardContent>
+            <div className="text-xl font-bold flex items-center gap-2"><ShoppingCart className="h-4 w-4 text-primary" />{data.orderCount}</div>
+            {trends && <TrendBadge trend={trends.orders} />}
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">Ticket Promedio</CardTitle></CardHeader>
+          <CardContent>
+            <div className="text-xl font-bold">{formatCurrency(data.orderCount > 0 ? data.totalSales / data.orderCount : 0)}</div>
+            {trends && <TrendBadge trend={trends.avgTicket} />}
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">Egresos</CardTitle></CardHeader>
+          <CardContent>
+            <div className="text-xl font-bold text-red-600">{formatCurrency(data.totalExpenses)}</div>
+            {trends && <TrendBadge trend={trends.expenses} />}
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">Mesas Ocupadas</CardTitle></CardHeader>
+          <CardContent>
+            <div className="text-xl font-bold flex items-center gap-2">
               <span className="text-orange-500">{data.occupiedTables}</span>
               <span className="text-sm text-muted-foreground">/ {data.totalTables}</span>
               <span className="text-xs text-muted-foreground">({tablePct}%)</span>
@@ -153,8 +209,112 @@ function DashboardPanel() {
           </CardContent>
         </Card>
         <Card>
-          <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Mesas Libres</CardTitle></CardHeader>
-          <CardContent><div className="text-2xl font-bold text-green-500">{data.freeTables}</div></CardContent>
+          <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">Mesas Libres</CardTitle></CardHeader>
+          <CardContent><div className="text-xl font-bold text-green-500">{data.freeTables}</div></CardContent>
+        </Card>
+      </div>
+
+      {/* Charts row */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {/* Hourly sales bar chart */}
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-medium flex items-center gap-2">
+              <BarChartHorizontal className="h-4 w-4 text-muted-foreground" />
+              Ventas por Hora
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {hourly.length === 0 ? (
+              <p className="text-sm text-muted-foreground text-center py-8">Sin ventas para esta fecha</p>
+            ) : (
+              <div className="space-y-1">
+                {hourly.map((h) => (
+                  <div key={h.hour} className="flex items-center gap-2 text-xs">
+                    <span className="w-8 text-right text-muted-foreground tabular-nums">{h.hour}h</span>
+                    <div className="flex-1 bg-muted rounded-full h-5 overflow-hidden">
+                      <div
+                        className="bg-primary/70 h-full rounded-full transition-all duration-500"
+                        style={{ width: `${Math.max(((h.total || 0) / maxHourlyTotal) * 100, h.total > 0 ? 3 : 0)}%` }}
+                      />
+                    </div>
+                    <span className="w-16 text-right tabular-nums font-medium">{formatCurrency(h.total)}</span>
+                    <span className="w-8 text-right text-muted-foreground tabular-nums">{h.order_count}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Payment method breakdown */}
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-medium flex items-center gap-2">
+              <CreditCard className="h-4 w-4 text-muted-foreground" />
+              Ventas por Método de Pago
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {!payment || (payment.cash === 0 && payment.card === 0 && payment.transfer === 0 && payment.other === 0) ? (
+              <p className="text-sm text-muted-foreground text-center py-8">Sin datos de pago</p>
+            ) : (
+              <div className="space-y-3">
+                {[
+                  { label: "Efectivo", value: payment.cash, color: "bg-green-500" },
+                  { label: "Tarjeta", value: payment.card, color: "bg-blue-500" },
+                  { label: "Transferencia", value: payment.transfer, color: "bg-purple-500" },
+                  { label: "Otros", value: payment.other, color: "bg-orange-500" },
+                ].filter((pm) => pm.value > 0).map((pm) => {
+                  const totalPayments = payment.cash + payment.card + payment.transfer + payment.other
+                  const pct = totalPayments > 0 ? (pm.value / totalPayments) * 100 : 0
+                  return (
+                    <div key={pm.label} className="flex items-center gap-2 text-sm">
+                      <span className={cn("w-2.5 h-2.5 rounded-full shrink-0", pm.color)} />
+                      <span className="flex-1">{pm.label}</span>
+                      <span className="font-medium tabular-nums">{formatCurrency(pm.value)}</span>
+                      <span className="text-muted-foreground text-xs tabular-nums w-10 text-right">{Math.round(pct)}%</span>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Additional KPIs row */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <Card>
+          <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">Ingresos Manuales</CardTitle></CardHeader>
+          <CardContent><div className="text-lg font-bold text-blue-600">{formatCurrency(data.totalManualIncome)}</div></CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">Resultado Neto</CardTitle></CardHeader>
+          <CardContent>
+            <div className={cn("text-lg font-bold", data.totalSales + data.totalManualIncome - data.totalExpenses >= 0 ? "text-green-600" : "text-red-600")}>
+              {formatCurrency(data.totalSales + data.totalManualIncome - data.totalExpenses)}
+            </div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">Cajas Abiertas</CardTitle></CardHeader>
+          <CardContent>
+            <div className="text-lg font-bold flex items-center gap-2">
+              <span>{data.openRegisters || 0}</span>
+              {(data.openRegistersStale || 0) > 0 && (
+                <Badge variant="outline" className="text-xs text-amber-400 border-amber-500/30">{data.openRegistersStale} vencida(s)</Badge>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">Margen (S/E)</CardTitle></CardHeader>
+          <CardContent>
+            <div className={cn("text-lg font-bold", data.totalSales > 0 ? (data.totalExpenses / data.totalSales * 100) < 30 ? "text-green-600" : "text-amber-600" : "text-muted-foreground")}>
+              {data.totalSales > 0 ? `${Math.round((data.totalExpenses / data.totalSales) * 100)}%` : "—"}
+            </div>
+          </CardContent>
         </Card>
       </div>
 
@@ -212,7 +372,7 @@ function DashboardPanel() {
         </Card>
       </div>
 
-      <Button variant="outline" size="sm" onClick={fetch}><Loader2 className="h-3 w-3 mr-1" /> Actualizar</Button>
+      <Button variant="outline" size="sm" onClick={() => fetch(selectedDate)}><Loader2 className="h-3 w-3 mr-1" /> Actualizar</Button>
     </div>
   )
 }
@@ -278,14 +438,14 @@ function ProductosPanel() {
         setProducts((prev) => [created, ...prev])
       }
       setOpen(false)
-    } catch (e: any) { alert(e.message) }
+    } catch (e: any) { toast.error(e.message || "Error") }
     finally { setSaving(false) }
   }
 
   const handleDelete = async (id: string) => {
     if (!confirm("¿Desactivar este producto?")) return
     try { await api.deleteProduct(id); setProducts((prev) => prev.filter((p) => p.id !== id)) }
-    catch (e: any) { alert(e.message) }
+    catch (e: any) { toast.error(e.message || "Error") }
   }
 
   // Category handlers
@@ -515,7 +675,7 @@ function InventarioPanel() {
       })
       setItems((prev) => prev.map((i) => (i.id === editing.id ? { ...i, ...updated } : i)))
       setOpen(false)
-    } catch (e: any) { alert(e.message) }
+    } catch (e: any) { toast.error(e.message || "Error") }
     finally { setSaving(false) }
   }
 
@@ -638,14 +798,14 @@ function RecetasPanel() {
       })
       await fetchData()
       setOpen(false)
-    } catch (e: any) { alert(e.message) }
+    } catch (e: any) { toast.error(e.message || "Error") }
     finally { setSaving(false) }
   }
 
   const handleDelete = async (id: string) => {
     if (!confirm("¿Eliminar este ingrediente de la receta?")) return
     try { await api.deleteRecipe(id); setRecipes((prev) => prev.filter((r) => r.id !== id)) }
-    catch (e: any) { alert(e.message) }
+    catch (e: any) { toast.error(e.message || "Error") }
   }
 
   if (loading) return <div className="flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin" /></div>
@@ -774,14 +934,14 @@ function MesasPanel() {
         setTables((prev) => [created, ...prev])
       }
       setOpen(false)
-    } catch (e: any) { alert(e.message) }
+    } catch (e: any) { toast.error(e.message || "Error") }
     finally { setSaving(false) }
   }
 
   const handleDelete = async (id: string) => {
     if (!confirm("¿Eliminar esta mesa?")) return
     try { await api.deleteTable(id); setTables((prev) => prev.filter((t) => t.id !== id)) }
-    catch (e: any) { alert(e.message) }
+    catch (e: any) { toast.error(e.message || "Error") }
   }
 
   const statusLabel: Record<string, string> = { libre: "Libre", ocupada: "Ocupada", reservada: "Reservada", pendiente_pago: "Cobro", en_limpieza: "Limpieza", fuera_servicio: "Fuera" }
@@ -861,6 +1021,9 @@ function PersonalPanel() {
   const [saving, setSaving] = useState(false)
   const [editing, setEditing] = useState<AppUser | null>(null)
   const [form, setForm] = useState({ email: "", password: "", name: "", role: "cajero" })
+  const [showPassword, setShowPassword] = useState(false)
+  const [deleteConfirm, setDeleteConfirm] = useState<AppUser | null>(null)
+  const [deleting, setDeleting] = useState(false)
 
   const fetch = () => {
     setLoading(true)
@@ -870,12 +1033,13 @@ function PersonalPanel() {
   useEffect(() => { fetch() }, [])
 
   const openCreate = () => {
-    setEditing(null); setForm({ email: "", password: "", name: "", role: "cajero" }); setOpen(true)
+    setEditing(null); setForm({ email: "", password: "", name: "", role: "cajero" }); setShowPassword(false); setOpen(true)
   }
 
   const openEdit = (u: AppUser) => {
     setEditing(u)
     setForm({ email: u.email, password: "", name: u.name, role: u.role })
+    setShowPassword(false)
     setOpen(true)
   }
 
@@ -885,23 +1049,38 @@ function PersonalPanel() {
     setSaving(true)
     try {
       if (editing) {
-        await api.updateUser(editing.id, { name: form.name, role: form.role })
+        const payload: Record<string, any> = { name: form.name, role: form.role }
+        if (form.password) payload.password = form.password
+        await api.updateUser(editing.id, payload)
         setUsers((prev) => prev.map((u) => u.id === editing.id ? { ...u, name: form.name, role: form.role as any } : u))
       } else {
         const created = await api.createUser({ email: form.email, password: form.password, name: form.name, role: form.role })
         setUsers((prev) => [created, ...prev])
       }
       setOpen(false)
-    } catch (e: any) { alert(e.message) }
+    } catch (e: any) { toast.error(e.message || "Error") }
     finally { setSaving(false) }
+  }
+
+  const handleDelete = async () => {
+    if (!deleteConfirm) return
+    setDeleting(true)
+    try {
+      await api.deleteUser(deleteConfirm.id)
+      setUsers((prev) => prev.filter((u) => u.id !== deleteConfirm.id))
+      setDeleteConfirm(null)
+    } catch (e: any) { toast.error(e.message || "Error") }
+    finally { setDeleting(false) }
   }
 
   const toggleActive = async (u: AppUser) => {
     try {
       await api.updateUser(u.id, { active: !u.active })
       setUsers((prev) => prev.map((x) => x.id === u.id ? { ...x, active: !x.active } : x))
-    } catch (e: any) { alert(e.message) }
+    } catch (e: any) { toast.error(e.message || "Error") }
   }
+
+  const gerenteCount = users.filter((u) => u.role === "gerente" && u.active).length
 
   if (loading) return <div className="flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin" /></div>
 
@@ -942,6 +1121,7 @@ function PersonalPanel() {
                     className={u.active ? "text-destructive" : "text-green-600"}>
                     {u.active ? <Ban className="h-4 w-4" /> : <CheckCircle2 className="h-4 w-4" />}
                   </Button>
+                  <Button variant="ghost" size="icon" onClick={() => setDeleteConfirm(u)} className="text-destructive"><Trash2 className="h-4 w-4" /></Button>
                 </td>
               </tr>
             ))}
@@ -953,7 +1133,7 @@ function PersonalPanel() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{editing ? "Editar Usuario" : "Nuevo Usuario"}</DialogTitle>
-            <DialogDescription>{editing ? "Cambia el nombre o rol del usuario." : "Crea un nuevo empleado."}</DialogDescription>
+            <DialogDescription>{editing ? "Cambia nombre, rol o contraseña del usuario." : "Crea un nuevo empleado."}</DialogDescription>
           </DialogHeader>
           <div className="grid gap-3 mt-2">
             <Label className="space-y-1 text-sm"><span>Nombre *</span>
@@ -962,11 +1142,22 @@ function PersonalPanel() {
             <Label className="space-y-1 text-sm"><span>Email</span>
               <Input value={form.email} disabled={!!editing} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} />
             </Label>
-            {!editing && (
-              <Label className="space-y-1 text-sm"><span>Contraseña *</span>
-                <Input type="password" value={form.password} onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))} />
-              </Label>
-            )}
+            <Label className="space-y-1 text-sm">
+              <span>{editing ? "Nueva contraseña (dejar vacío para no cambiar)" : "Contraseña *"}</span>
+              <div className="relative">
+                <Input
+                  type={showPassword ? "text" : "password"}
+                  value={form.password}
+                  onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))}
+                />
+                {form.password && (
+                  <button type="button" onClick={() => setShowPassword(!showPassword)}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-muted-foreground hover:text-foreground">
+                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                )}
+              </div>
+            </Label>
             <Label className="space-y-1 text-sm"><span>Rol</span>
               <select value={form.role} onChange={(e) => setForm((f) => ({ ...f, role: e.target.value }))}
                 className="w-full h-9 px-2 rounded-lg border border-border bg-background text-sm">
@@ -980,6 +1171,24 @@ function PersonalPanel() {
             <DialogClose asChild><Button variant="outline">Cancelar</Button></DialogClose>
             <Button onClick={handleSave} disabled={saving}>
               {saving ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Guardando...</> : editing ? "Guardar cambios" : "Crear usuario"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!deleteConfirm} onOpenChange={() => setDeleteConfirm(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Eliminar Usuario</DialogTitle>
+            <DialogDescription>
+              Esta acción es permanente. ¿Estás seguro de eliminar a{" "}
+              <strong>{deleteConfirm?.name || deleteConfirm?.email}</strong>?
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeleteConfirm(null)}>Cancelar</Button>
+            <Button variant="destructive" onClick={handleDelete} disabled={deleting}>
+              {deleting ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Eliminando...</> : "Eliminar"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1144,36 +1353,127 @@ function CajaHistorico() {
           <div className="space-y-2">
             {records.map((r) => {
               const isOpen = r.status === "abierta"
+              const initial = Number(r.initial_amount)
+              const sales = Number(r.total_sales)
+              const income = Number(r.total_manual_income)
+              const expenses = Number(r.total_manual_expenses)
+              const expected = Number(r.expected_cash)
+              const counted = r.counted_cash != null ? Number(r.counted_cash) : null
+              const diff = r.difference != null ? Number(r.difference) : null
+              const movimiento = sales + income - expenses
+
               return (
                 <div key={r.id} className="border rounded-lg">
                   <button onClick={() => setExpanded(expanded === r.id ? null : r.id)}
                     className="w-full flex items-center justify-between p-3 text-sm hover:bg-accent/50 transition-colors">
-                    <div className="flex items-center gap-3">
-                      <Badge variant={isOpen ? "default" : "secondary"} className="text-xs">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Badge variant={isOpen ? "default" : "secondary"} className="text-xs shrink-0">
                         {isOpen ? "Abierta" : "Cerrada"}
                       </Badge>
-                      <span className="font-medium">{new Date(r.opened_at).toLocaleDateString("es-CO")}</span>
-                      <span className="text-muted-foreground">{new Date(r.opened_at).toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" })}</span>
+                      <span className="font-medium truncate">{new Date(r.opened_at).toLocaleDateString("es-CO", { day: "numeric", month: "short" })}</span>
+                      <span className="text-muted-foreground shrink-0 hidden sm:inline">{new Date(r.opened_at).toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" })}</span>
                     </div>
-                    <div className="flex items-center gap-3">
-                      <span className="font-medium">{formatCurrency(Number(r.total_sales) + Number(r.total_manual_income) - Number(r.total_manual_expenses))}</span>
-                      {r.difference != null && Number(r.difference) !== 0 && (
-                        <span className={cn("text-xs font-medium px-2 py-0.5 rounded", Number(r.difference) > 0 ? "bg-green-100 text-green-700" : "bg-red-100 text-red-700")}>
-                          {Number(r.difference) > 0 ? `+${formatCurrency(Number(r.difference))}` : formatCurrency(Number(r.difference))}
+                    <div className="flex items-center gap-2 shrink-0 ml-2">
+                      {isOpen ? (
+                        <div className="flex items-center gap-1.5 text-xs">
+                          <span className="text-muted-foreground">Inicial:</span>
+                          <span className="font-medium">{formatCurrency(initial)}</span>
+                          {movimiento !== 0 && (
+                            <span className={cn("ml-1 text-xs font-medium px-1.5 py-0.5 rounded", movimiento > 0 ? "bg-green-100 text-green-700" : "bg-red-100 text-red-700")}>
+                              {movimiento > 0 ? `+${formatCurrency(movimiento)}` : formatCurrency(movimiento)}
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <span className={cn(
+                          "text-xs font-medium px-2 py-0.5 rounded whitespace-nowrap",
+                          diff === 0 ? "bg-blue-100 text-blue-700" :
+                          diff != null && diff > 0 ? "bg-green-100 text-green-700" :
+                          diff != null && diff < 0 ? "bg-red-100 text-red-700" :
+                          "bg-gray-100 text-gray-600"
+                        )}>
+                          {diff === 0 ? "Cuadrado" :
+                           diff != null && diff > 0 ? `Sobra ${formatCurrency(diff)}` :
+                           diff != null && diff < 0 ? `Falta ${formatCurrency(Math.abs(diff))}` :
+                           "Sin cerrar"}
                         </span>
                       )}
-                      {expanded === r.id ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                      {expanded === r.id ? <ChevronUp className="h-4 w-4 shrink-0" /> : <ChevronDown className="h-4 w-4 shrink-0" />}
                     </div>
                   </button>
                   {expanded === r.id && (
-                    <div className="px-3 pb-3 grid grid-cols-3 gap-3 text-sm border-t pt-3">
-                      <div><span className="text-muted-foreground">Apertura:</span> <span className="font-medium">{formatCurrency(Number(r.initial_amount))}</span></div>
-                      <div><span className="text-muted-foreground">Ventas:</span> <span className="font-medium">{formatCurrency(Number(r.total_sales))}</span></div>
-                      <div><span className="text-muted-foreground">Ingresos manuales:</span> <span className="font-medium">{formatCurrency(Number(r.total_manual_income))}</span></div>
-                      <div><span className="text-muted-foreground">Egresos:</span> <span className="font-medium text-red-600">{formatCurrency(Number(r.total_manual_expenses))}</span></div>
-                      <div><span className="text-muted-foreground">Esperado:</span> <span className="font-medium">{formatCurrency(Number(r.expected_cash))}</span></div>
-                      <div><span className="text-muted-foreground">Contado:</span> <span className="font-medium">{r.counted_cash != null ? formatCurrency(Number(r.counted_cash)) : "—"}</span></div>
-                      {r.observations && <div className="col-span-3"><span className="text-muted-foreground">Observaciones:</span> {r.observations}</div>}
+                    <div className="px-3 pb-3 border-t pt-3">
+                      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
+                        <div className="space-y-2">
+                          <div>
+                            <span className="text-muted-foreground text-xs">Apertura (monto inicial)</span>
+                            <p className="font-medium">{formatCurrency(initial)}</p>
+                          </div>
+                          <div>
+                            <span className="text-muted-foreground text-xs">Ingresos manuales</span>
+                            <p className="font-medium text-green-600">+{formatCurrency(income)}</p>
+                          </div>
+                        </div>
+                        <div className="space-y-2">
+                          <div>
+                            <span className="text-muted-foreground text-xs">Ventas del turno</span>
+                            <p className="font-medium">+{formatCurrency(sales)}</p>
+                          </div>
+                          <div>
+                            <span className="text-muted-foreground text-xs">Egresos</span>
+                            <p className="font-medium text-red-600">−{formatCurrency(expenses)}</p>
+                          </div>
+                        </div>
+                        <div className="space-y-2">
+                          <div>
+                            <span className="text-muted-foreground text-xs">Monto esperado</span>
+                            <p className="font-bold text-base">
+                              {isOpen ? "—" : formatCurrency(expected)}
+                            </p>
+                            <span className="text-[10px] text-muted-foreground">
+                              apertura + ventas + ingresos − egresos
+                            </span>
+                          </div>
+                        </div>
+                        <div className="space-y-2">
+                          <div>
+                            <span className="text-muted-foreground text-xs">Monto contado</span>
+                            <p className="font-bold text-base">{counted !== null ? formatCurrency(counted) : "—"}</p>
+                          </div>
+                          <div className={cn("rounded-lg p-2 flex flex-col justify-center items-center",
+                            diff === 0 ? "bg-blue-50" :
+                            diff != null && diff > 0 ? "bg-green-50" :
+                            diff != null && diff < 0 ? "bg-red-50" :
+                            "bg-gray-50")}>
+                            <span className="text-[10px] text-muted-foreground">
+                              {diff === 0 ? "Cuadrado" :
+                               diff != null && diff > 0 ? "Sobrante" :
+                               diff != null && diff < 0 ? "Faltante" :
+                               "Diferencia"}
+                            </span>
+                            <p className={cn("text-base font-bold",
+                              diff === 0 ? "text-blue-700" :
+                              diff != null && diff > 0 ? "text-green-700" :
+                              diff != null && diff < 0 ? "text-red-700" :
+                              "text-gray-400")}>
+                              {diff === 0 ? "$0" :
+                               diff != null && diff > 0 ? `+${formatCurrency(diff)}` :
+                               diff != null && diff < 0 ? formatCurrency(diff) :
+                               "—"}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                      {(r.closed_at || r.observations) && (
+                        <div className="grid grid-cols-2 gap-3 text-xs mt-3 pt-3 border-t">
+                          {r.closed_at && (
+                            <div><span className="text-muted-foreground">Cierre:</span> <span className="font-medium">{new Date(r.closed_at).toLocaleString("es-CO")}</span></div>
+                          )}
+                          {r.observations && (
+                            <div className={r.closed_at ? "" : "col-span-2"}><span className="text-muted-foreground">Observaciones:</span> <span>{r.observations}</span></div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
