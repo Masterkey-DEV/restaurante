@@ -1,0 +1,14 @@
+node_modules
+.next
+src-tauri/target
+.git
+.gitignore
+*.md
+.env
+.env.*
+!.env.local.example
+.insforge
+.DS_Store
+*.log
+npm-debug.log*
+docker-compose.override.yml

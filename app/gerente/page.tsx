@@ -5,7 +5,7 @@ import {
   LayoutDashboard, Utensils, Package, Table2, Users, Settings, ChefHat, BarChart3,
   Plus, Pencil, Trash2, Loader2, Search, AlertTriangle, DollarSign, ShoppingCart,
   TrendingUp, TrendingDown, Hash, CheckCircle2, XCircle, Clock, Eye, EyeOff, Ban, ChevronDown, ChevronUp,
-  FileText, CreditCard,
+  FileText, CreditCard, Calendar, BarChartHorizontal, PieChart, Activity, Layers,
 } from "lucide-react"
 import { api } from "@/lib/api"
 import { cn } from "@/lib/utils"
@@ -75,17 +75,17 @@ function DashboardPanel() {
   const [data, setData] = useState<DashboardData | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0])
   const realtimeRef = useRef<any>(null)
 
-  const fetch = useCallback(() => {
+  const fetch = useCallback((date?: string) => {
     setLoading(true)
     setError(null)
-    api.getDashboard().then(setData).catch((e) => setError(e.message)).finally(() => setLoading(false))
+    api.getDashboardAnalytics(date).then(setData).catch((e) => setError(e.message)).finally(() => setLoading(false))
   }, [])
 
   useEffect(() => {
-    fetch()
-    // Set up realtime subscription for live updates
+    fetch(selectedDate)
     let mounted = true
     const initRealtime = async () => {
       try {
@@ -99,7 +99,7 @@ function DashboardPanel() {
         const res = await insforge.realtime.subscribe("admin:dashboard")
         if (res.ok) {
           insforge.realtime.on("data_changed", () => {
-            if (mounted) fetch()
+            if (mounted) fetch(selectedDate)
           })
           realtimeRef.current = insforge
         }
@@ -113,40 +113,95 @@ function DashboardPanel() {
         realtimeRef.current.realtime.disconnect()
       }
     }
-  }, [fetch])
+  }, [fetch, selectedDate])
 
   if (loading) return <div className="flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin" /></div>
   if (error) return (
     <div className="text-center py-10">
       <p className="text-destructive font-medium mb-2">Error al cargar dashboard</p>
       <p className="text-sm text-muted-foreground mb-4">{error}</p>
-      <Button variant="outline" size="sm" onClick={fetch}>Reintentar</Button>
+      <Button variant="outline" size="sm" onClick={() => fetch(selectedDate)}>Reintentar</Button>
     </div>
   )
   if (!data) return <p className="text-center text-muted-foreground py-10">Error al cargar dashboard</p>
 
   const tablePct = data.totalTables > 0 ? Math.round((data.occupiedTables / data.totalTables) * 100) : 0
+  const trends = data.trends
+  const payment = data.paymentBreakdown
+  const hourly = data.hourlySales || []
+  const maxHourlyTotal = hourly.length > 0 ? Math.max(...hourly.map((h) => h.total), 1) : 1
+
+  const TrendBadge = ({ trend }: { trend?: { current: number; previous: number; change_pct: number; direction: string } }) => {
+    if (!trend) return null
+    return (
+      <div className={cn("flex items-center gap-0.5 text-xs font-medium",
+        trend.direction === 'up' ? "text-green-600" : trend.direction === 'down' ? "text-red-600" : "text-muted-foreground")}>
+        {trend.direction === 'up' ? <TrendingUp className="h-3 w-3" /> : trend.direction === 'down' ? <TrendingDown className="h-3 w-3" /> : null}
+        {trend.change_pct !== 0 ? `${trend.change_pct > 0 ? '+' : ''}${trend.change_pct}%` : '—'}
+      </div>
+    )
+  }
+
+  const quickDates = [
+    { label: "Hoy", value: new Date().toISOString().split('T')[0] },
+    { label: "Ayer", value: new Date(Date.now() - 86400000).toISOString().split('T')[0] },
+    { label: "Anteayer", value: new Date(Date.now() - 2 * 86400000).toISOString().split('T')[0] },
+  ]
 
   return (
     <div className="space-y-6">
+      {/* Date selector */}
+      <div className="flex items-center gap-2 flex-wrap">
+        <Calendar className="h-4 w-4 text-muted-foreground" />
+        <input
+          type="date"
+          value={selectedDate}
+          onChange={(e) => { setSelectedDate(e.target.value); fetch(e.target.value) }}
+          className="h-8 px-2 text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/50"
+        />
+        {quickDates.map((qd) => (
+          <button key={qd.value} onClick={() => { setSelectedDate(qd.value); fetch(qd.value) }}
+            className={cn("px-3 py-1 text-xs rounded-full transition-colors",
+              selectedDate === qd.value ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground")}>
+            {qd.label}
+          </button>
+        ))}
+      </div>
+
       {/* KPIs */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
         <Card>
-          <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Ventas del Día</CardTitle></CardHeader>
-          <CardContent><div className="text-2xl font-bold text-green-600">{formatCurrency(data.totalSales)}</div></CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Pedidos</CardTitle></CardHeader>
-          <CardContent><div className="text-2xl font-bold flex items-center gap-2"><ShoppingCart className="h-5 w-5 text-primary" />{data.orderCount}</div></CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Egresos</CardTitle></CardHeader>
-          <CardContent><div className="text-2xl font-bold text-red-600">{formatCurrency(data.totalExpenses)}</div></CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Mesas Ocupadas</CardTitle></CardHeader>
+          <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">Ventas del Día</CardTitle></CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold flex items-center gap-2">
+            <div className="text-xl font-bold text-green-600">{formatCurrency(data.totalSales)}</div>
+            {trends && <TrendBadge trend={trends.sales} />}
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">Pedidos</CardTitle></CardHeader>
+          <CardContent>
+            <div className="text-xl font-bold flex items-center gap-2"><ShoppingCart className="h-4 w-4 text-primary" />{data.orderCount}</div>
+            {trends && <TrendBadge trend={trends.orders} />}
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">Ticket Promedio</CardTitle></CardHeader>
+          <CardContent>
+            <div className="text-xl font-bold">{formatCurrency(data.orderCount > 0 ? data.totalSales / data.orderCount : 0)}</div>
+            {trends && <TrendBadge trend={trends.avgTicket} />}
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">Egresos</CardTitle></CardHeader>
+          <CardContent>
+            <div className="text-xl font-bold text-red-600">{formatCurrency(data.totalExpenses)}</div>
+            {trends && <TrendBadge trend={trends.expenses} />}
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">Mesas Ocupadas</CardTitle></CardHeader>
+          <CardContent>
+            <div className="text-xl font-bold flex items-center gap-2">
               <span className="text-orange-500">{data.occupiedTables}</span>
               <span className="text-sm text-muted-foreground">/ {data.totalTables}</span>
               <span className="text-xs text-muted-foreground">({tablePct}%)</span>
@@ -154,8 +209,112 @@ function DashboardPanel() {
           </CardContent>
         </Card>
         <Card>
-          <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Mesas Libres</CardTitle></CardHeader>
-          <CardContent><div className="text-2xl font-bold text-green-500">{data.freeTables}</div></CardContent>
+          <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">Mesas Libres</CardTitle></CardHeader>
+          <CardContent><div className="text-xl font-bold text-green-500">{data.freeTables}</div></CardContent>
+        </Card>
+      </div>
+
+      {/* Charts row */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {/* Hourly sales bar chart */}
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-medium flex items-center gap-2">
+              <BarChartHorizontal className="h-4 w-4 text-muted-foreground" />
+              Ventas por Hora
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {hourly.length === 0 ? (
+              <p className="text-sm text-muted-foreground text-center py-8">Sin ventas para esta fecha</p>
+            ) : (
+              <div className="space-y-1">
+                {hourly.map((h) => (
+                  <div key={h.hour} className="flex items-center gap-2 text-xs">
+                    <span className="w-8 text-right text-muted-foreground tabular-nums">{h.hour}h</span>
+                    <div className="flex-1 bg-muted rounded-full h-5 overflow-hidden">
+                      <div
+                        className="bg-primary/70 h-full rounded-full transition-all duration-500"
+                        style={{ width: `${Math.max(((h.total || 0) / maxHourlyTotal) * 100, h.total > 0 ? 3 : 0)}%` }}
+                      />
+                    </div>
+                    <span className="w-16 text-right tabular-nums font-medium">{formatCurrency(h.total)}</span>
+                    <span className="w-8 text-right text-muted-foreground tabular-nums">{h.order_count}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Payment method breakdown */}
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-medium flex items-center gap-2">
+              <CreditCard className="h-4 w-4 text-muted-foreground" />
+              Ventas por Método de Pago
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {!payment || (payment.cash === 0 && payment.card === 0 && payment.transfer === 0 && payment.other === 0) ? (
+              <p className="text-sm text-muted-foreground text-center py-8">Sin datos de pago</p>
+            ) : (
+              <div className="space-y-3">
+                {[
+                  { label: "Efectivo", value: payment.cash, color: "bg-green-500" },
+                  { label: "Tarjeta", value: payment.card, color: "bg-blue-500" },
+                  { label: "Transferencia", value: payment.transfer, color: "bg-purple-500" },
+                  { label: "Otros", value: payment.other, color: "bg-orange-500" },
+                ].filter((pm) => pm.value > 0).map((pm) => {
+                  const totalPayments = payment.cash + payment.card + payment.transfer + payment.other
+                  const pct = totalPayments > 0 ? (pm.value / totalPayments) * 100 : 0
+                  return (
+                    <div key={pm.label} className="flex items-center gap-2 text-sm">
+                      <span className={cn("w-2.5 h-2.5 rounded-full shrink-0", pm.color)} />
+                      <span className="flex-1">{pm.label}</span>
+                      <span className="font-medium tabular-nums">{formatCurrency(pm.value)}</span>
+                      <span className="text-muted-foreground text-xs tabular-nums w-10 text-right">{Math.round(pct)}%</span>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Additional KPIs row */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <Card>
+          <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">Ingresos Manuales</CardTitle></CardHeader>
+          <CardContent><div className="text-lg font-bold text-blue-600">{formatCurrency(data.totalManualIncome)}</div></CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">Resultado Neto</CardTitle></CardHeader>
+          <CardContent>
+            <div className={cn("text-lg font-bold", data.totalSales + data.totalManualIncome - data.totalExpenses >= 0 ? "text-green-600" : "text-red-600")}>
+              {formatCurrency(data.totalSales + data.totalManualIncome - data.totalExpenses)}
+            </div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">Cajas Abiertas</CardTitle></CardHeader>
+          <CardContent>
+            <div className="text-lg font-bold flex items-center gap-2">
+              <span>{data.openRegisters || 0}</span>
+              {(data.openRegistersStale || 0) > 0 && (
+                <Badge variant="outline" className="text-xs text-amber-400 border-amber-500/30">{data.openRegistersStale} vencida(s)</Badge>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">Margen (S/E)</CardTitle></CardHeader>
+          <CardContent>
+            <div className={cn("text-lg font-bold", data.totalSales > 0 ? (data.totalExpenses / data.totalSales * 100) < 30 ? "text-green-600" : "text-amber-600" : "text-muted-foreground")}>
+              {data.totalSales > 0 ? `${Math.round((data.totalExpenses / data.totalSales) * 100)}%` : "—"}
+            </div>
+          </CardContent>
         </Card>
       </div>
 
@@ -213,7 +372,7 @@ function DashboardPanel() {
         </Card>
       </div>
 
-      <Button variant="outline" size="sm" onClick={fetch}><Loader2 className="h-3 w-3 mr-1" /> Actualizar</Button>
+      <Button variant="outline" size="sm" onClick={() => fetch(selectedDate)}><Loader2 className="h-3 w-3 mr-1" /> Actualizar</Button>
     </div>
   )
 }

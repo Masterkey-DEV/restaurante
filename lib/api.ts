@@ -1,6 +1,7 @@
 import type {
   Product, Category, Table, Reservation, InventoryItem, Order, OrderItem,
   AppUser, RestaurantConfig, RecipeIngredient, DashboardData, CashRegisterRecord,
+  AnalyticsDailySummary, AnalyticsHourlySales,
 } from '@/lib/types'
 
 export interface ApiListResponse<T> {
@@ -216,6 +217,7 @@ export const api = {
 
   // Cash register
   getCurrentRegister: () => request<CashRegister | null>('/cash-register/current'),
+  getRegisterDebug: () => request<any>('/cash-register/debug'),
   getRegisterHistory: () => request<CashRegister[]>('/cash-register/history'),
   openRegister: (data: { initial_amount: number; observations?: string }) =>
     request<CashRegister>('/cash-register/open', { method: 'POST', body: JSON.stringify(data) }),
@@ -420,6 +422,34 @@ export const api = {
     if (params?.to) sp.set('to', params.to)
     if (params?.user_id) sp.set('user_id', params.user_id)
     return request<CashRegisterRecord[]>(`/cash-register/history?${sp}`)
+  },
+
+  // Auto-close stale registers
+  autoCloseRegisters: () =>
+    request<{ closed: string[]; message: string }>('/cash-register/auto-close', { method: 'POST' }),
+
+  // Analytics
+  getAnalyticsDailySummary: (date?: string) => {
+    const sp = new URLSearchParams()
+    if (date) sp.set('date', date)
+    return request<AnalyticsDailySummary>(`/analytics/daily?${sp}`)
+  },
+  getAnalyticsRange: (from: string, to: string) =>
+    request<AnalyticsDailySummary[]>(`/analytics/range?from=${from}&to=${to}`),
+  getAnalyticsHourly: (date?: string) => {
+    const sp = new URLSearchParams()
+    if (date) sp.set('date', date)
+    return request<AnalyticsHourlySales[]>(`/analytics/hourly?${sp}`)
+  },
+  refreshAnalytics: (date?: string) => {
+    const sp = new URLSearchParams()
+    if (date) sp.set('date', date)
+    return request<{ success: boolean }>(`/analytics/refresh?${sp}`, { method: 'POST' })
+  },
+  getDashboardAnalytics: (date?: string) => {
+    const sp = new URLSearchParams()
+    if (date) sp.set('date', date)
+    return request<DashboardData>(`/dashboard?${sp}`)
   },
 }
 

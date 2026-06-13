@@ -359,6 +359,8 @@ export default async function (req: Request): Promise<Response> {
       case 'recipes': return handleRecipes(req, method, path.slice(1));
       // ---- DASHBOARD ----
       case 'dashboard': return handleDashboard(req, method, path.slice(1));
+      // ---- ANALYTICS ----
+      case 'analytics': return handleAnalytics(req, method, path.slice(1));
       default: return error('Ruta no encontrada', 404);
     }
   } catch (e: any) {
@@ -729,8 +731,95 @@ async function handleCashRegister(req: Request, method: string, path: string[]):
     return json(data);
   }
 
+  if (method === 'GET' && path[0] === 'debug') {
+    const r = requireRole(user, ['gerente', 'cajero']);
+    if (r) return r;
+    const { data: reg } = await db.from('cash_registers').select('*').eq('status', 'abierta').maybeSingle();
+    if (!reg) return json({ open: false });
+
+    const { data: orders } = await db.from('orders')
+      .select('id, total, status, created_at')
+      .gte('created_at', reg.opened_at)
+      .order('created_at', { ascending: false })
+      .limit(50);
+
+    const countedStatuses = ['PAGADO', 'EN_COLA_COCINA', 'EN_PREPARACION', 'LISTO', 'ENTREGADO', 'FINALIZADO'];
+    let salesCalc = 0;
+    const ordersDetail: any[] = [];
+    for (const o of orders || []) {
+      const counted = countedStatuses.includes(o.status);
+      if (counted) salesCalc += Number(o.total || 0);
+      ordersDetail.push({
+        id: o.id, total: Number(o.total), status: o.status,
+        counted, created_at: o.created_at,
+      });
+    }
+
+    const { data: moves } = await db.from('cash_register_movements')
+      .select('type, amount, description, created_at')
+      .eq('cash_register_id', reg.id)
+      .order('created_at', { ascending: false });
+
+    let inc = 0, exp = 0;
+    for (const m of moves || []) {
+      if (m.type === 'ingreso_manual') inc += Number(m.amount || 0);
+      else exp += Number(m.amount || 0);
+    }
+
+    const expectedCalc = Number(reg.initial_amount) + salesCalc + inc - exp;
+
+    return json({
+      open: true,
+      register: { id: reg.id, initial_amount: Number(reg.initial_amount), opened_at: reg.opened_at,
+        stored_total_sales: Number(reg.total_sales), stored_manual_income: Number(reg.total_manual_income),
+        stored_manual_expenses: Number(reg.total_manual_expenses) },
+      calculated: { sales: salesCalc, manual_income: inc, manual_expenses: exp,
+        expected: expectedCalc, formula: `${Number(reg.initial_amount)} + ${salesCalc} + ${inc} - ${exp} = ${expectedCalc}` },
+      orders: ordersDetail,
+      movements: (moves || []).map((m: any) => ({ type: m.type, amount: Number(m.amount), description: m.description })),
+    });
+  }
+
   if (method === 'GET' && path[0] === 'current') {
-    const { data } = await db.from('cash_registers').select('*').eq('status', 'abierta').maybeSingle();
+    const { data: current } = await db.from('cash_registers').select('*').eq('status', 'abierta').maybeSingle();
+    if (!current) return json(null);
+
+    // Recalculate totals directly rather than relying on the PG function alone
+    const openedAt = current.opened_at;
+    const closedAt = current.closed_at;
+
+    const { data: orders } = await db.from('orders')
+      .select('total')
+      .gte('created_at', openedAt)
+      .in('status', ['PAGADO', 'EN_COLA_COCINA', 'EN_PREPARACION', 'LISTO', 'ENTREGADO', 'FINALIZADO']);
+
+    let totalSales = 0;
+    if (orders) {
+      for (const o of orders) {
+        if (!closedAt || o.created_at <= closedAt) {
+          totalSales += Number(o.total || 0);
+        }
+      }
+    }
+
+    const { data: movements } = await db.from('cash_register_movements')
+      .select('type, amount')
+      .eq('cash_register_id', current.id);
+
+    let manualIncome = 0;
+    let manualExpenses = 0;
+    for (const m of movements || []) {
+      if (m.type === 'ingreso_manual') manualIncome += Number(m.amount || 0);
+      else if (m.type === 'egreso_manual') manualExpenses += Number(m.amount || 0);
+    }
+
+    await db.from('cash_registers').update({
+      total_sales: totalSales,
+      total_manual_income: manualIncome,
+      total_manual_expenses: manualExpenses,
+    }).eq('id', current.id);
+
+    const { data } = await db.from('cash_registers').select('*').eq('id', current.id).single();
     return json(data);
   }
 
@@ -741,6 +830,39 @@ async function handleCashRegister(req: Request, method: string, path: string[]):
     if (sp.get('to')) q = q.lte('opened_at', sp.get('to')!);
     if (sp.get('user_id')) q = q.eq('user_id', sp.get('user_id')!);
     const { data } = await q;
+    if (!data) return json([]);
+
+    // Recalculate totals for any open register to ensure freshness
+    for (const r of data) {
+      if (r.status !== 'abierta') continue;
+
+      const { data: orders } = await db.from('orders')
+        .select('total')
+        .gte('created_at', r.opened_at)
+        .in('status', ['PAGADO', 'EN_COLA_COCINA', 'EN_PREPARACION', 'LISTO', 'ENTREGADO', 'FINALIZADO']);
+
+      let sales = 0;
+      for (const o of orders || []) sales += Number(o.total || 0);
+
+      const { data: moves } = await db.from('cash_register_movements')
+        .select('type, amount')
+        .eq('cash_register_id', r.id);
+
+      let income = 0, expenses = 0;
+      for (const m of moves || []) {
+        if (m.type === 'ingreso_manual') income += Number(m.amount || 0);
+        else if (m.type === 'egreso_manual') expenses += Number(m.amount || 0);
+      }
+
+      await db.from('cash_registers').update({
+        total_sales: sales, total_manual_income: income, total_manual_expenses: expenses,
+      }).eq('id', r.id);
+
+      r.total_sales = sales;
+      r.total_manual_income = income;
+      r.total_manual_expenses = expenses;
+    }
+
     return json(data);
   }
 
@@ -758,18 +880,51 @@ async function handleCashRegister(req: Request, method: string, path: string[]):
     const r = requireRole(user, ['gerente', 'cajero']);
     if (r) return r;
     const { counted_cash, observations } = await req.json();
+
     const register = await db.from('cash_registers').select('*').eq('id', path[1]).single();
     if (!register.data || register.data.status === 'cerrada') return error('Caja no encontrada o ya cerrada', 400);
 
-    await db.rpc('update_cash_register_totals' as any, { register_id: path[1] });
+    const reg = register.data;
+    const openedAt = reg.opened_at;
+    const closedAt = reg.closed_at;
 
-    const { data: reg } = await db.from('cash_registers').select('*').eq('id', path[1]).single();
-    const expected = Number(reg.initial_amount) + Number(reg.total_sales) + Number(reg.total_manual_income) - Number(reg.total_manual_expenses);
+    // Calculate total_sales directly
+    const { data: orders } = await db.from('orders')
+      .select('total, created_at')
+      .gte('created_at', openedAt)
+      .in('status', ['PAGADO', 'EN_COLA_COCINA', 'EN_PREPARACION', 'LISTO', 'ENTREGADO', 'FINALIZADO']);
+
+    let totalSales = 0;
+    for (const o of orders || []) {
+      if (!closedAt || o.created_at <= closedAt) {
+        totalSales += Number(o.total || 0);
+      }
+    }
+
+    // Calculate manual income/expenses
+    const { data: movements } = await db.from('cash_register_movements')
+      .select('type, amount')
+      .eq('cash_register_id', path[1]);
+
+    let manualIncome = 0, manualExpenses = 0;
+    for (const m of movements || []) {
+      if (m.type === 'ingreso_manual') manualIncome += Number(m.amount || 0);
+      else if (m.type === 'egreso_manual') manualExpenses += Number(m.amount || 0);
+    }
+
+    const expected = Number(reg.initial_amount) + totalSales + manualIncome - manualExpenses;
     const diff = Number(counted_cash) - expected;
+
     const { data } = await db.from('cash_registers').update({
       closed_at: new Date().toISOString(),
-      counted_cash, expected_cash: expected, difference: diff,
-      status: 'cerrada', observations,
+      total_sales: totalSales,
+      total_manual_income: manualIncome,
+      total_manual_expenses: manualExpenses,
+      counted_cash,
+      expected_cash: expected,
+      difference: diff,
+      status: 'cerrada',
+      observations,
     }).eq('id', path[1]).select();
     return json(data?.[0]);
   }
@@ -778,7 +933,6 @@ async function handleCashRegister(req: Request, method: string, path: string[]):
     const r = requireRole(user, ['gerente', 'cajero']);
     if (r) return r;
     const body = await req.json();
-    // Auto-detect open register if cash_register_id not provided
     let registerId = body.cash_register_id;
     if (!registerId) {
       const { data: reg } = await db.from('cash_registers').select('id').eq('status', 'abierta').maybeSingle();
@@ -786,9 +940,59 @@ async function handleCashRegister(req: Request, method: string, path: string[]):
     }
     const { data } = await db.from('cash_register_movements').insert([{ ...body, user_id: user.id, cash_register_id: registerId }]).select();
     if (registerId) {
-      await db.rpc('update_cash_register_totals' as any, { register_id: registerId });
+      // Recalculate register totals inline
+      const { data: moves } = await db.from('cash_register_movements')
+        .select('type, amount').eq('cash_register_id', registerId);
+      let income = 0, expenses = 0;
+      for (const m of moves || []) {
+        if (m.type === 'ingreso_manual') income += Number(m.amount || 0);
+        else if (m.type === 'egreso_manual') expenses += Number(m.amount || 0);
+      }
+      await db.from('cash_registers').update({
+        total_manual_income: income, total_manual_expenses: expenses,
+      }).eq('id', registerId);
     }
     return json(data?.[0], 201);
+  }
+
+  if (method === 'POST' && path[0] === 'auto-close') {
+    const r = requireRole(user, ['gerente', 'cajero']);
+    if (r) return r;
+    const autoDaysAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const { data: stale } = await db.from('cash_registers')
+      .select('id, initial_amount, opened_at')
+      .eq('status', 'abierta')
+      .lte('opened_at', autoDaysAgo);
+
+    const closedIds: string[] = [];
+    for (const s of stale || []) {
+      const { data: orders } = await db.from('orders')
+        .select('total')
+        .gte('created_at', s.opened_at)
+        .in('status', ['PAGADO', 'EN_COLA_COCINA', 'EN_PREPARACION', 'LISTO', 'ENTREGADO', 'FINALIZADO']);
+      const sales = (orders || []).reduce((a: number, o: any) => a + Number(o.total || 0), 0);
+
+      const { data: moves } = await db.from('cash_register_movements')
+        .select('type, amount').eq('cash_register_id', s.id);
+      let income = 0, expenses = 0;
+      for (const m of moves || []) {
+        if (m.type === 'ingreso_manual') income += Number(m.amount || 0);
+        else if (m.type === 'egreso_manual') expenses += Number(m.amount || 0);
+      }
+
+      const expected = Number(s.initial_amount) + sales + income - expenses;
+      await db.from('cash_registers').update({
+        closed_at: new Date().toISOString(),
+        total_sales: sales, total_manual_income: income, total_manual_expenses: expenses,
+        counted_cash: 0, expected_cash: expected, difference: -expected,
+        status: 'cerrada', auto_closed: true,
+        observations: '[CIERRE AUTOMATICO]',
+      }).eq('id', s.id);
+
+      closedIds.push(s.id);
+    }
+
+    return json({ closed: closedIds, message: `${closedIds.length} caja(s) cerrada(s) automáticamente` });
   }
 
   return error('Método no permitido', 405);
@@ -1205,6 +1409,17 @@ async function handlePayments(req: Request, method: string, path: string[]): Pro
       await autoCreateInvoice(db, order_id, user.id, customerData, dian_result);
     }
 
+    // Update cash register totals in realtime
+    const { data: reg } = await db.from('cash_registers').select('id, opened_at').eq('status', 'abierta').maybeSingle();
+    if (reg) {
+      const { data: paid } = await db.from('orders')
+        .select('total')
+        .gte('created_at', reg.opened_at)
+        .in('status', ['PAGADO', 'EN_COLA_COCINA', 'EN_PREPARACION', 'LISTO', 'ENTREGADO', 'FINALIZADO']);
+      const sales = (paid || []).reduce((s: number, o: any) => s + Number(o.total || 0), 0);
+      await db.from('cash_registers').update({ total_sales: sales }).eq('id', reg.id);
+    }
+
     return json({ payments: created, change }, 201);
   }
 
@@ -1240,6 +1455,17 @@ async function handlePayments(req: Request, method: string, path: string[]): Pro
         customer_phone: body.customer_phone, customer_address: body.customer_address,
       };
       await autoCreateInvoice(db, order_id, user.id, customerData, dian_result);
+    }
+
+    // Update cash register totals in realtime
+    const { data: openReg } = await db.from('cash_registers').select('id, opened_at').eq('status', 'abierta').maybeSingle();
+    if (openReg) {
+      const { data: paid } = await db.from('orders')
+        .select('total')
+        .gte('created_at', openReg.opened_at)
+        .in('status', ['PAGADO', 'EN_COLA_COCINA', 'EN_PREPARACION', 'LISTO', 'ENTREGADO', 'FINALIZADO']);
+      const sales = (paid || []).reduce((s: number, o: any) => s + Number(o.total || 0), 0);
+      await db.from('cash_registers').update({ total_sales: sales }).eq('id', openReg.id);
     }
 
     return json(payment, 201);
@@ -1885,49 +2111,132 @@ async function handleDashboard(req: Request, method: string, path: string[]): Pr
   const r = requireRole(user, ['gerente']);
   if (r) return r;
   const db = client.database;
+  const sp = new URL(req.url).searchParams;
 
-  const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
-  const todayEnd = new Date();
+  // Determine target date (default today)
+  const dateParam = sp.get('date');
+  const targetDate = dateParam ? new Date(dateParam) : new Date();
+  const todayStart = new Date(targetDate); todayStart.setHours(0, 0, 0, 0);
+  const todayEnd = new Date(targetDate); todayEnd.setHours(23, 59, 59, 999);
   const from = todayStart.toISOString();
   const to = todayEnd.toISOString();
 
-  // Total sales today
-  const { data: todayOrders } = await db.from('orders')
-    .select('total, status')
-    .gte('created_at', from).lte('created_at', to)
-    .in('status', ['PAGADO', 'EN_COLA_COCINA', 'EN_PREPARACION', 'LISTO', 'ENTREGADO', 'FINALIZADO']);
+  // Previous day for trend comparison
+  const prevStart = new Date(todayStart); prevStart.setDate(prevStart.getDate() - 1);
+  const prevEnd = new Date(todayStart); prevEnd.setMilliseconds(-1);
+  const prevFrom = prevStart.toISOString();
+  const prevTo = prevEnd.toISOString();
 
+  const ACTIVE_ORDER_STATUSES = ['PAGADO', 'EN_COLA_COCINA', 'EN_PREPARACION', 'LISTO', 'ENTREGADO', 'FINALIZADO'];
+
+  // --- Current day sales ---
+  const { data: todayOrders } = await db.from('orders')
+    .select('total, iva, status')
+    .gte('created_at', from).lte('created_at', to)
+    .in('status', ACTIVE_ORDER_STATUSES);
   const totalSales = todayOrders?.reduce((s: number, o: any) => s + Number(o.total), 0) || 0;
   const orderCount = todayOrders?.length || 0;
+  const avgTicket = orderCount > 0 ? totalSales / orderCount : 0;
 
-  // Expenses today
+  // --- Previous day sales (trend) ---
+  const { data: prevOrders } = await db.from('orders')
+    .select('total')
+    .gte('created_at', prevFrom).lte('created_at', prevTo)
+    .in('status', ACTIVE_ORDER_STATUSES);
+  const prevSales = prevOrders?.reduce((s: number, o: any) => s + Number(o.total), 0) || 0;
+  const prevOrderCount = prevOrders?.length || 0;
+  const prevAvgTicket = prevOrderCount > 0 ? prevSales / prevOrderCount : 0;
+
+  const trendPct = (current: number, previous: number) => {
+    if (previous === 0) return current > 0 ? 100 : 0;
+    return Math.round(((current - previous) / previous) * 100);
+  };
+
+  const trends = {
+    sales: { current: totalSales, previous: prevSales, change_pct: trendPct(totalSales, prevSales), direction: totalSales >= prevSales ? 'up' : 'down' },
+    orders: { current: orderCount, previous: prevOrderCount, change_pct: trendPct(orderCount, prevOrderCount), direction: orderCount >= prevOrderCount ? 'up' : 'down' },
+    expenses: { current: 0, previous: 0, change_pct: 0, direction: 'flat' },
+    avgTicket: { current: avgTicket, previous: prevAvgTicket, change_pct: trendPct(avgTicket, prevAvgTicket), direction: avgTicket >= prevAvgTicket ? 'up' : 'down' },
+  };
+
+  // --- Expenses ---
   const { data: todayExpenses } = await db.from('cash_register_movements')
     .select('amount')
     .eq('type', 'egreso_manual')
     .gte('created_at', from).lte('created_at', to);
   const totalExpenses = todayExpenses?.reduce((s: number, e: any) => s + Number(e.amount), 0) || 0;
 
-  // Tables status
-  const { data: tables } = await db.from('tables').select('status');
-  const freeTables = tables?.filter((t: any) => t.status === 'libre').length || 0;
-  const occupiedTables = tables?.filter((t: any) => t.status === 'ocupada' || t.status === 'pendiente_pago').length || 0;
+  const { data: prevExpenses } = await db.from('cash_register_movements')
+    .select('amount')
+    .eq('type', 'egreso_manual')
+    .gte('created_at', prevFrom).lte('created_at', prevTo);
+  const prevTotalExpenses = prevExpenses?.reduce((s: number, e: any) => s + Number(e.amount), 0) || 0;
+  trends.expenses = { current: totalExpenses, previous: prevTotalExpenses, change_pct: trendPct(totalExpenses, prevTotalExpenses), direction: totalExpenses <= prevTotalExpenses ? 'up' : 'down' };
 
-  // Low stock alerts
-  const { data: allInventory } = await db.from('inventory')
-    .select('*, products(name, code)');
-  const lowStock = (allInventory || []).filter((i: any) => Number(i.stock_current) <= Number(i.stock_minimum));
-
-  // Pending/rejected invoices
-  const { data: pendingInvoices } = await db.from('invoices')
-    .select('id, invoice_number, status, total')
-    .in('status', ['pendiente', 'rechazada']);
-
-  // Today's income (manual)
+  // --- Manual income ---
   const { data: todayIncome } = await db.from('cash_register_movements')
     .select('amount')
     .eq('type', 'ingreso_manual')
     .gte('created_at', from).lte('created_at', to);
   const totalManualIncome = todayIncome?.reduce((s: number, i: any) => s + Number(i.amount), 0) || 0;
+
+  // --- Payment method breakdown ---
+  const { data: payments } = await db.from('payments')
+    .select('type, amount, order_id')
+    .gte('created_at', from).lte('created_at', to);
+  const paymentBreakdown = { cash: 0, card: 0, transfer: 0, other: 0 };
+  for (const p of payments || []) {
+    if (p.type === 'efectivo') paymentBreakdown.cash += Number(p.amount);
+    else if (p.type === 'tarjeta_debito' || p.type === 'tarjeta_credito') paymentBreakdown.card += Number(p.amount);
+    else if (p.type === 'transferencia') paymentBreakdown.transfer += Number(p.amount);
+    else paymentBreakdown.other += Number(p.amount);
+  }
+
+  // --- Tables ---
+  const { data: tables } = await db.from('tables').select('status');
+  const freeTables = tables?.filter((t: any) => t.status === 'libre').length || 0;
+  const occupiedTables = tables?.filter((t: any) => t.status === 'ocupada' || t.status === 'pendiente_pago').length || 0;
+
+  // --- Low stock ---
+  const { data: allInventory } = await db.from('inventory').select('*, products(name, code)');
+  const lowStock = (allInventory || []).filter((i: any) => Number(i.stock_current) <= Number(i.stock_minimum));
+
+  // --- Pending invoices ---
+  const { data: pendingInvoices } = await db.from('invoices')
+    .select('id, invoice_number, status, total')
+    .in('status', ['pendiente', 'rechazada']);
+
+  // --- Hourly sales ---
+  const hourlyMap: Record<string, { hour: number; total: number; order_count: number; avg_ticket: number }> = {};
+  for (let h = 0; h < 24; h++) hourlyMap[String(h)] = { hour: h, total: 0, order_count: 0, avg_ticket: 0 };
+  const orderHours = new Map<string, number[]>(); // hour -> [totals...]
+  for (const o of todayOrders || []) {
+    const h = new Date((o as any).created_at || from).getHours();
+    hourlyMap[String(h)].total += Number(o.total);
+    hourlyMap[String(h)].order_count += 1;
+    if (!orderHours.has(String(h))) orderHours.set(String(h), []);
+    orderHours.get(String(h))!.push(Number(o.total));
+  }
+  for (const [h, totals] of orderHours) {
+    hourlyMap[h].avg_ticket = totals.length > 0 ? totals.reduce((a, b) => a + b, 0) / totals.length : 0;
+  }
+  const hourlySales = Object.values(hourlyMap).map((x) => ({
+    id: `${targetDate.toISOString().split('T')[0]}-${x.hour}`,
+    hour: x.hour,
+    sales_date: targetDate.toISOString().split('T')[0],
+    total: x.total,
+    order_count: x.order_count,
+    avg_ticket: x.avg_ticket,
+  }));
+
+  // --- Open registers ---
+  const { data: openRegs } = await db.from('cash_registers').select('id, opened_at').eq('status', 'abierta');
+  const openRegisters = openRegs?.length || 0;
+  const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  const openRegistersStale = openRegs?.filter((r: any) => r.opened_at < oneDayAgo).length || 0;
+
+  // --- Daily summary refresh ---
+  await db.rpc('refresh_analytics_daily_summary' as any, { p_date: targetDate.toISOString().split('T')[0] }).catch(() => {});
 
   return json({
     totalSales,
@@ -1941,7 +2250,57 @@ async function handleDashboard(req: Request, method: string, path: string[]): Pr
     pendingInvoices: pendingInvoices || [],
     from,
     to,
+    trends,
+    paymentBreakdown,
+    hourlySales,
+    openRegisters,
+    openRegistersStale,
   });
+}
+
+// ============================================================
+// ANALYTICS HANDLER
+// ============================================================
+async function handleAnalytics(req: Request, method: string, path: string[]): Promise<Response> {
+  const auth = await authenticate(req);
+  if (auth instanceof Response) return auth;
+  const { client, user } = auth;
+  const r = requireRole(user, ['gerente']);
+  if (r) return r;
+  const db = client.database;
+  const sp = new URL(req.url).searchParams;
+
+  // GET /analytics/daily?date=YYYY-MM-DD
+  if (method === 'GET' && path[0] === 'daily') {
+    const date = sp.get('date') || new Date().toISOString().split('T')[0];
+    const { data } = await db.from('analytics_daily_summary').select('*').eq('summary_date', date).maybeSingle();
+    return json(data || null);
+  }
+
+  // GET /analytics/range?from=YYYY-MM-DD&to=YYYY-MM-DD
+  if (method === 'GET' && path[0] === 'range') {
+    const from = sp.get('from');
+    const to = sp.get('to');
+    if (!from || !to) return error('from y to requeridos', 400);
+    const { data } = await db.from('analytics_daily_summary').select('*').gte('summary_date', from).lte('summary_date', to).order('summary_date', { ascending: true });
+    return json(data || []);
+  }
+
+  // GET /analytics/hourly?date=YYYY-MM-DD
+  if (method === 'GET' && path[0] === 'hourly') {
+    const date = sp.get('date') || new Date().toISOString().split('T')[0];
+    const { data } = await db.from('analytics_hourly_sales').select('*').eq('sales_date', date).order('hour', { ascending: true });
+    return json(data || []);
+  }
+
+  // POST /analytics/refresh?date=YYYY-MM-DD
+  if (method === 'POST' && path[0] === 'refresh') {
+    const date = sp.get('date') || new Date().toISOString().split('T')[0];
+    await db.rpc('refresh_analytics_daily_summary' as any, { p_date: date });
+    return json({ success: true });
+  }
+
+  return error('Método no permitido', 405);
 }
 
 

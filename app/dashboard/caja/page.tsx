@@ -4,8 +4,9 @@ import { useState, useEffect, useMemo } from "react"
 import { useRouter } from "next/navigation"
 import { api } from "@/lib/api"
 import { formatCOP } from "@/lib/format"
+import { cn } from "@/lib/utils"
 import type { CashRegister } from "@/lib/api"
-import { Loader2, ArrowLeft, Lock, Calculator, Wallet, Coins } from "lucide-react"
+import { Loader2, ArrowLeft, Lock, Calculator, Wallet, Coins, Clock, AlertTriangle, RefreshCw } from "lucide-react"
 import Link from "next/link"
 
 export default function CierreCajaPage() {
@@ -17,26 +18,35 @@ export default function CierreCajaPage() {
   const [observaciones, setObservaciones] = useState("")
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState("")
+  const [refreshing, setRefreshing] = useState(false)
 
-  useEffect(() => {
-    setLoadingFetch(true)
+  const fetchRegister = () => {
+    setRefreshing(true)
     setFetchError("")
     api.getCurrentRegister()
       .then((reg) => {
         if (!reg) {
           setFetchError("No hay una caja abierta actualmente.")
+          setRegister(null)
           return
         }
         setRegister(reg)
       })
       .catch(() => setFetchError("Error al consultar la caja."))
-      .finally(() => setLoadingFetch(false))
+      .finally(() => { setLoadingFetch(false); setRefreshing(false) })
+  }
+
+  useEffect(() => {
+    setLoadingFetch(true)
+    fetchRegister()
   }, [])
 
   const montoInicial = register ? Number(register.initial_amount) : 0
   const ventasTurno = register ? Number(register.total_sales) : 0
   const ingresosManuales = register ? Number(register.total_manual_income) : 0
   const egresos = register ? Number(register.total_manual_expenses) : 0
+  const horasAbierta = register ? Math.round((Date.now() - new Date(register.opened_at).getTime()) / (1000 * 60 * 60) * 10) / 10 : 0
+  const cajaVencida = horasAbierta > 24
 
   const montoEsperado = useMemo(
     () => montoInicial + ventasTurno + ingresosManuales - egresos,
@@ -120,14 +130,30 @@ export default function CierreCajaPage() {
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-zinc-800">
                 <Calculator className="h-5 w-5 text-zinc-300" />
               </div>
-              <div>
+              <div className="flex-1">
                 <h1 className="text-lg font-bold text-white">Cierre de Caja</h1>
                 <p className="text-xs text-zinc-500">
                   Abierta desde {new Date(register.opened_at).toLocaleString("es-CO", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
+                  {" · "}<span className={cn(horasAbierta > 24 ? "text-amber-400" : "", "font-medium")}>{horasAbierta}h abierta</span>
                 </p>
               </div>
+              <button onClick={fetchRegister} disabled={refreshing}
+                className="flex items-center gap-1 text-xs text-zinc-500 hover:text-zinc-300 transition-colors disabled:opacity-50">
+                <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
+                {refreshing ? "Actualizando..." : "Refrescar"}
+              </button>
             </div>
           </div>
+
+          {cajaVencida && (
+            <div className="bg-amber-950/30 border border-amber-800/50 rounded-xl px-4 py-3 flex items-start gap-2.5 mx-6 mt-4">
+              <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+              <div>
+                <p className="text-sm text-amber-300 font-medium">Caja vencida</p>
+                <p className="text-xs text-amber-400/80">Esta caja lleva más de 24 horas abierta. Revise los valores cuidadosamente antes de cerrar.</p>
+              </div>
+            </div>
+          )}
 
           <div className="px-6 py-5 space-y-5">
             {/* Monto Inicial */}
