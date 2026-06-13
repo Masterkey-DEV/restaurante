@@ -25,6 +25,7 @@ interface PrintData {
     rango_desde?: string
     rango_hasta?: string
   }
+  order?: { table_number?: number | null }
   payments?: { type: string; amount: number }[]
   change?: number
   config?: {
@@ -57,15 +58,29 @@ export function useThermalPrint() {
     change?: number
   ) => {
     try {
-      const [invoice, configRes] = await Promise.all([
-        api.getInvoice(invoiceId) as Promise<any>,
+      const invoice = await api.getInvoice(invoiceId) as any
+      if (!invoice) return
+
+      const [configRes, order] = await Promise.all([
         api.getConfig().catch(() => null),
+        api.getOrder(invoice.order_id).catch(() => null),
       ])
 
       let payments: any[] = []
       try {
         payments = await api.getOrderPayments(invoice.order_id)
       } catch {}
+
+      if (order?.order_items && invoice.invoice_items) {
+        for (const item of invoice.invoice_items) {
+          if (!item.description) {
+            const match = order.order_items.find(
+              (oi: any) => oi.unit_price === item.unit_price && oi.quantity === item.quantity
+            )
+            if (match) item.description = match.products?.name
+          }
+        }
+      }
 
       const config = configRes ? {
         business_name: configRes.business_name,
@@ -75,7 +90,11 @@ export function useThermalPrint() {
         invoice_prefix: configRes.invoice_prefix,
       } : undefined
 
-      await printTicket({ invoice, payments, change, config })
+      const orderData = order?.tables?.table_number
+        ? { table_number: order.tables.table_number }
+        : undefined
+
+      await printTicket({ invoice, payments, change, config, order: orderData })
     } catch (e) {
       console.error("Error al imprimir factura:", e)
     }

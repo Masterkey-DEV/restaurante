@@ -50,6 +50,9 @@ interface TicketData {
   }
 }
 
+const IVA_LEYENDA = "No responsable del Impuesto sobre las Ventas – IVA"
+const IVA_LEYENDA2 = "(Parágrafo 3°, artículo 437 del E.T.)"
+
 function buildTicketHTML(data: TicketData): string {
   const { invoice: inv, order, payments, change, config } = data
 
@@ -58,27 +61,17 @@ function buildTicketHTML(data: TicketData): string {
   const displayAddress = config?.address || ""
   const displayPhone = config?.phone || ""
 
-  const isCustomerInvoice = !!inv.customer_name
-  const ivaValue = inv.iva_total ?? inv.iva ?? 0
-  const subtotal = inv.subtotal ?? 0
   const total = inv.total ?? 0
-  const impoconsumo = inv.impoconsumo_total ?? 0
-  const bagTax = inv.impuesto_bolsas_total ?? 0
-  const totalNeto = inv.total_neto ?? total
-  const totalLineas = inv.total_lineas ?? inv.invoice_items?.length ?? 0
-  const mostrarImpoconsumo = impoconsumo > 0
-  const mostrarBagTax = bagTax > 0
 
-  const docTypeLabel = (dt?: string) => {
-    if (!dt) return ""
-    const map: Record<string, string> = { CC: "C.C.", NIT: "NIT", CE: "C.E." }
-    return map[dt] || dt
+  const fmtDate = (d: string) => {
+    const date = new Date(d)
+    const day = String(date.getDate()).padStart(2, "0")
+    const month = String(date.getMonth() + 1).padStart(2, "0")
+    const year = date.getFullYear()
+    const hours = String(date.getHours()).padStart(2, "0")
+    const minutes = String(date.getMinutes()).padStart(2, "0")
+    return `${day}/${month}/${year} ${hours}:${minutes}`
   }
-
-  const dateStr = new Date(inv.created_at).toLocaleDateString("es-CO", {
-    year: "numeric", month: "long", day: "numeric",
-    hour: "2-digit", minute: "2-digit",
-  })
 
   const fmt = (v: number) => formatCOP(v)
   const num = (v: number) => FORMATO_NUMERO.format(v)
@@ -96,7 +89,7 @@ function buildTicketHTML(data: TicketData): string {
   }
 
   const itemsHTML = (inv.invoice_items || []).map((item) =>
-    `<tr><td class="vtop">${num(item.quantity)}x</td><td class="vtop truncate">${item.description || "Producto"}</td><td class="vtop tr">${fmt(item.subtotal)}</td></tr>`
+    `<tr><td class="vtop truncate">${item.description || ""}</td><td class="vtop tc">${num(item.quantity)} x ${fmt(item.unit_price)}</td><td class="vtop tr">${fmt(item.subtotal)}</td></tr>`
   ).join("")
 
   const dianHTML = [
@@ -110,8 +103,6 @@ function buildTicketHTML(data: TicketData): string {
   const qrHTML = inv.qr_code
     ? `<div class="qr-wrap"><img src="${inv.qr_code}" width="80" height="80" alt="QR"/></div>`
     : ""
-
-  const linesHTML = `<div class="row muted fs-9 mt-1"><span>Total líneas facturadas:</span><span class="tr">${totalLineas}</span></div>`
 
   return `<!DOCTYPE html>
 <html>
@@ -146,6 +137,7 @@ function buildTicketHTML(data: TicketData): string {
   .muted { color: #666; }
   .c-green { color: #166534; }
   .fs-9 { font-size: 9px; }
+  .fs-10 { font-size: 10px; }
   .fs-lg { font-size: 14px; }
   .break-all { word-break: break-all; }
   .truncate { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 35mm; display: inline-block; }
@@ -166,6 +158,10 @@ function buildTicketHTML(data: TicketData): string {
   .qr-wrap { display: flex; justify-content: center; margin-top: 6px; }
   .thankyou { text-align: center; font-size: 9px; color: #999; margin-top: 10px; }
 
+  .w-10 { width: 10%; }
+  .w-15 { width: 15%; }
+  .w-25 { width: 25%; }
+
   @media print {
     body { width: 72mm; padding: 0 4mm; }
     @page { margin: 0; }
@@ -177,32 +173,30 @@ function buildTicketHTML(data: TicketData): string {
 <div class="tc mb-2">
   <div class="b fs-lg">${displayName}</div>
   <div>NIT: ${displayNit}</div>
+  <div class="fs-10 b mt-05">${IVA_LEYENDA}</div>
+  <div class="fs-10">${IVA_LEYENDA2}</div>
   ${displayAddress ? `<div>${displayAddress}</div>` : ""}
   ${displayPhone ? `<div>Tel: ${displayPhone}</div>` : ""}
   <div class="sep"></div>
-  <div class="b">FACTURA ELECTRÓNICA DE VENTA</div>
-  <div>No. ${inv.invoice_number}</div>
-  <div class="muted">${dateStr}</div>
-  ${order?.table_number ? `<div>Mesa: ${order.table_number}</div>` : ""}
+  <div class="b">FACTURA No: ${inv.invoice_number}</div>
+  <div class="muted">Fecha: ${fmtDate(inv.created_at)}</div>
+  ${order?.table_number ? `<div>Mesa: ${order.table_number}</div>` : `<div class="muted">Mesa: —</div>`}
 </div>
 
-${isCustomerInvoice ? `
-<div class="mb-2">
-  <div class="b">CLIENTE</div>
-  <div>${inv.customer_name}</div>
-  <div>${docTypeLabel(inv.customer_document_type)} ${inv.customer_document_number}</div>
-  ${inv.customer_email ? `<div>${inv.customer_email}</div>` : ""}
+<div class="mb-1">
+  <div><span class="b">Cliente:</span> ${inv.customer_name || "Consumidor Final"}</div>
+  <div><span class="b">NIT:</span> ${inv.customer_document_number || "222222222"}</div>
+  ${inv.customer_email ? `<div class="fs-10 muted">${inv.customer_email}</div>` : ""}
 </div>
-` : ""}
 
 <div class="sep"></div>
 
 <table>
   <thead>
     <tr class="b b-b">
-      <th class="tl" style="width:10%">Cant</th>
-      <th class="tl">Descripción</th>
-      <th class="tr" style="width:30%">Total</th>
+      <th class="tl">Producto</th>
+      <th class="tc w-25">Cant</th>
+      <th class="tr w-25">Valor</th>
     </tr>
   </thead>
   <tbody>
@@ -212,63 +206,29 @@ ${isCustomerInvoice ? `
 
 <div class="sep"></div>
 
-<div style="padding: 0 0 2px 0;">
-  <div class="row"><span>Subtotal</span><span class="tr">${fmt(subtotal)}</span></div>
-  ${!mostrarImpoconsumo && !mostrarBagTax ? `<div class="row"><span>IVA (${subtotal > 0 ? Math.round(ivaValue / subtotal * 100) : 0}%)</span><span class="tr">${fmt(ivaValue)}</span></div>` : ""}
-  ${mostrarImpoconsumo ? `<div class="row"><span>Impoconsumo</span><span class="tr">${fmt(impoconsumo)}</span></div>` : ""}
-  ${mostrarBagTax ? `<div class="row"><span>Impuesto Bolsas</span><span class="tr">${fmt(bagTax)}</span></div>` : ""}
-  <div class="sep"></div>
-  <div class="row b fs-lg"><span>TOTAL FACTURA NETO</span><span class="tr">${fmt(totalNeto)}</span></div>
-  <div class="b-2 pt-1">
-    <div class="row b fs-lg"><span>TOTAL FACTURA</span><span class="tr">${fmt(total)}</span></div>
-  </div>
+<div>
+  <div class="row b fs-lg"><span>TOTAL:</span><span class="tr">${fmt(total)}</span></div>
 </div>
 
+${payments && payments.length > 0 ? `
 <div class="sep"></div>
-
 <div>
   <div class="b mb-1">MEDIOS DE PAGO</div>
   ${paymentHTML}
 </div>
+` : ""}
 
-${linesHTML}
-
+${inv.cufe || inv.qr_code || dianHTML ? `
 <div class="sep"></div>
-
-<div>
-  <div class="b mb-1">RESUMEN IVA</div>
-  <table>
-    <thead>
-      <tr class="b-b muted">
-        <th class="tl">Base</th>
-        <th class="tc">%</th>
-        <th class="tr">Impuesto</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <td>${fmt(subtotal)}</td>
-        <td class="tc">${subtotal > 0 ? Math.round(ivaValue / subtotal * 100) : 0}%</td>
-        <td class="tr">${fmt(ivaValue)}</td>
-      </tr>
-    </tbody>
-  </table>
-</div>
-
-<div class="sep"></div>
-
 <div class="muted">
-  <div class="b" style="color:#000">INFORMACIÓN DIAN</div>
   ${dianHTML}
 </div>
-
 ${qrHTML}
+` : ""}
 
 <div class="thankyou">
   <div class="sep"></div>
   <div>¡Gracias por su compra!</div>
-  <div>Factura Electrónica de Venta</div>
-  <div>generada por ${displayName}</div>
 </div>
 
 </body>

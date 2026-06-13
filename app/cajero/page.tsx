@@ -12,6 +12,7 @@ import { useAuth } from "@/components/auth-provider"
 import MixedPaymentModal from "@/components/mixed-payment-modal"
 import { api, facturasApi } from "@/lib/api"
 import { Button } from "@/components/ui/button"
+import { Suspense } from "react"
 
 interface ProductoDisplay {
   id: string
@@ -82,37 +83,6 @@ interface InvoiceData {
 }
 const DOC_TYPES = ["CC", "NIT", "CE", "Pasaporte", "Otro"]
 
-function InvoiceFields({ open, data, onChange }: {
-  open: boolean; data: InvoiceData; onChange: (field: keyof InvoiceData, value: string) => void
-}) {
-  if (!open) return null
-  const field = (label: string, key: keyof InvoiceData, placeholder: string, required = false) => (
-    <div>
-      <label className="block text-xs font-medium text-muted-foreground mb-1">{label}{required && <span className="text-destructive ml-0.5">*</span>}</label>
-      <input value={data[key]} onChange={(e) => onChange(key, e.target.value)} placeholder={placeholder}
-        className="w-full h-8 px-2.5 text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/50 transition-all" />
-    </div>
-  )
-  return (
-    <div className="mt-3 space-y-2.5 border border-border/60 rounded-xl p-3 bg-muted/20">
-      {field("Nombre / Razón social", "clientName", "Nombre completo", true)}
-      <div>
-        <label className="block text-xs font-medium text-muted-foreground mb-1">Tipo de documento<span className="text-destructive ml-0.5">*</span></label>
-        <select value={data.docType} onChange={(e) => onChange("docType", e.target.value)}
-          className="w-full h-8 px-2 text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/50">
-          {DOC_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-        </select>
-      </div>
-      {field("Número de documento", "docNumber", "Ej: 1234567890", true)}
-      {field("Correo electrónico", "clientEmail", "email@cliente.com", true)}
-      {field("Teléfono", "clientPhone", "Opcional")}
-      {field("Dirección", "clientAddress", "Opcional")}
-    </div>
-  )
-}
-
-import { Suspense } from "react"
-
 function CajeroContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -136,12 +106,13 @@ function CajeroContent() {
   const [searchQuery, setSearchQuery] = useState("")
   const [orderItems, setOrderItems] = useState<ItemOrden[]>([])
   const [additionalNotes, setAdditionalNotes] = useState("")
+  const [manualTableNumber, setManualTableNumber] = useState("")
   const [showInvoiceFields, setShowInvoiceFields] = useState(false)
   const [paymentModalOpen, setPaymentModalOpen] = useState(false)
   const [processing, setProcessing] = useState(false)
   const [tableMap, setTableMap] = useState<Record<number, string>>({})
   const [invoiceData, setInvoiceData] = useState<InvoiceData>({
-    clientName: "", docType: "CC", docNumber: "", clientEmail: "", clientPhone: "", clientAddress: "",
+    clientName: "", docType: "NIT", docNumber: "222222222", clientEmail: "", clientPhone: "", clientAddress: "",
   })
   const orderEndRef = useRef<HTMLDivElement>(null)
 
@@ -261,11 +232,13 @@ function CajeroContent() {
 
   const [savingDraft, setSavingDraft] = useState(false)
 
+  const activeTableNumber = tableNumber || manualTableNumber
+
   const handleSaveDraft = async () => {
     if (orderItems.length === 0 || !user) return
     setSavingDraft(true)
     try {
-      const tableId = tableNumber ? tableMap[Number(tableNumber)] : undefined
+      const tableId = activeTableNumber ? tableMap[Number(activeTableNumber)] : undefined
       await api.createOrder({
         table_id: tableId || undefined,
         notes: additionalNotes || undefined,
@@ -282,13 +255,13 @@ function CajeroContent() {
     if (orderItems.length === 0 || !user || splits.length === 0) return
     setProcessing(true)
     try {
-      const tableId = tableNumber ? tableMap[Number(tableNumber)] : undefined
+      const tableId = activeTableNumber ? tableMap[Number(activeTableNumber)] : undefined
       const order = await api.createOrder({
         table_id: tableId || undefined,
         notes: additionalNotes || undefined,
         items: orderItems.map((i) => ({ product_id: i.product.id, quantity: i.quantity, unit_price: i.product.price, notes: i.notes })),
       })
-      const hasCustomerData = showInvoiceFields && invoiceData.clientName
+      const hasCustomerData = !!invoiceData.clientName
 
       let dianResult = undefined
       if (hasCustomerData) {
@@ -499,9 +472,11 @@ function CajeroContent() {
         <div className="w-80 border-l border-border bg-card flex flex-col shrink-0">
           <div className="px-4 py-3.5 border-b border-border flex items-center justify-between shrink-0">
             <h2 className="font-bold text-base">Orden actual</h2>
-            {tableNumber && <span className="bg-primary/10 text-primary border border-primary/20 text-xs font-bold px-2.5 py-1 rounded-lg">Mesa {tableNumber}</span>}
+            <input type="number" value={manualTableNumber} onChange={(e) => setManualTableNumber(e.target.value)}
+              placeholder="Mesa #" min="1"
+              className="w-20 h-7 text-xs text-center rounded-lg border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/50" />
           </div>
-          <div className="flex-1 overflow-auto px-4 py-2">
+          <div className="flex-1 overflow-auto px-4 py-3 min-h-[200px]">
             {orderItems.length === 0 ? (
               <div className="flex flex-col items-center justify-center h-full text-muted-foreground gap-2 py-10">
                 <UtensilsCrossed className="h-8 w-8 opacity-25" />
@@ -517,34 +492,73 @@ function CajeroContent() {
               </>
             )}
           </div>
-          <div className="border-t border-border p-4 space-y-3 shrink-0">
-            <div className="space-y-1.5 text-sm">
-              <div className="flex justify-between text-muted-foreground"><span>Subtotal</span><span className="tabular-nums">{formatCOP(subtotal)}</span></div>
-              <div className="flex justify-between text-muted-foreground"><span>IVA (8%)</span><span className="tabular-nums">{formatCOP(iva)}</span></div>
-              <div className="flex justify-between font-bold text-base pt-1 border-t border-border"><span>Total</span><span className="tabular-nums text-primary">{formatCOP(total)}</span></div>
+          <div className="border-t border-border p-5 space-y-5 shrink-0">
+            <div className="space-y-2">
+              <div className="flex justify-between text-sm text-muted-foreground"><span>Subtotal</span><span className="tabular-nums">{formatCOP(subtotal)}</span></div>
+              <div className="flex justify-between text-sm text-muted-foreground"><span>IVA (8%)</span><span className="tabular-nums">{formatCOP(iva)}</span></div>
+              <div className="flex justify-between font-bold text-lg pt-2 border-t-2 border-border"><span>Total</span><span className="tabular-nums text-primary">{formatCOP(total)}</span></div>
             </div>
+
             <div>
-              <label className="block text-xs font-medium text-muted-foreground mb-1">Notas adicionales</label>
+              <label className="block text-xs font-medium text-muted-foreground mb-1.5">Notas adicionales</label>
               <textarea value={additionalNotes} onChange={(e) => setAdditionalNotes(e.target.value)} placeholder="Instrucciones especiales..." rows={2}
-                className="w-full px-2.5 py-2 text-sm rounded-lg border border-border bg-background resize-none focus:outline-none focus:ring-1 focus:ring-primary/50 transition-all" />
+                className="w-full px-3 py-2 text-sm rounded-lg border border-border bg-background resize-none focus:outline-none focus:ring-1 focus:ring-primary/50 transition-all" />
             </div>
-            <div>
+
+            <div className="space-y-3 border border-border/60 rounded-xl p-4 bg-muted/20">
+              <p className="text-sm font-semibold text-foreground">Datos del cliente</p>
+              <div>
+                <label className="block text-xs font-medium text-muted-foreground mb-1">Nombre / Razón social</label>
+                <input value={invoiceData.clientName} onChange={(e) => handleInvoiceField("clientName", e.target.value)}
+                  placeholder="Nombre del cliente" className="w-full h-9 px-3 text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/50" />
+              </div>
+              <div className="flex gap-3">
+                <div className="w-28 shrink-0">
+                  <label className="block text-xs font-medium text-muted-foreground mb-1">Tipo</label>
+                  <select value={invoiceData.docType} onChange={(e) => handleInvoiceField("docType", e.target.value)}
+                    className="w-full h-9 px-2 text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/50">
+                    {DOC_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                  </select>
+                </div>
+                <div className="flex-1">
+                  <label className="block text-xs font-medium text-muted-foreground mb-1">NIT / Documento</label>
+                  <input value={invoiceData.docNumber} onChange={(e) => handleInvoiceField("docNumber", e.target.value)}
+                    placeholder="222222222" className="w-full h-9 px-3 text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/50" />
+                </div>
+              </div>
               <button onClick={() => setShowInvoiceFields((v) => !v)}
-                className={cn("w-full flex items-center justify-between px-3 py-2 rounded-lg border text-sm font-medium transition-all",
-                  showInvoiceFields ? "bg-primary/10 border-primary/30 text-primary" : "border-border hover:bg-muted/50 text-foreground")}>
-                <span>Factura electrónica</span>
-                {showInvoiceFields ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                className="text-xs text-muted-foreground hover:text-foreground underline underline-offset-2">
+                {showInvoiceFields ? "Ocultar" : "Más datos"} (email, teléfono, dirección)
               </button>
-              <InvoiceFields open={showInvoiceFields} data={invoiceData} onChange={handleInvoiceField} />
+              {showInvoiceFields && (
+                <div className="space-y-3 pt-2 border-t border-border/40">
+                  <div>
+                    <label className="block text-xs font-medium text-muted-foreground mb-1">Correo electrónico</label>
+                    <input value={invoiceData.clientEmail} onChange={(e) => handleInvoiceField("clientEmail", e.target.value)}
+                      placeholder="email@cliente.com" className="w-full h-9 px-3 text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/50" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-muted-foreground mb-1">Teléfono</label>
+                    <input value={invoiceData.clientPhone} onChange={(e) => handleInvoiceField("clientPhone", e.target.value)}
+                      placeholder="Opcional" className="w-full h-9 px-3 text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/50" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-muted-foreground mb-1">Dirección</label>
+                    <input value={invoiceData.clientAddress} onChange={(e) => handleInvoiceField("clientAddress", e.target.value)}
+                      placeholder="Opcional" className="w-full h-9 px-3 text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/50" />
+                  </div>
+                </div>
+              )}
             </div>
-            <div className="grid grid-cols-2 gap-2">
+
+            <div className="grid grid-cols-2 gap-3">
               <button disabled={orderItems.length === 0 || savingDraft} onClick={handleSaveDraft}
-                className="flex items-center justify-center gap-1.5 py-2.5 rounded-lg border border-border text-sm font-medium hover:bg-muted transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
+                className="flex items-center justify-center gap-2 py-3 rounded-lg border-2 border-border text-sm font-semibold hover:bg-muted transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
                 {savingDraft ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Guardar
               </button>
               <button disabled={orderItems.length === 0} onClick={() => setPaymentModalOpen(true)}
-                className="flex items-center justify-center gap-1.5 py-2.5 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 active:scale-[0.98] transition-all disabled:opacity-40 disabled:cursor-not-allowed">
-                <CreditCard className="h-4 w-4" /> Pagar
+                className="flex items-center justify-center gap-2 py-3 rounded-lg bg-primary text-primary-foreground text-sm font-bold hover:bg-primary/90 active:scale-[0.98] transition-all disabled:opacity-40 disabled:cursor-not-allowed">
+                <CreditCard className="h-5 w-5" /> Pagar
               </button>
             </div>
           </div>

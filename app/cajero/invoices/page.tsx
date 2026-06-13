@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useCallback } from "react"
 import { useRouter } from "next/navigation"
-import { Search, FileText, ChevronLeft, ChevronRight, Loader2, Eye, FileDown, FileCode } from "lucide-react"
+import { Search, FileText, ChevronLeft, ChevronRight, Loader2, Eye, FileDown, FileCode, XCircle } from "lucide-react"
 import { toast } from "sonner"
 import { api, facturasApi, type Invoice, type ApiListResponse } from "@/lib/api"
 import { formatCOP } from "@/lib/format"
@@ -71,6 +71,18 @@ export default function InvoiceHistoryPage() {
       toast.success("PDF descargado")
     } catch { toast.error("No se pudo descargar el PDF") }
   }, [])
+
+  const handleCancelInvoice = useCallback(async (inv: InvoiceRow) => {
+    const reason = prompt(`Motivo para anular la factura ${inv.invoice_number}:`)
+    if (!reason || !reason.trim()) return
+    try {
+      await api.createCreditNote({ invoice_id: inv.id, reason: reason.trim(), total: inv.total })
+      toast.success(`Factura ${inv.invoice_number} anulada exitosamente`)
+      fetchInvoices(page)
+    } catch (e: any) {
+      toast.error(e.message || "Error al anular factura")
+    }
+  }, [page, fetchInvoices])
 
   const handleDownloadXml = useCallback(async (inv: InvoiceRow) => {
     if (!inv.cufe) return
@@ -193,6 +205,12 @@ export default function InvoiceHistoryPage() {
                                 <FileCode className="h-3.5 w-3.5" />
                               </button>
                             </>
+                          )}
+                          {inv.status !== "anulada" && (
+                            <button onClick={() => handleCancelInvoice(inv)} title="Anular factura"
+                              className="inline-flex items-center justify-center h-7 w-7 rounded-md bg-red-100 text-red-700 hover:bg-red-200">
+                              <XCircle className="h-3.5 w-3.5" />
+                            </button>
                           )}
                         </div>
                       </td>

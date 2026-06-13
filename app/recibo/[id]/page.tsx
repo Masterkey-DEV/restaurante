@@ -1,40 +1,30 @@
 "use client"
 
 import { useEffect, useState, useRef, useCallback } from "react"
-import { useParams, useSearchParams } from "next/navigation"
-import { Loader2, Printer, ArrowLeft, Settings2, FileDown, FileCode } from "lucide-react"
+import { useParams, useSearchParams, useRouter } from "next/navigation"
+import { Loader2, Printer, ArrowLeft, Settings2, FileDown, FileCode, XCircle } from "lucide-react"
 import Link from "next/link"
+import { toast } from "sonner"
 import { api, facturasApi, type Invoice } from "@/lib/api"
 import Receipt from "@/components/receipt"
 import type { ReceiptHandle } from "@/components/receipt"
 import { useThermalPrint } from "@/hooks/use-thermal-print"
+import type { Order } from "@/lib/types"
+
+interface InvoiceItem {
+  id?: string
+  product_id?: string
+  description?: string
+  quantity: number
+  unit_price: number
+  subtotal: number
+  iva_percentage?: number
+  iva_amount?: number
+}
 
 interface FullInvoice extends Invoice {
-  invoice_items?: {
-    id?: string
-    description?: string
-    quantity: number
-    unit_price: number
-    subtotal: number
-    iva_percentage?: number
-    iva_amount?: number
-  }[]
-  customer_name?: string
-  customer_document_type?: string
-  customer_document_number?: string
-  customer_email?: string
-  cufe?: string
+  invoice_items?: InvoiceItem[]
   qr_code?: string
-  iva_total?: number
-  impoconsumo_total?: number
-  impuesto_bolsas_total?: number
-  total_neto?: number
-  total_lineas?: number
-  track_id?: string
-  resolucion_dian?: string
-  fecha_resolucion?: string
-  rango_desde?: string
-  rango_hasta?: string
 }
 
 interface Payment {
@@ -49,32 +39,48 @@ function ReciboContent() {
   const autoPrint = searchParams.get("autoPrint") === "true"
   const [invoice, setInvoice] = useState<FullInvoice | null>(null)
   const [payments, setPayments] = useState<Payment[]>([])
-  const [config, setConfig] = useState<{ business_name?: string; nit?: string; address?: string; phone?: string; invoice_prefix?: string } | null>(null)
+  const [order, setOrder] = useState<{ table_number?: number | null } | null>(null)
+  const [config, setConfig] = useState<{ business_name: string; nit: string; address: string; phone: string; invoice_prefix: string } | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
   const [printed, setPrinted] = useState(false)
   const receiptRef = useRef<ReceiptHandle>(null)
   const { printInvoice } = useThermalPrint()
+  const router = useRouter()
 
   useEffect(() => {
     if (!id) return
     ;(api.getInvoice(id) as Promise<FullInvoice>)
       .then(async (inv) => {
-        setInvoice(inv)
         try {
-          const [pays, cfg] = await Promise.all([
+          const [pays, cfg, ord] = await Promise.all([
             api.getOrderPayments(inv.order_id),
             api.getConfig().catch(() => null),
+            api.getOrder(inv.order_id).catch(() => null) as Promise<Order | null>,
           ])
           setPayments(pays || [])
+          if (ord) {
+            setOrder({ table_number: ord.tables?.table_number })
+            if (ord.order_items && inv.invoice_items) {
+              for (const item of inv.invoice_items) {
+                if (!item.description) {
+                  const match = ord.order_items.find(
+                    (oi) => oi.unit_price === item.unit_price && oi.quantity === item.quantity
+                  )
+                  if (match) item.description = match.products.name
+                }
+              }
+            }
+          }
           if (cfg) setConfig({
-            business_name: cfg.business_name,
-            nit: cfg.nit,
-            address: cfg.address,
-            phone: cfg.phone,
-            invoice_prefix: cfg.invoice_prefix,
+            business_name: cfg.business_name || "Restaurante",
+            nit: cfg.nit || "",
+            address: cfg.address || "",
+            phone: cfg.phone || "",
+            invoice_prefix: cfg.invoice_prefix || "",
           })
         } catch { /* no payments */ }
+        setInvoice(inv)
       })
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false))
@@ -89,6 +95,19 @@ function ReciboContent() {
       return () => clearTimeout(timer)
     }
   }, [autoPrint, loading, invoice, printed])
+
+  const handleCancelInvoice = useCallback(async () => {
+    if (!invoice) return
+    const reason = prompt(`Motivo para anular la factura ${invoice.invoice_number}:`)
+    if (!reason || !reason.trim()) return
+    try {
+      await api.createCreditNote({ invoice_id: invoice.id, reason: reason.trim(), total: invoice.total })
+      toast.success(`Factura ${invoice.invoice_number} anulada`)
+      router.refresh()
+    } catch (e: any) {
+      toast.error(e.message || "Error al anular factura")
+    }
+  }, [invoice, router])
 
   const handlePrint = useCallback(async () => {
     if (!invoice) return
@@ -161,6 +180,13 @@ function ReciboContent() {
               </button>
             </>
           )}
+          {invoice.status !== "anulada" && (
+            <button onClick={handleCancelInvoice}
+              className="flex items-center gap-1.5 px-4 py-2 bg-red-100 text-red-700 rounded-lg text-sm font-semibold hover:bg-red-200 transition-colors">
+              <XCircle className="h-4 w-4" />
+              Anular
+            </button>
+          )}
           <button onClick={handlePrint}
             className="flex items-center gap-1.5 px-4 py-2 bg-primary text-primary-foreground rounded-lg text-sm font-semibold hover:bg-primary/90 transition-colors">
             <Printer className="h-4 w-4" />
@@ -171,6 +197,7 @@ function ReciboContent() {
       <Receipt
         ref={receiptRef}
         invoice={invoice}
+        order={order || undefined}
         payments={payments}
         change={change}
         config={config || undefined}
