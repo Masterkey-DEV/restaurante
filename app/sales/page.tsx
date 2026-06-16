@@ -446,7 +446,7 @@ function SalesContent() {
                 <span className="tabular-nums">{formatCOP(subtotal)}</span>
               </div>
               <div className="flex justify-between text-muted-foreground">
-                <span>IVA (8%)</span>
+                <span>IVA ({Math.round(IVA_RATE * 100)}%)</span>
                 <span className="tabular-nums">{formatCOP(iva)}</span>
               </div>
               <div className="flex justify-between font-bold text-base pt-1 border-t border-border">

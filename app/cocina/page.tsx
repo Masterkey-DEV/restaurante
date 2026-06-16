@@ -24,10 +24,13 @@ export default function CocinaPage() {
       try {
         setRealtimeStatus("connecting")
         const { createClient } = await import("@insforge/sdk")
+        const accessToken = typeof window !== "undefined" ? localStorage.getItem("accessToken") : null
+        if (!accessToken) return
         const insforge = createClient({
           baseUrl: process.env.NEXT_PUBLIC_API_URL?.replace("/api", "") || "https://n89dh6y6.us-east.insforge.app",
           anonKey: process.env.NEXT_PUBLIC_INSFORGE_ANON_KEY || "",
         })
+        ;(insforge as any).getHttpClient().setAuthToken(accessToken)
         await insforge.realtime.connect()
         if (!mounted) return
         setRealtimeStatus("connected")

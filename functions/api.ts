@@ -6,22 +6,53 @@ import { createClient } from 'npm:@insforge/sdk@latest';
 const BASE_URL = Deno.env.get('INSFORGE_BASE_URL') || 'https://n89dh6y6.us-east.insforge.app';
 const ANON_KEY = Deno.env.get('ANON_KEY') || '';
 const API_KEY = Deno.env.get('API_KEY') || '';
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-};
+const ALLOWED_ORIGINS = (Deno.env.get('ALLOWED_ORIGINS') || 'https://n89dh6y6.insforge.site,http://localhost:3000').split(',').map(s => s.trim());
 
 const FACTURAS_API_URL = Deno.env.get('FACTURAS_API_URL') || '';
 const DIAN_ENABLED = FACTURAS_API_URL.length > 0;
+
+const ACTIVE_ORDER_STATUSES = ['PAGADO', 'EN_COLA_COCINA', 'EN_PREPARACION', 'LISTO', 'ENTREGADO', 'FINALIZADO'];
 
 type UserRole = 'gerente' | 'cajero' | 'cocinero';
 type AuthUser = { id: string; email: string; role: UserRole };
 
 // ============================================================
+// Rate Limiter (in-memory, best-effort for serverless)
+// ============================================================
+const loginAttempts = new Map<string, { count: number; resetAt: number }>();
+const MAX_LOGIN_ATTEMPTS = 5;
+const LOGIN_WINDOW_MS = 60_000; // 1 minute
+
+function checkLoginRateLimit(ip: string): Response | null {
+  const now = Date.now();
+  const entry = loginAttempts.get(ip);
+
+  if (entry && now < entry.resetAt && entry.count >= MAX_LOGIN_ATTEMPTS) {
+    const waitSec = Math.ceil((entry.resetAt - now) / 1000);
+    return error(`Demasiados intentos. Intente de nuevo en ${waitSec} segundos.`, 429);
+  }
+
+  if (!entry || now >= entry.resetAt) {
+    loginAttempts.set(ip, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
+  } else {
+    entry.count++;
+  }
+  return null;
+}
+
+function corsHeaders(origin?: string | null): Record<string, string> {
+  const allowed = origin && ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0];
+  return {
+    'Access-Control-Allow-Origin': allowed,
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+  };
+}
+
+// ============================================================
 // Helpers
 // ============================================================
-const json = (data: unknown, status = 200) => {
+const json = (data: unknown, status = 200, origin?: string | null) => {
   let body: string;
   try {
     body = data !== undefined ? JSON.stringify(data) : 'null';
@@ -30,10 +61,10 @@ const json = (data: unknown, status = 200) => {
     body = JSON.stringify({ error: 'Error al serializar respuesta' });
     status = 500;
   }
-  return new Response(body, { status, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } });
+  return new Response(body, { status, headers: { ...corsHeaders(origin), 'Content-Type': 'application/json', 'Cache-Control': 'no-store, no-cache, must-revalidate' } });
 };
 
-const error = (message: string, status = 400) => json({ error: message }, status);
+const error = (message: string, status = 400, origin?: string | null) => json({ error: message }, status, origin);
 
 function getToken(req: Request): string | null {
   const auth = req.headers.get('Authorization');
@@ -216,36 +247,74 @@ async function autoCreateInvoice(db: any, orderId: string, userId: string, custo
   const { data: invoice } = await db.from('invoices').insert([invoiceData]).select().single();
   if (!invoice) return;
 
-  for (const item of items) {
+  const invoiceItems = items.map((item: any) => {
     const amt = Number(item.unit_price) * item.quantity;
-    await db.from('invoice_items').insert([{
+    return {
       invoice_id: invoice.id, product_id: item.product_id,
       quantity: item.quantity, unit_price: Number(item.unit_price),
       iva_percentage: 19, iva_amount: amt * 0.19, subtotal: amt,
-    }]);
-  }
+    };
+  });
+  await db.from('invoice_items').insert(invoiceItems);
 }
 
 async function deductStockForOrder(db: any, orderId: string, userId: string): Promise<void> {
   const { data: items } = await db.from('order_items').select('product_id, quantity').eq('order_id', orderId);
   if (!items) return;
+
+  const movements: any[] = [];
+  const lowStockAlerts: any[] = [];
+
   for (const item of items) {
-    const inv = await db.from('inventory').select('id, stock_current').eq('product_id', item.product_id).maybeSingle();
-    if (!inv.data) continue;
-    const before = Number(inv.data.stock_current);
-    const after = Math.max(0, before - item.quantity);
-    await db.from('inventory').update({ stock_current: after }).eq('id', inv.data.id);
-    await db.from('inventory_movements').insert([{
-      inventory_id: inv.data.id, product_id: item.product_id,
-      type: 'venta', quantity: item.quantity, stock_before: before, stock_after: after,
-      user_id: userId, observation: `Venta orden #${orderId.slice(0, 8)}`,
-    }]);
-    if (after <= (await db.from('inventory').select('stock_minimum').eq('id', inv.data.id).single()).data?.stock_minimum) {
-      await db.from('notifications').insert([{
-        type: 'STOCK_BAJO', message: `Stock bajo para producto`,
-        reference_id: item.product_id, reference_type: 'product',
-      }]);
+    const { data, error: rpcErr } = await db.rpc('fn_deduct_stock', {
+      p_product_id: item.product_id,
+      p_quantity: item.quantity,
+    }) as any;
+
+    if (rpcErr) {
+      console.error(`[deductStock] RPC error for product ${item.product_id}:`, rpcErr);
+      continue;
     }
+
+    if (!data || data.length === 0) continue;
+    const [row] = data;
+
+    if (!row.success) {
+      console.error(`[deductStock] Stock insuficiente para producto ${item.product_id}: tiene ${row.stock_before}, necesita ${item.quantity}`);
+      continue;
+    }
+
+    // Record the movement
+    movements.push({
+      inventory_id: row.inventory_id || null,
+      product_id: item.product_id,
+      type: 'venta',
+      quantity: item.quantity,
+      stock_before: Number(row.stock_before),
+      stock_after: Number(row.stock_after),
+      user_id: userId,
+      observation: `Venta orden #${orderId.slice(0, 8)}`,
+    });
+
+    // Check low stock
+    if (Number(row.stock_after) <= Number(row.min_stock || 0)) {
+      lowStockAlerts.push({
+        type: 'STOCK_BAJO',
+        message: `Stock bajo para producto`,
+        reference_id: item.product_id,
+        reference_type: 'product',
+      });
+    }
+  }
+
+  // Batch insert movements
+  if (movements.length > 0) {
+    await db.from('inventory_movements').insert(movements);
+  }
+
+  // Batch insert notifications
+  if (lowStockAlerts.length > 0) {
+    await db.from('notifications').insert(lowStockAlerts);
   }
 }
 
@@ -304,7 +373,7 @@ function paginate(page = 1, pageSize = 20) {
 // ROUTER
 // ============================================================
 export default async function (req: Request): Promise<Response> {
-  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS_HEADERS });
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: corsHeaders(req.headers.get('origin')) });
 
   const { path, method } = getRoute(req);
   const resource = path[0];
@@ -361,6 +430,7 @@ export default async function (req: Request): Promise<Response> {
       case 'dashboard': return handleDashboard(req, method, path.slice(1));
       // ---- ANALYTICS ----
       case 'analytics': return handleAnalytics(req, method, path.slice(1));
+      case 'maintenance': return handleMaintenance(req, method, path.slice(1));
       default: return error('Ruta no encontrada', 404);
     }
   } catch (e: any) {
@@ -374,6 +444,10 @@ export default async function (req: Request): Promise<Response> {
 // ============================================================
 async function handleAuth(req: Request, method: string, path: string[]): Promise<Response> {
   if (method === 'POST' && path[0] === 'login') {
+    const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
+    const rateLimit = checkLoginRateLimit(ip);
+    if (rateLimit) return rateLimit;
+
     const { email, password } = await req.json();
     const client = createClient({ baseUrl: BASE_URL, anonKey: ANON_KEY });
     const { data, error: err } = await client.auth.signInWithPassword({ email, password });
@@ -440,7 +514,8 @@ async function handleCategories(req: Request, method: string, path: string[]): P
     const r = requireRole(user, ['gerente']);
     if (r) return r;
     const body = await req.json();
-    const { data } = await db.from('categories').insert([{ name: body.name, description: body.description }]).select();
+    if (!body.name || !String(body.name).trim()) return error('El nombre es requerido', 400);
+    const { data } = await db.from('categories').insert([{ name: body.name.trim(), description: body.description }]).select();
     return json(data?.[0], 201);
   }
 
@@ -493,7 +568,9 @@ async function handleProducts(req: Request, method: string, path: string[]): Pro
     const r = requireRole(user, ['gerente']);
     if (r) return r;
     const body = await req.json();
-    const { data } = await db.from('products').insert([body]).select();
+    if (!body.name || !String(body.name).trim()) return error('El nombre del producto es requerido', 400);
+    if (body.price === undefined || Number(body.price) < 0) return error('El precio debe ser un número positivo', 400);
+    const { data } = await db.from('products').insert([{ ...body, name: body.name.trim() }]).select();
     return json(data?.[0], 201);
   }
 
@@ -655,7 +732,8 @@ async function handleTables(req: Request, method: string, path: string[]): Promi
     const r = requireRole(user, ['gerente']);
     if (r) return r;
     const body = await req.json();
-    const { data } = await db.from('tables').insert([body]).select();
+    if (body.table_number === undefined || Number(body.table_number) <= 0) return error('El número de mesa es requerido y debe ser mayor a 0', 400);
+    const { data } = await db.from('tables').insert([{ table_number: Number(body.table_number), capacity: body.capacity || 4 }]).select();
     return json(data?.[0], 201);
   }
 
@@ -720,6 +798,69 @@ async function handleTables(req: Request, method: string, path: string[]): Promi
 // ============================================================
 // CASH REGISTER HANDLER
 // ============================================================
+async function recalcAndUpdateRegister(db: any, registerId: string) {
+  // Try the atomic SECURITY DEFINER PG function first
+  try {
+    const { data, error: rpcErr } = await db.rpc('fn_recalc_register_totals', { p_register_id: registerId }) as any;
+    if (!rpcErr && data && data.length > 0) {
+      const [row] = data;
+      const ts = Number(row.total_sales || 0);
+      const mi = Number(row.total_manual_income || 0);
+      const me = Number(row.total_manual_expenses || 0);
+      const ec = Number(row.expected_cash || 0);
+      console.log(`[recalcRegister] RPC OK | reg=${registerId} | sales=${ts} inc=${mi} exp=${me} expected=${ec}`);
+      return {
+        totalSales: ts,
+        manualIncome: mi,
+        manualExpenses: me,
+        expected: ec,
+      };
+    }
+    if (rpcErr) console.error('[recalcRegister] RPC returned error:', rpcErr);
+    if (!data || data.length === 0) console.warn('[recalcRegister] RPC returned empty data, falling back');
+  } catch (e: any) {
+    console.error('[recalcRegister] RPC call failed, falling back:', e?.message || e);
+  }
+
+  // Fallback: inline recalculation
+  console.log('[recalcRegister] Using fallback inline recalculation for reg=', registerId);
+  const { data: regRow } = await db.from('cash_registers').select('initial_amount, opened_at, closed_at').eq('id', registerId).single();
+  if (!regRow) {
+    console.warn('[recalcRegister] No register row found for id=', registerId);
+    return { totalSales: 0, manualIncome: 0, manualExpenses: 0, expected: 0 };
+  }
+
+  const { data: orders, error: ordErr, count: ordersCount } = await db.from('orders')
+    .select('total, created_at', { count: 'exact' }).gte('created_at', regRow.opened_at).in('status', ACTIVE_ORDER_STATUSES);
+  if (ordErr) console.error('[recalcRegister] orders query error:', ordErr);
+  console.log(`[recalcRegister] Fallback orders query: count=${ordersCount}, rows=${orders?.length || 0}`);
+
+  let st = 0;
+  for (const o of orders || []) {
+    if (!regRow.closed_at || o.created_at <= regRow.closed_at) st += Number(o.total || 0);
+  }
+
+  const { data: movements, error: movErr, count: movCount } = await db.from('cash_register_movements')
+    .select('type, amount', { count: 'exact' }).eq('cash_register_id', registerId);
+  if (movErr) console.error('[recalcRegister] movements query error:', movErr);
+  console.log(`[recalcRegister] Fallback movements query: count=${movCount}, rows=${movements?.length || 0}`);
+
+  let inc = 0, exp = 0;
+  for (const m of movements || []) {
+    if (m.type === 'ingreso_manual') inc += Number(m.amount || 0);
+    else if (m.type === 'egreso_manual') exp += Number(m.amount || 0);
+  }
+
+  const expct = Number(regRow.initial_amount || 0) + st + inc - exp;
+  const { error: updErr } = await db.from('cash_registers').update({
+    total_sales: st, total_manual_income: inc, total_manual_expenses: exp, expected_cash: expct,
+  }).eq('id', registerId);
+  if (updErr) console.error('[recalcRegister] update error:', updErr);
+  console.log(`[recalcRegister] Fallback result | reg=${registerId} | sales=${st} inc=${inc} exp=${exp} expected=${expct} | formula: ${regRow.initial_amount}+${st}+${inc}-${exp}=${expct}`);
+
+  return { totalSales: st, manualIncome: inc, manualExpenses: exp, expected: expct };
+}
+
 async function handleCashRegister(req: Request, method: string, path: string[]): Promise<Response> {
   const auth = await authenticate(req);
   if (auth instanceof Response) return auth;
@@ -743,11 +884,10 @@ async function handleCashRegister(req: Request, method: string, path: string[]):
       .order('created_at', { ascending: false })
       .limit(50);
 
-    const countedStatuses = ['PAGADO', 'EN_COLA_COCINA', 'EN_PREPARACION', 'LISTO', 'ENTREGADO', 'FINALIZADO'];
     let salesCalc = 0;
     const ordersDetail: any[] = [];
     for (const o of orders || []) {
-      const counted = countedStatuses.includes(o.status);
+      const counted = ACTIVE_ORDER_STATUSES.includes(o.status);
       if (counted) salesCalc += Number(o.total || 0);
       ordersDetail.push({
         id: o.id, total: Number(o.total), status: o.status,
@@ -781,46 +921,24 @@ async function handleCashRegister(req: Request, method: string, path: string[]):
   }
 
   if (method === 'GET' && path[0] === 'current') {
-    const { data: current } = await db.from('cash_registers').select('*').eq('status', 'abierta').maybeSingle();
-    if (!current) return json(null);
+    const { data: cur } = await db.from('cash_registers').select('*').eq('status', 'abierta').maybeSingle();
+    if (!cur) return json(null);
 
-    // Recalculate totals directly rather than relying on the PG function alone
-    const openedAt = current.opened_at;
-    const closedAt = current.closed_at;
+    const totals = await recalcAndUpdateRegister(db, cur.id);
+    console.log(`[GET /cash-register/current] reg=${cur.id} | initial=${cur.initial_amount} | sales=${totals.totalSales} | income=${totals.manualIncome} | expenses=${totals.manualExpenses} | expected=${totals.expected}`);
 
-    const { data: orders } = await db.from('orders')
-      .select('total')
-      .gte('created_at', openedAt)
-      .in('status', ['PAGADO', 'EN_COLA_COCINA', 'EN_PREPARACION', 'LISTO', 'ENTREGADO', 'FINALIZADO']);
-
-    let totalSales = 0;
-    if (orders) {
-      for (const o of orders) {
-        if (!closedAt || o.created_at <= closedAt) {
-          totalSales += Number(o.total || 0);
-        }
-      }
-    }
-
-    const { data: movements } = await db.from('cash_register_movements')
-      .select('type, amount')
-      .eq('cash_register_id', current.id);
-
-    let manualIncome = 0;
-    let manualExpenses = 0;
-    for (const m of movements || []) {
-      if (m.type === 'ingreso_manual') manualIncome += Number(m.amount || 0);
-      else if (m.type === 'egreso_manual') manualExpenses += Number(m.amount || 0);
-    }
-
-    await db.from('cash_registers').update({
-      total_sales: totalSales,
-      total_manual_income: manualIncome,
-      total_manual_expenses: manualExpenses,
-    }).eq('id', current.id);
-
-    const { data } = await db.from('cash_registers').select('*').eq('id', current.id).single();
-    return json(data);
+    return json({
+      id: cur.id, user_id: cur.user_id,
+      initial_amount: Number(cur.initial_amount || 0),
+      total_sales: totals.totalSales,
+      total_manual_expenses: totals.manualExpenses,
+      total_manual_income: totals.manualIncome,
+      expected_cash: totals.expected,
+      counted_cash: cur.counted_cash != null ? Number(cur.counted_cash) : null,
+      difference: cur.difference != null ? Number(cur.difference) : null,
+      status: cur.status, opened_at: cur.opened_at,
+      closed_at: cur.closed_at || null, observations: cur.observations || null,
+    });
   }
 
   if (method === 'GET' && path[0] === 'history') {
@@ -832,38 +950,75 @@ async function handleCashRegister(req: Request, method: string, path: string[]):
     const { data } = await q;
     if (!data) return json([]);
 
-    // Recalculate totals for any open register to ensure freshness
+    // Recalculate totals for any open register to ensure freshness (all 4 fields)
     for (const r of data) {
       if (r.status !== 'abierta') continue;
-
-      const { data: orders } = await db.from('orders')
-        .select('total')
-        .gte('created_at', r.opened_at)
-        .in('status', ['PAGADO', 'EN_COLA_COCINA', 'EN_PREPARACION', 'LISTO', 'ENTREGADO', 'FINALIZADO']);
-
-      let sales = 0;
-      for (const o of orders || []) sales += Number(o.total || 0);
-
-      const { data: moves } = await db.from('cash_register_movements')
-        .select('type, amount')
-        .eq('cash_register_id', r.id);
-
-      let income = 0, expenses = 0;
-      for (const m of moves || []) {
-        if (m.type === 'ingreso_manual') income += Number(m.amount || 0);
-        else if (m.type === 'egreso_manual') expenses += Number(m.amount || 0);
-      }
-
-      await db.from('cash_registers').update({
-        total_sales: sales, total_manual_income: income, total_manual_expenses: expenses,
-      }).eq('id', r.id);
-
-      r.total_sales = sales;
-      r.total_manual_income = income;
-      r.total_manual_expenses = expenses;
+      const totals = await recalcAndUpdateRegister(db, r.id);
+      r.total_sales = totals.totalSales;
+      r.total_manual_income = totals.manualIncome;
+      r.total_manual_expenses = totals.manualExpenses;
+      r.expected_cash = totals.expected;
+    }
     }
 
     return json(data);
+  }
+
+  if (method === 'GET' && path[0] && path[1] === 'detail') {
+    const registerId = path[0];
+    const { data: reg } = await db.from('cash_registers').select('*').eq('id', registerId).single();
+    if (!reg) return json(null);
+
+    const openedAt = reg.opened_at;
+    const closedAt = reg.closed_at;
+
+    const { data: orders } = await db.from('orders')
+      .select('id, total, created_at')
+      .gte('created_at', openedAt)
+      .in('status', ACTIVE_ORDER_STATUSES)
+      .order('created_at', { ascending: false });
+
+    let totalSales = 0;
+    const orderList: any[] = [];
+    for (const o of orders || []) {
+      if (!closedAt || o.created_at <= closedAt) {
+        totalSales += Number(o.total || 0);
+        orderList.push({
+          id: o.id,
+          total: Number(o.total || 0),
+          created_at: o.created_at,
+        });
+      }
+    }
+
+    const { data: movements } = await db.from('cash_register_movements')
+      .select('id, type, amount, description, created_at')
+      .eq('cash_register_id', registerId)
+      .order('created_at', { ascending: false });
+
+    let manualIncome = 0, manualExpenses = 0;
+    const movementList: any[] = [];
+    for (const m of movements || []) {
+      if (m.type === 'ingreso_manual') manualIncome += Number(m.amount || 0);
+      else manualExpenses += Number(m.amount || 0);
+      movementList.push({
+        id: m.id,
+        type: m.type,
+        amount: Number(m.amount || 0),
+        description: m.description || '',
+        created_at: m.created_at,
+      });
+    }
+
+    if (reg.status === 'abierta') {
+      await db.from('cash_registers').update({
+        total_sales: totalSales,
+        total_manual_income: manualIncome,
+        total_manual_expenses: manualExpenses,
+      }).eq('id', registerId);
+    }
+
+    return json({ ...reg, orders: orderList, movements: movementList });
   }
 
   if (method === 'POST' && path[0] === 'open') {
@@ -885,41 +1040,15 @@ async function handleCashRegister(req: Request, method: string, path: string[]):
     if (!register.data || register.data.status === 'cerrada') return error('Caja no encontrada o ya cerrada', 400);
 
     const reg = register.data;
-    const openedAt = reg.opened_at;
-    const closedAt = reg.closed_at;
-
-    // Calculate total_sales directly
-    const { data: orders } = await db.from('orders')
-      .select('total, created_at')
-      .gte('created_at', openedAt)
-      .in('status', ['PAGADO', 'EN_COLA_COCINA', 'EN_PREPARACION', 'LISTO', 'ENTREGADO', 'FINALIZADO']);
-
-    let totalSales = 0;
-    for (const o of orders || []) {
-      if (!closedAt || o.created_at <= closedAt) {
-        totalSales += Number(o.total || 0);
-      }
-    }
-
-    // Calculate manual income/expenses
-    const { data: movements } = await db.from('cash_register_movements')
-      .select('type, amount')
-      .eq('cash_register_id', path[1]);
-
-    let manualIncome = 0, manualExpenses = 0;
-    for (const m of movements || []) {
-      if (m.type === 'ingreso_manual') manualIncome += Number(m.amount || 0);
-      else if (m.type === 'egreso_manual') manualExpenses += Number(m.amount || 0);
-    }
-
-    const expected = Number(reg.initial_amount) + totalSales + manualIncome - manualExpenses;
+    const totals = await recalcAndUpdateRegister(db, path[1]);
+    const expected = totals.expected;
     const diff = Number(counted_cash) - expected;
 
     const { data } = await db.from('cash_registers').update({
       closed_at: new Date().toISOString(),
-      total_sales: totalSales,
-      total_manual_income: manualIncome,
-      total_manual_expenses: manualExpenses,
+      total_sales: totals.totalSales,
+      total_manual_income: totals.manualIncome,
+      total_manual_expenses: totals.manualExpenses,
       counted_cash,
       expected_cash: expected,
       difference: diff,
@@ -940,17 +1069,7 @@ async function handleCashRegister(req: Request, method: string, path: string[]):
     }
     const { data } = await db.from('cash_register_movements').insert([{ ...body, user_id: user.id, cash_register_id: registerId }]).select();
     if (registerId) {
-      // Recalculate register totals inline
-      const { data: moves } = await db.from('cash_register_movements')
-        .select('type, amount').eq('cash_register_id', registerId);
-      let income = 0, expenses = 0;
-      for (const m of moves || []) {
-        if (m.type === 'ingreso_manual') income += Number(m.amount || 0);
-        else if (m.type === 'egreso_manual') expenses += Number(m.amount || 0);
-      }
-      await db.from('cash_registers').update({
-        total_manual_income: income, total_manual_expenses: expenses,
-      }).eq('id', registerId);
+      await recalcAndUpdateRegister(db, registerId);
     }
     return json(data?.[0], 201);
   }
@@ -966,24 +1085,11 @@ async function handleCashRegister(req: Request, method: string, path: string[]):
 
     const closedIds: string[] = [];
     for (const s of stale || []) {
-      const { data: orders } = await db.from('orders')
-        .select('total')
-        .gte('created_at', s.opened_at)
-        .in('status', ['PAGADO', 'EN_COLA_COCINA', 'EN_PREPARACION', 'LISTO', 'ENTREGADO', 'FINALIZADO']);
-      const sales = (orders || []).reduce((a: number, o: any) => a + Number(o.total || 0), 0);
-
-      const { data: moves } = await db.from('cash_register_movements')
-        .select('type, amount').eq('cash_register_id', s.id);
-      let income = 0, expenses = 0;
-      for (const m of moves || []) {
-        if (m.type === 'ingreso_manual') income += Number(m.amount || 0);
-        else if (m.type === 'egreso_manual') expenses += Number(m.amount || 0);
-      }
-
-      const expected = Number(s.initial_amount) + sales + income - expenses;
+      const totals = await recalcAndUpdateRegister(db, s.id);
+      const expected = totals.expected;
       await db.from('cash_registers').update({
         closed_at: new Date().toISOString(),
-        total_sales: sales, total_manual_income: income, total_manual_expenses: expenses,
+        total_sales: totals.totalSales, total_manual_income: totals.manualIncome, total_manual_expenses: totals.manualExpenses,
         counted_cash: 0, expected_cash: expected, difference: -expected,
         status: 'cerrada', auto_closed: true,
         observations: '[CIERRE AUTOMATICO]',
@@ -1094,7 +1200,7 @@ async function handleOrders(req: Request, method: string, path: string[]): Promi
     if (!cashRegister) return error('No hay caja abierta', 400);
 
     const itemMap = new Map(order.order_items.map((i: any) => [i.id, i]));
-    const results: any[] = [];
+    const allPayments: any[] = [];
 
     for (const group of groups) {
       const { label, item_ids, payments } = group;
@@ -1116,14 +1222,17 @@ async function handleOrders(req: Request, method: string, path: string[]): Promi
       }
 
       for (const pmt of payments) {
-        const { data: payment } = await db.from('payments').insert([{
+        allPayments.push({
           order_id, type: pmt.type, amount: Number(pmt.amount),
           reference: pmt.reference || `split:${label}`,
           user_id: user.id,
-        }]).select().single();
-        if (payment) results.push(payment);
+        });
       }
     }
+
+    // Bulk insert all split payments atomically
+    const { data: insertedPayments } = await db.from('payments').insert(allPayments).select();
+    const results = insertedPayments || [];
 
     // Only transition to kitchen if FULLY paid (not partial)
     const totalPaidSplit = groups.reduce((s: number, g: any) =>
@@ -1153,12 +1262,16 @@ async function handleOrders(req: Request, method: string, path: string[]): Promi
     const { items, table_ids, ...orderData } = body;
     if (!items?.length) return error('El pedido debe tener al menos un item', 400);
 
-    // Validate stock for inventory-tracked products
+    // Validate stock for inventory-tracked products (batch query)
+    const productIds = items.map((i: any) => i.product_id);
+    const { data: inventoryRows } = await db.from('inventory').select('product_id, stock_current').in('product_id', productIds);
+    const stockMap = new Map<string, number>();
+    for (const inv of inventoryRows || []) stockMap.set(inv.product_id, Number(inv.stock_current || 0));
     for (const item of items) {
-      const inv = await db.from('inventory').select('stock_current').eq('product_id', item.product_id).maybeSingle();
-      if (inv.data && Number(inv.data.stock_current) < item.quantity) {
-        const prod = await db.from('products').select('name').eq('id', item.product_id).single();
-        return error(`Stock insuficiente para ${prod.data?.name || 'producto'}`, 400);
+      const stock = stockMap.get(item.product_id);
+      if (stock !== undefined && stock < item.quantity) {
+        const productName = item.product_id; // fallback
+        return error(`Stock insuficiente: disponible ${stock}, necesita ${item.quantity}`, 400);
       }
     }
 
@@ -1169,14 +1282,16 @@ async function handleOrders(req: Request, method: string, path: string[]): Promi
     const orderItems = items.map((i: any) => ({ order_id: order.id, product_id: i.product_id, quantity: i.quantity, unit_price: i.unit_price, discount: i.discount || 0, notes: i.notes }));
     await db.from('order_items').insert(orderItems);
 
-    // Calculate totals using each product's iva_percentage
+    // Calculate totals using each product's iva_percentage (batch query)
     const subtotal = orderItems.reduce((s: number, i: any) => s + (i.quantity * i.unit_price - i.discount), 0);
     const iva = await (async () => {
+      const { data: products } = await db.from('products').select('id, iva_percentage').in('id', orderItems.map((i: any) => i.product_id));
+      const ivaMap = new Map<string, number>();
+      for (const p of products || []) ivaMap.set(p.id, Number(p.iva_percentage || 0));
       let totalIva = 0;
       for (const i of orderItems) {
         const itemSub = i.quantity * i.unit_price - i.discount;
-        const { data: prod } = await db.from('products').select('iva_percentage').eq('id', i.product_id).single();
-        totalIva += itemSub * (Number(prod?.iva_percentage || 0) / 100);
+        totalIva += itemSub * ((ivaMap.get(i.product_id) || 0) / 100);
       }
       return totalIva;
     })();
@@ -1212,12 +1327,15 @@ async function handleOrders(req: Request, method: string, path: string[]): Promi
       return error('El pedido no está activo', 400);
     }
 
-    // Validate stock
+    // Validate stock (batch query)
+    const productIds = items.map((i: any) => i.product_id);
+    const { data: inventoryRows } = await db.from('inventory').select('product_id, stock_current').in('product_id', productIds);
+    const stockMap = new Map<string, number>();
+    for (const inv of inventoryRows || []) stockMap.set(inv.product_id, Number(inv.stock_current || 0));
     for (const item of items) {
-      const inv = await db.from('inventory').select('stock_current').eq('product_id', item.product_id).maybeSingle();
-      if (inv.data && Number(inv.data.stock_current) < item.quantity) {
-        const prod = await db.from('products').select('name').eq('id', item.product_id).single();
-        return error(`Stock insuficiente para ${prod.data?.name || 'producto'}`, 400);
+      const stock = stockMap.get(item.product_id);
+      if (stock !== undefined && stock < item.quantity) {
+        return error(`Stock insuficiente: disponible ${stock}, necesita ${item.quantity}`, 400);
       }
     }
 
@@ -1227,14 +1345,16 @@ async function handleOrders(req: Request, method: string, path: string[]): Promi
     }));
     await db.from('order_items').insert(orderItems);
 
-    // Recalculate totals using each product's iva_percentage
+    // Recalculate totals using each product's iva_percentage (batch query)
     const allItems = await db.from('order_items').select('quantity, unit_price, discount, product_id').eq('order_id', order.id);
     const subtotal = allItems.data?.reduce((s: number, i: any) => s + (i.quantity * i.unit_price - i.discount), 0) || 0;
+    const { data: products } = await db.from('products').select('id, iva_percentage').in('id', (allItems.data || []).map((i: any) => i.product_id));
+    const ivaMap = new Map<string, number>();
+    for (const p of products || []) ivaMap.set(p.id, Number(p.iva_percentage || 0));
     let iva = 0;
     for (const item of allItems.data || []) {
       const itemSub = item.quantity * item.unit_price - item.discount;
-      const { data: prod } = await db.from('products').select('iva_percentage').eq('id', item.product_id).single();
-      iva += itemSub * (Number(prod?.iva_percentage || 0) / 100);
+      iva += itemSub * ((ivaMap.get(item.product_id) || 0) / 100);
     }
     const total = subtotal + iva;
     await db.from('orders').update({ subtotal, iva, total }).eq('id', order.id);
@@ -1275,13 +1395,13 @@ async function handleKitchen(req: Request, method: string, path: string[]): Prom
   const db = client.database;
 
   if (method === 'GET' && path[0] === 'queue') {
-    const { data } = await db.from('orders').select('*, tables(table_number), order_tables(*, tables(table_number)), order_items(*, products(name))')
+    const { data } = await db.from('orders').select('id, status, notes, created_at, table_id, total, tables(table_number), order_tables(table_id, tables(table_number)), order_items(id, product_id, quantity, notes, status, products(name))')
       .in('status', ['EN_COLA_COCINA', 'EN_PREPARACION']).order('created_at');
     return json(data);
   }
 
   if (method === 'GET' && path[0] === 'ready') {
-    const { data } = await db.from('orders').select('*, tables(table_number), order_tables(*, tables(table_number)), order_items(*, products(name))')
+    const { data } = await db.from('orders').select('id, status, notes, created_at, table_id, total, tables(table_number), order_tables(table_id, tables(table_number)), order_items(id, product_id, quantity, notes, status, products(name))')
       .eq('status', 'LISTO').order('updated_at', { ascending: false });
     return json(data);
   }
@@ -1301,6 +1421,17 @@ async function handleKitchen(req: Request, method: string, path: string[]): Prom
   if ((method === 'PATCH' || method === 'POST') && path[0] === 'mark-ready' && path[1]) {
     const r = requireRole(user, ['cocinero', 'gerente']);
     if (r) return r;
+
+    // Verify all order items are ready before marking the order as ready
+    const { data: orderItems } = await db.from('order_items').select('id, status').eq('order_id', path[1]);
+    const itemsWithStatus = (orderItems || []).filter((i: any) => i.status !== null && i.status !== undefined);
+    if (itemsWithStatus.length > 0) {
+      const notReady = itemsWithStatus.filter((i: any) => i.status !== 'listo');
+      if (notReady.length > 0) {
+        return error(`${notReady.length} ítem(s) aún no están listos. Marque todos los ítems como listos primero.`, 400);
+      }
+    }
+
     const { data, error: updateErr } = await db.from('orders').update({ status: 'LISTO' }).eq('id', path[1]).in('status', ['EN_PREPARACION', 'EN_COLA_COCINA']).select();
     if (updateErr || !data?.length) {
       const check = await db.from('orders').select('id, status').eq('id', path[1]).maybeSingle();
@@ -1409,15 +1540,23 @@ async function handlePayments(req: Request, method: string, path: string[]): Pro
       await autoCreateInvoice(db, order_id, user.id, customerData, dian_result);
     }
 
-    // Update cash register totals in realtime
-    const { data: reg } = await db.from('cash_registers').select('id, opened_at').eq('status', 'abierta').maybeSingle();
-    if (reg) {
-      const { data: paid } = await db.from('orders')
-        .select('total')
-        .gte('created_at', reg.opened_at)
-        .in('status', ['PAGADO', 'EN_COLA_COCINA', 'EN_PREPARACION', 'LISTO', 'ENTREGADO', 'FINALIZADO']);
-      const sales = (paid || []).reduce((s: number, o: any) => s + Number(o.total || 0), 0);
-      await db.from('cash_registers').update({ total_sales: sales }).eq('id', reg.id);
+    // Force register update: trigger handles the atomic increment on DB,
+    // recalcAndUpdateRegister does full reconciliation as safety net
+    console.log('[Payments-mixed] Processing payment, attempting register update...')
+    let recalcOk = false
+    try {
+      const { data: r } = await db.from('cash_registers').select('id, total_sales, expected_cash').eq('status', 'abierta').maybeSingle();
+      if (r) {
+        const beforeSales = Number(r.total_sales || 0)
+        const beforeExpected = Number(r.expected_cash || 0)
+        const totals = await recalcAndUpdateRegister(db, r.id)
+        console.log(`[Payments-mixed] Register updated: sales ${beforeSales}→${totals.totalSales} | expected ${beforeExpected}→${totals.expected} | paid=${cappedSplits.reduce((s: number, sp: any) => s + Number(sp.amount), 0)}`)
+        recalcOk = true
+      } else {
+        console.warn('[Payments-mixed] No open register found for update')
+      }
+    } catch (e: any) {
+      console.error('[Payments-mixed] Register update failed (trigger should have handled it):', e.message || e)
     }
 
     return json({ payments: created, change }, 201);
@@ -1457,15 +1596,21 @@ async function handlePayments(req: Request, method: string, path: string[]): Pro
       await autoCreateInvoice(db, order_id, user.id, customerData, dian_result);
     }
 
-    // Update cash register totals in realtime
-    const { data: openReg } = await db.from('cash_registers').select('id, opened_at').eq('status', 'abierta').maybeSingle();
-    if (openReg) {
-      const { data: paid } = await db.from('orders')
-        .select('total')
-        .gte('created_at', openReg.opened_at)
-        .in('status', ['PAGADO', 'EN_COLA_COCINA', 'EN_PREPARACION', 'LISTO', 'ENTREGADO', 'FINALIZADO']);
-      const sales = (paid || []).reduce((s: number, o: any) => s + Number(o.total || 0), 0);
-      await db.from('cash_registers').update({ total_sales: sales }).eq('id', openReg.id);
+    // Force register update: trigger handles the atomic increment on DB,
+    // recalcAndUpdateRegister does full reconciliation as safety net
+    console.log('[Payments-single] Processing payment, attempting register update...')
+    try {
+      const { data: r } = await db.from('cash_registers').select('id, total_sales, expected_cash').eq('status', 'abierta').maybeSingle();
+      if (r) {
+        const beforeSales = Number(r.total_sales || 0)
+        const beforeExpected = Number(r.expected_cash || 0)
+        const totals = await recalcAndUpdateRegister(db, r.id)
+        console.log(`[Payments-single] Register updated: sales ${beforeSales}→${totals.totalSales} | expected ${beforeExpected}→${totals.expected} | paid=${amount}`)
+      } else {
+        console.warn('[Payments-single] No open register found for update')
+      }
+    } catch (e: any) {
+      console.error('[Payments-single] Register update failed (trigger should have handled it):', e.message || e)
     }
 
     return json(payment, 201);
@@ -1503,8 +1648,9 @@ async function handleInvoices(req: Request, method: string, path: string[]): Pro
     const pageSize = parseInt(sp.get('pageSize') || '10');
     const { from, to } = paginate(page, pageSize);
 
-    // Build base select with relations
-    let query = db.from('invoices').select('*, orders(table_id, tables(table_number))', { count: 'exact' });
+    // Build base select with relations (specific columns for list view)
+    const invoiceCols = 'id, invoice_number, status, total, subtotal, iva_total, customer_name, customer_document_type, customer_document_number, created_at';
+    let query = db.from('invoices').select(`${invoiceCols}, orders(table_id, tables(table_number))`, { count: 'exact' });
 
     // Filters
     const statusFilter = sp.get('status');
@@ -1742,7 +1888,8 @@ async function handleSuppliers(req: Request, method: string, path: string[]): Pr
     const r = requireRole(user, ['gerente']);
     if (r) return r;
     const body = await req.json();
-    const { data } = await db.from('suppliers').insert([body]).select();
+    if (!body.name || !String(body.name).trim()) return error('El nombre del proveedor es requerido', 400);
+    const { data } = await db.from('suppliers').insert([{ ...body, name: body.name.trim() }]).select();
     return json(data?.[0], 201);
   }
 
@@ -1783,7 +1930,7 @@ async function handleReports(req: Request, method: string, path: string[]): Prom
     const { data: orders } = await db.from('orders')
       .select('id, total, iva, discount, user_id, created_at, tables(table_number)')
       .gte('created_at', from).lte('created_at', to)
-      .in('status', ['PAGADO', 'EN_COLA_COCINA', 'EN_PREPARACION', 'LISTO', 'ENTREGADO', 'FINALIZADO']);
+      .in('status', ACTIVE_ORDER_STATUSES);
     const total = orders?.reduce((s: number, o: any) => s + Number(o.total), 0) || 0;
     return json({ orders, total, count: orders?.length || 0, from, to });
   }
@@ -1792,7 +1939,7 @@ async function handleReports(req: Request, method: string, path: string[]): Prom
     const { data } = await db.from('orders')
       .select('user_id, total, created_at')
       .gte('created_at', from).lte('created_at', to)
-      .in('status', ['PAGADO', 'EN_COLA_COCINA', 'EN_PREPARACION', 'LISTO', 'ENTREGADO', 'FINALIZADO']);
+      .in('status', ACTIVE_ORDER_STATUSES);
     const byUser: Record<string, { total: number; count: number }> = {};
     for (const o of data || []) {
       if (!byUser[o.user_id]) byUser[o.user_id] = { total: 0, count: 0 };
@@ -1823,22 +1970,18 @@ async function handleReports(req: Request, method: string, path: string[]): Prom
   }
 
   if (method === 'GET' && path[0] === 'profit') {
-    const { data: orders } = await db.from('orders')
-      .select('total, created_at')
-      .gte('created_at', from).lte('created_at', to)
-      .in('status', ['PAGADO', 'EN_COLA_COCINA', 'EN_PREPARACION', 'LISTO', 'ENTREGADO', 'FINALIZADO']);
-    const totalSales = orders?.reduce((s: number, o: any) => s + Number(o.total), 0) || 0;
+    const [ordersRes, movementsRes, expensesRes] = await Promise.all([
+      db.from('orders').select('total').gte('created_at', from).lte('created_at', to).in('status', ACTIVE_ORDER_STATUSES),
+      db.from('inventory_movements').select('quantity, inventory(cost)').eq('type', 'venta').gte('created_at', from).lte('created_at', to),
+      db.from('cash_register_movements').select('amount').eq('type', 'egreso_manual').gte('created_at', from).lte('created_at', to),
+    ]);
+    const orders = ordersRes.data;
+    const movements = movementsRes.data;
+    const expenses = expensesRes.data;
 
-    const { data: movements } = await db.from('inventory_movements')
-      .select('quantity, inventory(cost)')
-      .eq('type', 'venta')
-      .gte('created_at', from).lte('created_at', to);
+    const totalSales = orders?.reduce((s: number, o: any) => s + Number(o.total), 0) || 0;
     const costOfSales = movements?.reduce((s: number, m: any) => s + (m.quantity * Number(m.inventory?.cost || 0)), 0) || 0;
     const grossProfit = totalSales - costOfSales;
-
-    const { data: expenses } = await db.from('cash_register_movements')
-      .select('amount').eq('type', 'egreso_manual')
-      .gte('created_at', from).lte('created_at', to);
     const totalExpenses = expenses?.reduce((s: number, e: any) => s + Number(e.amount), 0) || 0;
     const netProfit = grossProfit - totalExpenses;
 
@@ -1849,12 +1992,13 @@ async function handleReports(req: Request, method: string, path: string[]): Prom
     const { data: orders } = await db.from('orders')
       .select('id, total, iva, status, created_at, tables(table_number)')
       .gte('created_at', from).lte('created_at', to);
-    let csv = 'ID,Total,IVA,Estado,Mesa,Fecha\n';
+    const rows = ['ID,Total,IVA,Estado,Mesa,Fecha'];
     for (const o of orders || []) {
-      csv += `${o.id},${o.total},${o.iva},${o.status},${(o as any).tables?.table_number || ''},${o.created_at}\n`;
+      rows.push(`${o.id},${o.total},${o.iva},${o.status},${(o as any).tables?.table_number || ''},${o.created_at}`);
     }
+    const csv = rows.join('\n');
     return new Response(csv, {
-      headers: { ...CORS_HEADERS, 'Content-Type': 'text/csv', 'Content-Disposition': 'attachment; filename=reporte.csv' },
+      headers: { ...corsHeaders(req.headers.get('origin')), 'Content-Type': 'text/csv', 'Content-Disposition': 'attachment; filename=reporte.csv' },
     });
   }
 
@@ -2127,25 +2271,69 @@ async function handleDashboard(req: Request, method: string, path: string[]): Pr
   const prevFrom = prevStart.toISOString();
   const prevTo = prevEnd.toISOString();
 
-  const ACTIVE_ORDER_STATUSES = ['PAGADO', 'EN_COLA_COCINA', 'EN_PREPARACION', 'LISTO', 'ENTREGADO', 'FINALIZADO'];
+  // Run ALL independent queries in parallel (10 → 1 round-trip)
+  const [
+    todayOrdersRes,
+    prevOrdersRes,
+    todayExpensesRes,
+    prevExpensesRes,
+    todayIncomeRes,
+    paymentsRes,
+    tablesRes,
+    allInventoryRes,
+    pendingInvoicesRes,
+    openRegsRes,
+  ] = await Promise.all([
+    db.from('orders').select('total, iva, status, created_at').gte('created_at', from).lte('created_at', to).in('status', ACTIVE_ORDER_STATUSES),
+    db.from('orders').select('total').gte('created_at', prevFrom).lte('created_at', prevTo).in('status', ACTIVE_ORDER_STATUSES),
+    db.from('cash_register_movements').select('amount').eq('type', 'egreso_manual').gte('created_at', from).lte('created_at', to),
+    db.from('cash_register_movements').select('amount').eq('type', 'egreso_manual').gte('created_at', prevFrom).lte('created_at', prevTo),
+    db.from('cash_register_movements').select('amount').eq('type', 'ingreso_manual').gte('created_at', from).lte('created_at', to),
+    db.from('payments').select('type, amount').gte('created_at', from).lte('created_at', to),
+    db.from('tables').select('status'),
+    db.from('inventory').select('*, products(name, code)'),
+    db.from('invoices').select('id, invoice_number, status, total').in('status', ['pendiente', 'rechazada']),
+    db.from('cash_registers').select('id, opened_at').eq('status', 'abierta'),
+  ]);
 
-  // --- Current day sales ---
-  const { data: todayOrders } = await db.from('orders')
-    .select('total, iva, status')
-    .gte('created_at', from).lte('created_at', to)
-    .in('status', ACTIVE_ORDER_STATUSES);
+  const todayOrders = todayOrdersRes.data;
+  const prevOrders = prevOrdersRes.data;
+  const todayExpenses = todayExpensesRes.data;
+  const prevExpenses = prevExpensesRes.data;
+  const todayIncome = todayIncomeRes.data;
+  const payments = paymentsRes.data;
+  const tables = tablesRes.data;
+  const allInventory = allInventoryRes.data;
+  const pendingInvoices = pendingInvoicesRes.data;
+  const openRegs = openRegsRes.data;
+
+  // --- Compute aggregations (fast, in-memory) ---
   const totalSales = todayOrders?.reduce((s: number, o: any) => s + Number(o.total), 0) || 0;
   const orderCount = todayOrders?.length || 0;
   const avgTicket = orderCount > 0 ? totalSales / orderCount : 0;
 
-  // --- Previous day sales (trend) ---
-  const { data: prevOrders } = await db.from('orders')
-    .select('total')
-    .gte('created_at', prevFrom).lte('created_at', prevTo)
-    .in('status', ACTIVE_ORDER_STATUSES);
   const prevSales = prevOrders?.reduce((s: number, o: any) => s + Number(o.total), 0) || 0;
   const prevOrderCount = prevOrders?.length || 0;
   const prevAvgTicket = prevOrderCount > 0 ? prevSales / prevOrderCount : 0;
+
+  const totalExpenses = todayExpenses?.reduce((s: number, e: any) => s + Number(e.amount), 0) || 0;
+  const prevTotalExpenses = prevExpenses?.reduce((s: number, e: any) => s + Number(e.amount), 0) || 0;
+  const totalManualIncome = todayIncome?.reduce((s: number, i: any) => s + Number(i.amount), 0) || 0;
+
+  const paymentBreakdown = { cash: 0, card: 0, transfer: 0, other: 0 };
+  for (const p of payments || []) {
+    if (p.type === 'efectivo') paymentBreakdown.cash += Number(p.amount);
+    else if (p.type === 'tarjeta_debito' || p.type === 'tarjeta_credito') paymentBreakdown.card += Number(p.amount);
+    else if (p.type === 'transferencia') paymentBreakdown.transfer += Number(p.amount);
+    else paymentBreakdown.other += Number(p.amount);
+  }
+
+  const freeTables = tables?.filter((t: any) => t.status === 'libre').length || 0;
+  const occupiedTables = tables?.filter((t: any) => t.status === 'ocupada' || t.status === 'pendiente_pago').length || 0;
+  const lowStock = (allInventory || []).filter((i: any) => Number(i.stock_current) <= Number(i.stock_minimum));
+  const openRegisters = openRegs?.length || 0;
+  const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  const openRegistersStale = openRegs?.filter((r: any) => r.opened_at < oneDayAgo).length || 0;
 
   const trendPct = (current: number, previous: number) => {
     if (previous === 0) return current > 0 ? 100 : 0;
@@ -2155,61 +2343,14 @@ async function handleDashboard(req: Request, method: string, path: string[]): Pr
   const trends = {
     sales: { current: totalSales, previous: prevSales, change_pct: trendPct(totalSales, prevSales), direction: totalSales >= prevSales ? 'up' : 'down' },
     orders: { current: orderCount, previous: prevOrderCount, change_pct: trendPct(orderCount, prevOrderCount), direction: orderCount >= prevOrderCount ? 'up' : 'down' },
-    expenses: { current: 0, previous: 0, change_pct: 0, direction: 'flat' },
+    expenses: { current: totalExpenses, previous: prevTotalExpenses, change_pct: trendPct(totalExpenses, prevTotalExpenses), direction: totalExpenses <= prevTotalExpenses ? 'up' : 'down' },
     avgTicket: { current: avgTicket, previous: prevAvgTicket, change_pct: trendPct(avgTicket, prevAvgTicket), direction: avgTicket >= prevAvgTicket ? 'up' : 'down' },
   };
 
-  // --- Expenses ---
-  const { data: todayExpenses } = await db.from('cash_register_movements')
-    .select('amount')
-    .eq('type', 'egreso_manual')
-    .gte('created_at', from).lte('created_at', to);
-  const totalExpenses = todayExpenses?.reduce((s: number, e: any) => s + Number(e.amount), 0) || 0;
-
-  const { data: prevExpenses } = await db.from('cash_register_movements')
-    .select('amount')
-    .eq('type', 'egreso_manual')
-    .gte('created_at', prevFrom).lte('created_at', prevTo);
-  const prevTotalExpenses = prevExpenses?.reduce((s: number, e: any) => s + Number(e.amount), 0) || 0;
-  trends.expenses = { current: totalExpenses, previous: prevTotalExpenses, change_pct: trendPct(totalExpenses, prevTotalExpenses), direction: totalExpenses <= prevTotalExpenses ? 'up' : 'down' };
-
-  // --- Manual income ---
-  const { data: todayIncome } = await db.from('cash_register_movements')
-    .select('amount')
-    .eq('type', 'ingreso_manual')
-    .gte('created_at', from).lte('created_at', to);
-  const totalManualIncome = todayIncome?.reduce((s: number, i: any) => s + Number(i.amount), 0) || 0;
-
-  // --- Payment method breakdown ---
-  const { data: payments } = await db.from('payments')
-    .select('type, amount, order_id')
-    .gte('created_at', from).lte('created_at', to);
-  const paymentBreakdown = { cash: 0, card: 0, transfer: 0, other: 0 };
-  for (const p of payments || []) {
-    if (p.type === 'efectivo') paymentBreakdown.cash += Number(p.amount);
-    else if (p.type === 'tarjeta_debito' || p.type === 'tarjeta_credito') paymentBreakdown.card += Number(p.amount);
-    else if (p.type === 'transferencia') paymentBreakdown.transfer += Number(p.amount);
-    else paymentBreakdown.other += Number(p.amount);
-  }
-
-  // --- Tables ---
-  const { data: tables } = await db.from('tables').select('status');
-  const freeTables = tables?.filter((t: any) => t.status === 'libre').length || 0;
-  const occupiedTables = tables?.filter((t: any) => t.status === 'ocupada' || t.status === 'pendiente_pago').length || 0;
-
-  // --- Low stock ---
-  const { data: allInventory } = await db.from('inventory').select('*, products(name, code)');
-  const lowStock = (allInventory || []).filter((i: any) => Number(i.stock_current) <= Number(i.stock_minimum));
-
-  // --- Pending invoices ---
-  const { data: pendingInvoices } = await db.from('invoices')
-    .select('id, invoice_number, status, total')
-    .in('status', ['pendiente', 'rechazada']);
-
-  // --- Hourly sales ---
+  // --- Hourly sales from already-fetched todayOrders ---
   const hourlyMap: Record<string, { hour: number; total: number; order_count: number; avg_ticket: number }> = {};
   for (let h = 0; h < 24; h++) hourlyMap[String(h)] = { hour: h, total: 0, order_count: 0, avg_ticket: 0 };
-  const orderHours = new Map<string, number[]>(); // hour -> [totals...]
+  const orderHours = new Map<string, number[]>();
   for (const o of todayOrders || []) {
     const h = new Date((o as any).created_at || from).getHours();
     hourlyMap[String(h)].total += Number(o.total);
@@ -2229,14 +2370,8 @@ async function handleDashboard(req: Request, method: string, path: string[]): Pr
     avg_ticket: x.avg_ticket,
   }));
 
-  // --- Open registers ---
-  const { data: openRegs } = await db.from('cash_registers').select('id, opened_at').eq('status', 'abierta');
-  const openRegisters = openRegs?.length || 0;
-  const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-  const openRegistersStale = openRegs?.filter((r: any) => r.opened_at < oneDayAgo).length || 0;
-
-  // --- Daily summary refresh ---
-  await db.rpc('refresh_analytics_daily_summary' as any, { p_date: targetDate.toISOString().split('T')[0] }).catch(() => {});
+  // --- Daily summary refresh (fire-and-forget, no dependency) ---
+  db.rpc('refresh_analytics_daily_summary' as any, { p_date: targetDate.toISOString().split('T')[0] }).catch(() => {});
 
   return json({
     totalSales,
@@ -2298,6 +2433,58 @@ async function handleAnalytics(req: Request, method: string, path: string[]): Pr
     const date = sp.get('date') || new Date().toISOString().split('T')[0];
     await db.rpc('refresh_analytics_daily_summary' as any, { p_date: date });
     return json({ success: true });
+  }
+
+  return error('Método no permitido', 405);
+}
+
+// ============================================================
+// MAINTENANCE HANDLER (run SQL migrations)
+// ============================================================
+async function handleMaintenance(req: Request, method: string, path: string[]): Promise<Response> {
+  const auth = await authenticate(req);
+  if (auth instanceof Response) return auth;
+  const { user } = auth;
+  if (user.role !== 'gerente') return error('Solo administradores', 403);
+
+  if (method === 'POST' && path[0] === 'migrate-recalc') {
+    const adminClient = createClient({ baseUrl: BASE_URL, apiKey: API_KEY });
+    const sql = `
+CREATE OR REPLACE FUNCTION get_user_role()
+RETURNS user_role LANGUAGE SQL STABLE SECURITY DEFINER
+AS $$ SELECT COALESCE((profile->>'role')::user_role, 'cajero'::user_role) FROM auth.users WHERE id = auth.uid(); $$;
+
+CREATE OR REPLACE FUNCTION fn_recalc_register_totals(p_register_id UUID)
+RETURNS TABLE(total_sales numeric, total_manual_income numeric, total_manual_expenses numeric, expected_cash numeric)
+LANGUAGE plpgsql SECURITY DEFINER
+AS $$
+DECLARE
+  v_opened_at TIMESTAMPTZ; v_closed_at TIMESTAMPTZ;
+  v_initial_amount DECIMAL(12,2); v_s DECIMAL(12,2) := 0;
+  v_i DECIMAL(12,2) := 0; v_e DECIMAL(12,2) := 0; v_x DECIMAL(12,2) := 0;
+BEGIN
+  SELECT opened_at, closed_at, initial_amount INTO v_opened_at, v_closed_at, v_initial_amount FROM cash_registers WHERE id = p_register_id;
+  IF NOT FOUND THEN RETURN; END IF;
+  SELECT COALESCE(SUM(o.total), 0) INTO v_s FROM orders o
+    WHERE o.created_at >= v_opened_at AND (v_closed_at IS NULL OR o.created_at <= v_closed_at)
+    AND o.status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO');
+  SELECT COALESCE(SUM(m.amount), 0) INTO v_i FROM cash_register_movements m
+    WHERE m.cash_register_id = p_register_id AND m.type = 'ingreso_manual';
+  SELECT COALESCE(SUM(m.amount), 0) INTO v_e FROM cash_register_movements m
+    WHERE m.cash_register_id = p_register_id AND m.type = 'egreso_manual';
+  v_x := COALESCE(v_initial_amount,0) + v_s + v_i - v_e;
+  UPDATE cash_registers SET total_sales=v_s, total_manual_income=v_i, total_manual_expenses=v_e, expected_cash=v_x WHERE id = p_register_id;
+  RETURN QUERY SELECT v_s, v_i, v_e, v_x;
+END; $$;
+`.trim();
+
+    try {
+      const { error: sqlErr } = await (adminClient as any).sql(sql);
+      if (sqlErr) return error(`SQL error: ${sqlErr.message || sqlErr}`, 500);
+      return json({ success: true, message: 'fn_recalc_register_totals y get_user_role creadas' });
+    } catch (e: any) {
+      return error(`No se pudo ejecutar SQL automáticamente. Copie y pegue manualmente el contenido de migrations/20260614000000_recalc_register_totals.sql en el SQL Editor del panel InsForge. Error: ${e.message || e}`, 500);
+    }
   }
 
   return error('Método no permitido', 405);

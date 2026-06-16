@@ -101,6 +101,7 @@ function CajeroContent() {
   const [movementAmount, setMovementAmount] = useState("")
   const [movementDesc, setMovementDesc] = useState("")
   const [processingMovement, setProcessingMovement] = useState(false)
+  const [liveExpect, setLiveExpect] = useState<number | null>(null)
 
   const [selectedCategory, setSelectedCategory] = useState("Todos")
   const [searchQuery, setSearchQuery] = useState("")
@@ -115,23 +116,73 @@ function CajeroContent() {
     clientName: "", docType: "NIT", docNumber: "222222222", clientEmail: "", clientPhone: "", clientAddress: "",
   })
   const orderEndRef = useRef<HTMLDivElement>(null)
+  const realtimeRef = useRef<any>(null)
+
+  const initRealtime = async () => {
+    try {
+      const { createClient } = await import("@insforge/sdk")
+      const accessToken = typeof window !== "undefined" ? localStorage.getItem("accessToken") : null
+      if (!accessToken) return
+      const insforge = createClient({
+        baseUrl: process.env.NEXT_PUBLIC_INSFORGE_BASE_URL || "https://n89dh6y6.us-east.insforge.app",
+        anonKey: process.env.NEXT_PUBLIC_INSFORGE_ANON_KEY || "",
+      })
+      ;(insforge as any).getHttpClient().setAuthToken(accessToken)
+      await insforge.realtime.connect()
+      realtimeRef.current = insforge
+    } catch (e) {
+      console.warn("Realtime setup failed, falling back to polling", e)
+    }
+  }
+
+  const subscribeRegisterChannel = async (regId: string) => {
+    if (!realtimeRef.current) return
+    try {
+      const channel = `cash-register:${regId}`
+      const res = await realtimeRef.current.realtime.subscribe(channel)
+      if (!res.ok) return
+      realtimeRef.current.realtime.off("totals_changed")
+      realtimeRef.current.realtime.on("totals_changed", (payload: any) => {
+        const p = payload?.payload || payload
+        const init = Number(p.initial_amount ?? 0)
+        const sales = Number(p.total_sales ?? 0)
+        const inc = Number(p.total_manual_income ?? 0)
+        const exp = Number(p.total_manual_expenses ?? 0)
+        setLiveExpect(init + sales + inc - exp)
+      })
+    } catch {}
+  }
 
   useEffect(() => {
+    initRealtime()
     api.getCurrentRegister().then((reg) => {
       if (reg) {
         setRegisterOpen(true)
         setRegisterId(reg.id)
+        const init = Number(reg.initial_amount ?? 0)
+        const sales = Number(reg.total_sales ?? 0)
+        const inc = Number(reg.total_manual_income ?? 0)
+        const exp = Number(reg.total_manual_expenses ?? 0)
+        setLiveExpect(init + sales + inc - exp)
+        subscribeRegisterChannel(reg.id)
         const openedAt = new Date(reg.opened_at)
         const hoursOpen = (Date.now() - openedAt.getTime()) / (1000 * 60 * 60)
         if (hoursOpen > 24) setStaleRegisterWarning(true)
       }
       else { setRegisterOpen(false); setShowOpenRegister(true) }
-    }).catch(() => setRegisterOpen(false))
+    }).catch((e) => { console.error('[Cajero] getCurrentRegister failed:', e); setRegisterOpen(false) })
     api.getTables().then((res) => {
       const map: Record<number, string> = {}
       for (const t of res.data) map[t.table_number] = t.id
       setTableMap(map)
-    }).catch(() => {})
+    }).catch((e) => { console.error('[Cajero] getTables failed:', e) })
+
+    return () => {
+      if (realtimeRef.current) {
+        try { realtimeRef.current.realtime.disconnect() } catch (e) { console.error('[Cajero] disconnect failed:', e) }
+        realtimeRef.current = null
+      }
+    }
   }, [])
 
   const products = useMemo(() =>
@@ -199,8 +250,22 @@ function CajeroContent() {
       setRegisterId(null)
       setShowOpenRegister(true)
       setStaleRegisterWarning(false)
+      setLiveExpect(null)
     } catch (e: any) { toast.error(e.message || "Error al cerrar cajas vencidas") }
     finally { setClosingStale(false) }
+  }
+
+  const refreshLiveTotals = async () => {
+    try {
+      const reg = await api.getCurrentRegister()
+      if (reg) {
+        const init = Number(reg.initial_amount ?? 0)
+        const sales = Number(reg.total_sales ?? 0)
+        const inc = Number(reg.total_manual_income ?? 0)
+        const exp = Number(reg.total_manual_expenses ?? 0)
+        setLiveExpect(init + sales + inc - exp)
+      }
+    } catch {}
   }
 
   const handleManualMovement = async () => {
@@ -221,6 +286,7 @@ function CajeroContent() {
         description: movementDesc.trim(),
       })
       toast.success(`${showMovementForm === "ingreso" ? "Ingreso" : "Egreso"} registrado: ${formatCOP(amount)}`)
+      refreshLiveTotals()
       setShowMovementForm(null)
       setMovementAmount("")
       setMovementDesc("")
@@ -343,6 +409,7 @@ function CajeroContent() {
       setOrderItems([])
       setAdditionalNotes("")
       setPaymentModalOpen(false)
+      refreshLiveTotals()
       const change = (paymentResult as any)?.change || 0
       const params = new URLSearchParams()
       if (change > 0) params.set("change", String(change))
@@ -419,6 +486,11 @@ function CajeroContent() {
               <Button variant="outline" size="sm" onClick={goToCierre} className="shrink-0 text-destructive border-destructive/30 hover:bg-destructive/10">
                 <LogOut className="h-3.5 w-3.5 mr-1" /> Cerrar caja
               </Button>
+              {liveExpect !== null && (
+                <span className="shrink-0 text-xs text-muted-foreground bg-muted/50 px-2 py-1 rounded font-medium tabular-nums">
+                  Caja esperada: {formatCOP(liveExpect)}
+                </span>
+              )}
             </div>
             {showMovementForm && (
               <div className="flex items-end gap-2 p-3 rounded-lg border border-border bg-muted/30">
@@ -495,7 +567,7 @@ function CajeroContent() {
           <div className="border-t border-border p-5 space-y-5 shrink-0">
             <div className="space-y-2">
               <div className="flex justify-between text-sm text-muted-foreground"><span>Subtotal</span><span className="tabular-nums">{formatCOP(subtotal)}</span></div>
-              <div className="flex justify-between text-sm text-muted-foreground"><span>IVA (8%)</span><span className="tabular-nums">{formatCOP(iva)}</span></div>
+              <div className="flex justify-between text-sm text-muted-foreground"><span>IVA ({Math.round(IVA_RATE * 100)}%)</span><span className="tabular-nums">{formatCOP(iva)}</span></div>
               <div className="flex justify-between font-bold text-lg pt-2 border-t-2 border-border"><span>Total</span><span className="tabular-nums text-primary">{formatCOP(total)}</span></div>
             </div>
 

@@ -6,6 +6,7 @@ import {
   Plus, Pencil, Trash2, Loader2, Search, AlertTriangle, DollarSign, ShoppingCart,
   TrendingUp, TrendingDown, Hash, CheckCircle2, XCircle, Clock, Eye, EyeOff, Ban, ChevronDown, ChevronUp,
   FileText, CreditCard, Calendar, BarChartHorizontal, PieChart, Activity, Layers,
+  Receipt, ArrowDownToLine, ArrowUpFromLine,
 } from "lucide-react"
 import { api } from "@/lib/api"
 import { cn } from "@/lib/utils"
@@ -90,10 +91,13 @@ function DashboardPanel() {
     const initRealtime = async () => {
       try {
         const { createClient } = await import("@insforge/sdk")
+        const accessToken = typeof window !== "undefined" ? localStorage.getItem("accessToken") : null
+        if (!accessToken) return
         const insforge = createClient({
           baseUrl: process.env.NEXT_PUBLIC_API_URL?.replace("/api", "") || "https://n89dh6y6.us-east.insforge.app",
           anonKey: process.env.NEXT_PUBLIC_INSFORGE_ANON_KEY || "",
         })
+        ;(insforge as any).getHttpClient().setAuthToken(accessToken)
         if (!mounted) return
         await insforge.realtime.connect()
         const res = await insforge.realtime.subscribe("admin:dashboard")
@@ -1044,8 +1048,25 @@ function PersonalPanel() {
   }
 
   const handleSave = async () => {
-    if (!form.name.trim()) return
-    if (!editing && !form.password) return
+    if (!form.name.trim()) {
+      toast.error("El nombre es obligatorio")
+      return
+    }
+    if (!editing) {
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+      if (!form.email.trim() || !emailRegex.test(form.email.trim())) {
+        toast.error("Debe ingresar un correo electrónico válido")
+        return
+      }
+      if (!form.password || form.password.length < 6) {
+        toast.error("La contraseña debe tener al menos 6 caracteres")
+        return
+      }
+    }
+    if (editing && form.password && form.password.length < 6) {
+      toast.error("La nueva contraseña debe tener al menos 6 caracteres")
+      return
+    }
     setSaving(true)
     try {
       if (editing) {
@@ -1139,11 +1160,13 @@ function PersonalPanel() {
             <Label className="space-y-1 text-sm"><span>Nombre *</span>
               <Input value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />
             </Label>
-            <Label className="space-y-1 text-sm"><span>Email</span>
-              <Input value={form.email} disabled={!!editing} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} />
+            <Label className="space-y-1 text-sm">
+              <span>{editing ? "Email" : "Email *"}</span>
+              <Input value={form.email} disabled={!!editing} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
+                type="email" />
             </Label>
             <Label className="space-y-1 text-sm">
-              <span>{editing ? "Nueva contraseña (dejar vacío para no cambiar)" : "Contraseña *"}</span>
+              <span>{editing ? "Nueva contraseña (dejar vacío para no cambiar, mín 6 caracteres)" : "Contraseña * (mínimo 6 caracteres)"}</span>
               <div className="relative">
                 <Input
                   type={showPassword ? "text" : "password"}
@@ -1325,23 +1348,64 @@ function CajaHistorico() {
   const [expanded, setExpanded] = useState<string | null>(null)
   const [dateFrom, setDateFrom] = useState("")
   const [dateTo, setDateTo] = useState("")
+  const [cashiers, setCashiers] = useState<AppUser[]>([])
+  const [selectedCashier, setSelectedCashier] = useState("")
+  const [detailCache, setDetailCache] = useState<Record<string, any>>({})
+  const [loadingDetail, setLoadingDetail] = useState(false)
+
+  useEffect(() => {
+    api.getUsers().then((users) => {
+      setCashiers(users.filter((u) => u.role === "cajero" || u.role === "gerente"))
+    }).catch(() => {})
+  }, [])
 
   const fetch = () => {
     setLoading(true)
-    api.getRegisterHistoryFiltered({ from: dateFrom ? new Date(dateFrom).toISOString() : undefined, to: dateTo ? new Date(dateTo + "T23:59:59").toISOString() : undefined })
-      .then(setRecords).catch(() => {}).finally(() => setLoading(false))
+    api.getRegisterHistoryFiltered({
+      from: dateFrom ? new Date(dateFrom).toISOString() : undefined,
+      to: dateTo ? new Date(dateTo + "T23:59:59").toISOString() : undefined,
+      user_id: selectedCashier || undefined,
+    }).then(setRecords).catch(() => {}).finally(() => setLoading(false))
   }
 
   useEffect(() => { fetch() }, [])
 
+  const toggleExpand = async (id: string) => {
+    if (expanded === id) {
+      setExpanded(null)
+      return
+    }
+    setExpanded(id)
+    if (!detailCache[id]) {
+      setLoadingDetail(true)
+      try {
+        const detail = await api.getRegisterHistoryDetail(id)
+        if (detail) {
+          setDetailCache((prev) => ({ ...prev, [id]: detail }))
+        }
+      } catch {}
+      setLoadingDetail(false)
+    }
+  }
+
   return (
     <Card>
-      <CardHeader className="flex flex-row items-center justify-between">
+      <CardHeader className="flex flex-row items-center justify-between flex-wrap gap-2">
         <CardTitle>Historial de Arqueos de Caja</CardTitle>
-        <div className="flex items-center gap-2">
-          <Input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="w-36 text-xs h-8" />
-          <Input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="w-36 text-xs h-8" />
-          <Button variant="outline" size="sm" onClick={fetch}><Loader2 className="h-3 w-3 mr-1" />Filtrar</Button>
+        <div className="flex items-center gap-2 flex-wrap">
+          <select
+            value={selectedCashier}
+            onChange={(e) => setSelectedCashier(e.target.value)}
+            className="h-8 text-xs px-2 rounded border border-border bg-background max-w-[120px]"
+          >
+            <option value="">Todos los cajeros</option>
+            {cashiers.map((c) => (
+              <option key={c.id} value={c.id}>{c.name || c.email}</option>
+            ))}
+          </select>
+          <Input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="w-32 text-xs h-8" />
+          <Input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="w-32 text-xs h-8" />
+          <Button variant="outline" size="sm" onClick={fetch}><Search className="h-3 w-3 mr-1" />Filtrar</Button>
         </div>
       </CardHeader>
       <CardContent>
@@ -1361,10 +1425,13 @@ function CajaHistorico() {
               const counted = r.counted_cash != null ? Number(r.counted_cash) : null
               const diff = r.difference != null ? Number(r.difference) : null
               const movimiento = sales + income - expenses
+              const detail = detailCache[r.id]
+              const orders = detail?.orders || []
+              const movements = detail?.movements || []
 
               return (
                 <div key={r.id} className="border rounded-lg">
-                  <button onClick={() => setExpanded(expanded === r.id ? null : r.id)}
+                  <button onClick={() => toggleExpand(r.id)}
                     className="w-full flex items-center justify-between p-3 text-sm hover:bg-accent/50 transition-colors">
                     <div className="flex items-center gap-2 min-w-0">
                       <Badge variant={isOpen ? "default" : "secondary"} className="text-xs shrink-0">
@@ -1464,6 +1531,73 @@ function CajaHistorico() {
                           </div>
                         </div>
                       </div>
+
+                      {/* Desglose detallado */}
+                      <div className="mt-3 pt-3 border-t space-y-3">
+                        {loadingDetail && !detail ? (
+                          <div className="flex justify-center py-3"><Loader2 className="h-4 w-4 animate-spin" /></div>
+                        ) : (
+                          <>
+                            {/* Lista de Órdenes */}
+                            <div>
+                              <p className="text-xs font-medium text-muted-foreground mb-2 flex items-center gap-1.5">
+                                <Receipt className="h-3.5 w-3.5" />
+                                Ventas del turno ({orders.length} órdenes)
+                              </p>
+                              {orders.length === 0 ? (
+                                <p className="text-xs text-muted-foreground pl-5">Sin ventas</p>
+                              ) : (
+                                <div className="max-h-40 overflow-y-auto space-y-1">
+                                  {orders.map((o: any) => (
+                                    <div key={o.id} className="flex items-center justify-between text-xs pl-5 py-1">
+                                      <div className="flex items-center gap-2 min-w-0">
+                                        <span className="text-muted-foreground font-mono">#{o.id.slice(0, 8)}</span>
+                                      </div>
+                                      <div className="flex items-center gap-2 shrink-0">
+                                        <span className="text-muted-foreground text-[10px]">{new Date(o.created_at).toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" })}</span>
+                                        <span className="font-medium">{formatCurrency(Number(o.total))}</span>
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Lista de Movimientos */}
+                            <div>
+                              <p className="text-xs font-medium text-muted-foreground mb-2 flex items-center gap-1.5">
+                                <ArrowDownToLine className="h-3.5 w-3.5" />
+                                Movimientos manuales ({movements.length})
+                              </p>
+                              {movements.length === 0 ? (
+                                <p className="text-xs text-muted-foreground pl-5">Sin movimientos</p>
+                              ) : (
+                                <div className="max-h-40 overflow-y-auto space-y-1">
+                                  {movements.map((m: any) => (
+                                    <div key={m.id} className="flex items-center justify-between text-xs pl-5 py-1">
+                                      <div className="flex items-center gap-1.5 min-w-0">
+                                        {m.type === "ingreso_manual" ? (
+                                          <ArrowDownToLine className="h-3 w-3 text-green-600 shrink-0" />
+                                        ) : (
+                                          <ArrowUpFromLine className="h-3 w-3 text-red-500 shrink-0" />
+                                        )}
+                                        <span className="text-muted-foreground truncate max-w-[140px]">{m.description || "—"}</span>
+                                      </div>
+                                      <div className="flex items-center gap-2 shrink-0">
+                                        <span className="text-muted-foreground text-[10px]">{new Date(m.created_at).toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" })}</span>
+                                        <span className={cn("font-medium", m.type === "ingreso_manual" ? "text-green-600" : "text-red-600")}>
+                                          {m.type === "ingreso_manual" ? "+" : "−"}{formatCurrency(Number(m.amount))}
+                                        </span>
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          </>
+                        )}
+                      </div>
+
                       {(r.closed_at || r.observations) && (
                         <div className="grid grid-cols-2 gap-3 text-xs mt-3 pt-3 border-t">
                           {r.closed_at && (

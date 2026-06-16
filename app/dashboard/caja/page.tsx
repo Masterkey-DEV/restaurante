@@ -1,12 +1,12 @@
 "use client"
 
-import { useState, useEffect, useMemo } from "react"
+import { useState, useEffect, useMemo, useRef } from "react"
 import { useRouter } from "next/navigation"
 import { api } from "@/lib/api"
 import { formatCOP } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import type { CashRegister } from "@/lib/api"
-import { Loader2, ArrowLeft, Lock, Calculator, Wallet, Coins, Clock, AlertTriangle, RefreshCw } from "lucide-react"
+import { Loader2, ArrowLeft, Lock, Calculator, Wallet, Coins, AlertTriangle, RefreshCw, Radio } from "lucide-react"
 import Link from "next/link"
 
 export default function CierreCajaPage() {
@@ -19,6 +19,8 @@ export default function CierreCajaPage() {
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState("")
   const [refreshing, setRefreshing] = useState(false)
+  const [liveConnected, setLiveConnected] = useState(false)
+  const realtimeRef = useRef<any>(null)
 
   const fetchRegister = () => {
     setRefreshing(true)
@@ -32,19 +34,93 @@ export default function CierreCajaPage() {
         }
         setRegister(reg)
       })
-      .catch(() => setFetchError("Error al consultar la caja."))
+      .catch((e) => {
+        console.error("getCurrentRegister error:", e)
+        setFetchError("Error al consultar la caja. Verifique la conexión.")
+      })
       .finally(() => { setLoadingFetch(false); setRefreshing(false) })
   }
 
   useEffect(() => {
     setLoadingFetch(true)
     fetchRegister()
+    let mounted = true
+
+    const initRealtime = async () => {
+      try {
+        const { createClient } = await import("@insforge/sdk")
+        const accessToken = typeof window !== "undefined" ? localStorage.getItem("accessToken") : null
+        if (!accessToken) return
+        const insforge = createClient({
+          baseUrl: process.env.NEXT_PUBLIC_INSFORGE_BASE_URL || "https://n89dh6y6.us-east.insforge.app",
+          anonKey: process.env.NEXT_PUBLIC_INSFORGE_ANON_KEY || "",
+        })
+        ;(insforge as any).getHttpClient().setAuthToken(accessToken)
+        if (!mounted) return
+        await insforge.realtime.connect()
+        realtimeRef.current = insforge
+        setLiveConnected(true)
+
+        const liveReg = await api.getCurrentRegister()
+        if (!mounted || !liveReg) return
+
+        const channel = `cash-register:${liveReg.id}`
+        const res = await insforge.realtime.subscribe(channel)
+        if (!res.ok) return
+
+        insforge.realtime.on("totals_changed", (payload: any) => {
+          if (!mounted) return
+          // Unwrap if payload comes in an envelope { event, payload }
+          const p = payload?.payload || payload
+          console.log('[CajaDashboard] realtime totals_changed received:', p)
+          setRegister((prev) => {
+            if (!prev) return prev
+            return {
+              ...prev,
+              total_sales: Number(p.total_sales ?? prev.total_sales),
+              total_manual_income: Number(p.total_manual_income ?? prev.total_manual_income),
+              total_manual_expenses: Number(p.total_manual_expenses ?? prev.total_manual_expenses),
+              expected_cash: Number(p.expected_cash ?? prev.expected_cash),
+              status: p.status || prev.status,
+              counted_cash: p.counted_cash != null ? Number(p.counted_cash) : prev.counted_cash,
+              difference: p.difference != null ? Number(p.difference) : prev.difference,
+              closed_at: p.closed_at || prev.closed_at,
+            }
+          })
+        })
+      } catch (e) {
+        console.warn("Realtime setup failed, falling back to polling", e)
+        setLiveConnected(false)
+      }
+    }
+
+    initRealtime()
+
+    // Polling fallback: refresh every 10s to ensure data stays fresh
+    // even if realtime events are missed (race condition on page navigation)
+    const pollInterval = setInterval(() => {
+      if (!mounted) return
+      api.getCurrentRegister().then((reg) => {
+        if (reg && mounted) setRegister(reg)
+      }).catch((e) => { console.error('[CajaDashboard] polling fetch failed:', e) })
+    }, 10000)
+
+    return () => {
+      mounted = false
+      clearInterval(pollInterval)
+      if (realtimeRef.current) {
+        try {
+          realtimeRef.current.realtime.disconnect()
+        } catch (e) { console.error('[CajaDashboard] disconnect failed:', e) }
+        realtimeRef.current = null
+      }
+    }
   }, [])
 
-  const montoInicial = register ? Number(register.initial_amount) : 0
-  const ventasTurno = register ? Number(register.total_sales) : 0
-  const ingresosManuales = register ? Number(register.total_manual_income) : 0
-  const egresos = register ? Number(register.total_manual_expenses) : 0
+  const montoInicial = Number(register?.initial_amount ?? 0)
+  const ventasTurno = Number(register?.total_sales ?? 0)
+  const ingresosManuales = Number(register?.total_manual_income ?? 0)
+  const egresos = Number(register?.total_manual_expenses ?? 0)
   const horasAbierta = register ? Math.round((Date.now() - new Date(register.opened_at).getTime()) / (1000 * 60 * 60) * 10) / 10 : 0
   const cajaVencida = horasAbierta > 24
 
@@ -309,6 +385,20 @@ export default function CierreCajaPage() {
             <p className="text-center text-[10px] text-zinc-600">
               Esta acción es irreversible. Verifique los valores antes de confirmar.
             </p>
+
+            {/* Diagnóstico (colapsable) */}
+            {register && (
+              <details className="mt-3">
+                <summary className="text-[10px] text-zinc-700 cursor-pointer hover:text-zinc-500 select-none">Diagnóstico</summary>
+                <div className="mt-1.5 p-2 bg-zinc-950 border border-zinc-800 rounded text-[10px] font-mono text-zinc-500 space-y-0.5">
+                  <div>raw total_sales: {JSON.stringify(register.total_sales)}</div>
+                  <div>raw total_manual_income: {JSON.stringify(register.total_manual_income)}</div>
+                  <div>raw total_manual_expenses: {JSON.stringify(register.total_manual_expenses)}</div>
+                  <div>raw expected_cash: {JSON.stringify(register.expected_cash)}</div>
+                  <div>montoInicial={montoInicial} ventasTurno={ventasTurno} ingresos={ingresosManuales} egresos={egresos} esperado={montoEsperado}</div>
+                </div>
+              </details>
+            )}
           </div>
         </div>
       </div>

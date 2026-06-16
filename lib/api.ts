@@ -157,8 +157,16 @@ async function request<T = unknown>(
 
   const res = await fetch(`${API_URL}${path}`, { ...options, headers })
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: 'Error de conexión' }))
-    throw new Error(err.error || `HTTP ${res.status}`)
+    let errMsg = 'Error de conexión'
+    try {
+      const err = await res.json()
+      console.error(`[API] ${path} → ${res.status}:`, err)
+      errMsg = String(err?.error || err?.message || `HTTP ${res.status}`)
+    } catch {
+      console.error(`[API] ${path} → ${res.status} (non-JSON response)`)
+      errMsg = `Error del servidor (HTTP ${res.status})`
+    }
+    throw new Error(errMsg)
   }
 
   const contentType = res.headers.get('content-type')
@@ -183,7 +191,7 @@ export const api = {
   updateCategory: (id: string, data: Partial<Category>) =>
     request<Category>(`/categories/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   deleteCategory: (id: string) =>
-    request<{ message: string }>(`/categories/${id}`, { method: 'DELETE' }),
+    request<{ success: boolean }>(`/categories/${id}`, { method: 'DELETE' }),
 
   // Products
   getProducts: (params?: { page?: number; category_id?: string; active?: boolean; search?: string }) => {
@@ -423,6 +431,8 @@ export const api = {
     if (params?.user_id) sp.set('user_id', params.user_id)
     return request<CashRegisterRecord[]>(`/cash-register/history?${sp}`)
   },
+  getRegisterHistoryDetail: (id: string) =>
+    request<any>('/cash-register/' + id + '/detail'),
 
   // Auto-close stale registers
   autoCloseRegisters: () =>
