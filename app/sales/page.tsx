@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, Suspense, useRef, useEffect, useMemo } from "react"
-import { useSearchParams, useRouter } from "next/navigation"
+import { useSearchParams } from "next/navigation"
 import { Search, Minus, Plus, Save, CreditCard, ChevronDown, ChevronUp, UtensilsCrossed, Loader2, Users } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { toast } from "sonner"
@@ -12,6 +12,8 @@ import { useAuth } from "@/components/auth-provider"
 import MixedPaymentModal from "@/components/mixed-payment-modal"
 import { SplitBillPanel } from "@/components/split-bill-panel"
 import { api } from "@/lib/api"
+import { useThermalPrint } from "@/hooks/use-thermal-print"
+import { printKitchenOrder } from "@/components/thermal-ticket"
 import type { Table, Order } from "@/lib/types"
 
 interface ProductoDisplay {
@@ -138,7 +140,6 @@ function InvoiceFields({ open, data, onChange }: {
 }
 
 function SalesContent() {
-  const router = useRouter()
   const searchParams = useSearchParams()
   const tableNumber = searchParams.get("table") || ""
   const mergedParam = searchParams.get("merged") || ""
@@ -273,6 +274,7 @@ function SalesContent() {
   }
 
   const [savingDraft, setSavingDraft] = useState(false)
+  const { printInvoice } = useThermalPrint()
 
   const handleSaveDraft = async () => {
     if (orderItems.length === 0 || !user) return
@@ -285,6 +287,11 @@ function SalesContent() {
         table_ids: mergedIds.length > 0 ? mergedIds : undefined,
         notes: additionalNotes || undefined,
         items: orderItems.map((i) => ({ product_id: i.product.id, quantity: i.quantity, unit_price: i.product.price, notes: i.notes })),
+      })
+      printKitchenOrder({
+        tableNumber: tableNumber || undefined,
+        items: orderItems.map((i) => ({ name: i.product.name, quantity: i.quantity, notes: i.notes })),
+        notes: additionalNotes || undefined,
       })
       setOrderItems([])
       setAdditionalNotes("")
@@ -331,6 +338,12 @@ function SalesContent() {
         order = await api.createOrder(orderPayload)
       }
 
+      printKitchenOrder({
+        tableNumber: tableNumber || undefined,
+        items: orderItems.map((i) => ({ name: i.product.name, quantity: i.quantity, notes: i.notes })),
+        notes: additionalNotes || undefined,
+      })
+
       const hasCustomerData = showInvoiceFields && invoiceData.clientName
       const paymentResult = await api.createMixedPayment({
         order_id: order.id, splits,
@@ -350,10 +363,10 @@ function SalesContent() {
       setAdditionalNotes("")
       setPaymentModalOpen(false)
       const change = (paymentResult as any)?.change || 0
-      const params = new URLSearchParams()
-      if (change > 0) params.set("change", String(change))
-      params.set("autoPrint", "true")
-      if (invoiceId) router.push(`/recibo/${invoiceId}?${params}`)
+      if (invoiceId) {
+        await printInvoice(invoiceId, change)
+        toast.success("Factura enviada a impresión")
+      }
     } catch (e: any) {
       toast.error(e.message || "Error")
     } finally {

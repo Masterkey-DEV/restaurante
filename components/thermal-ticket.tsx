@@ -18,7 +18,7 @@ interface Payment {
   amount: number
 }
 
-interface TicketData {
+export interface TicketData {
   invoice: Invoice & {
     invoice_items?: InvoiceItem[]
     customer_name?: string
@@ -53,8 +53,17 @@ interface TicketData {
 const IVA_LEYENDA = "No responsable del Impuesto sobre las Ventas – IVA"
 const IVA_LEYENDA2 = "(Parágrafo 3°, artículo 437 del E.T.)"
 
-function buildTicketHTML(data: TicketData): string {
+type PaperSize = "58mm" | "80mm"
+
+function buildTicketHTML(data: TicketData, paperSize: PaperSize = "80mm"): string {
   const { invoice: inv, order, payments, change, config } = data
+
+  const is58 = paperSize === "58mm"
+  const pageWidth = is58 ? "58mm" : "80mm"
+  const bodyWidth = is58 ? "48mm" : "72mm"
+  const fontSize = is58 ? "9px" : "11px"
+  const headerFontSize = is58 ? "13px" : "15px"
+  const smallFont = is58 ? "7px" : "9px"
 
   const displayName = config?.business_name || "Restaurante"
   const displayNit = config?.nit || "NIT pendiente"
@@ -62,6 +71,10 @@ function buildTicketHTML(data: TicketData): string {
   const displayPhone = config?.phone || ""
 
   const total = inv.total ?? 0
+  const subtotal = inv.subtotal ?? total
+  const ivaTotal = inv.iva_total ?? 0
+  const impoconsumo = inv.impoconsumo_total ?? 0
+  const impuestoBolsas = inv.impuesto_bolsas_total ?? 0
 
   const fmtDate = (d: string) => {
     const date = new Date(d)
@@ -76,33 +89,52 @@ function buildTicketHTML(data: TicketData): string {
   const fmt = (v: number) => formatCOP(v)
   const num = (v: number) => FORMATO_NUMERO.format(v)
 
-  let paymentHTML = ""
-  if (payments && payments.length > 0) {
-    paymentHTML = payments.map((p) =>
-      `<div class="row"><span>${PAYMENT_LABELS[p.type] || p.type}</span><span class="tr">${fmt(p.amount)}</span></div>`
-    ).join("")
-    if (change !== undefined && change > 0) {
-      paymentHTML += `<div class="row c-green b-t-dash pt-1 mt-1"><span class="b">Cambio</span><span class="tr b">${fmt(change)}</span></div>`
-    }
-  } else {
-    paymentHTML = '<span class="muted">—</span>'
-  }
+  const itemsHTML = (inv.invoice_items || []).map((item) => {
+    const name = item.description || ""
+    const qty = num(item.quantity)
+    const price = fmt(item.unit_price)
+    const lineTotal = fmt(item.subtotal)
+    return `<tr>
+  <td class="td-name">${name}</td>
+  <td class="td-qty">${qty} x ${price}</td>
+  <td class="td-total">${lineTotal}</td>
+</tr>`
+  }).join("\n")
 
-  const itemsHTML = (inv.invoice_items || []).map((item) =>
-    `<tr><td class="vtop truncate">${item.description || ""}</td><td class="vtop tc">${num(item.quantity)} x ${fmt(item.unit_price)}</td><td class="vtop tr">${fmt(item.subtotal)}</td></tr>`
-  ).join("")
+  const paymentHTML = (payments || []).map((p) =>
+    `<div class="pay-row">
+  <span>${PAYMENT_LABELS[p.type] || p.type}</span>
+  <span>${fmt(p.amount)}</span>
+</div>`
+  ).join("\n")
+
+  const changeHTML = change !== undefined && change > 0
+    ? `<div class="pay-row change">
+  <span>Cambio</span>
+  <span>${fmt(change)}</span>
+</div>`
+    : ""
 
   const dianHTML = [
-    inv.resolucion_dian ? `<div>Resolución DIAN: ${inv.resolucion_dian}</div>` : "",
-    inv.fecha_resolucion ? `<div>Fecha Resolución: ${new Date(inv.fecha_resolucion).toLocaleDateString("es-CO")}</div>` : "",
-    inv.rango_desde && inv.rango_hasta ? `<div>Rango: ${inv.rango_desde} a ${inv.rango_hasta}</div>` : "",
-    inv.cufe ? `<div class="b mt-05">CUFE:</div><div class="break-all fs-9">${inv.cufe}</div>` : "",
-    inv.track_id ? `<div class="b mt-05">TrackID:</div><div class="break-all fs-9">${inv.track_id}</div>` : "",
-  ].filter(Boolean).join("")
+    inv.resolucion_dian ? `<div class="d-label">Resoluci\u00f3n DIAN</div><div>${inv.resolucion_dian}</div>` : "",
+    inv.fecha_resolucion ? `<div class="d-label">Fecha Resoluci\u00f3n</div><div>${new Date(inv.fecha_resolucion).toLocaleDateString("es-CO")}</div>` : "",
+    inv.rango_desde && inv.rango_hasta ? `<div class="d-label">Rango</div><div>${inv.rango_desde} a ${inv.rango_hasta}</div>` : "",
+    inv.cufe ? `<div class="d-label">CUFE</div><div class="d-value">${inv.cufe}</div>` : "",
+    inv.track_id ? `<div class="d-label">TrackID</div><div class="d-value">${inv.track_id}</div>` : "",
+  ].filter(Boolean).join("\n")
 
   const qrHTML = inv.qr_code
-    ? `<div class="qr-wrap"><img src="${inv.qr_code}" width="80" height="80" alt="QR"/></div>`
+    ? `<div class="qr-wrap"><img src="${inv.qr_code}" width="${is58 ? "60" : "80"}" height="${is58 ? "60" : "80"}" alt="QR"/></div>`
     : ""
+
+  const taxRows = [
+    `<div class="total-row"><span>Subtotal</span><span>${fmt(subtotal)}</span></div>`,
+  ]
+  if (ivaTotal > 0) taxRows.push(`<div class="total-row"><span>IVA (19%)</span><span>${fmt(ivaTotal)}</span></div>`)
+  if (impoconsumo > 0) taxRows.push(`<div class="total-row"><span>Impoconsumo</span><span>${fmt(impoconsumo)}</span></div>`)
+  if (impuestoBolsas > 0) taxRows.push(`<div class="total-row"><span>Imp. bolsas</span><span>${fmt(impuestoBolsas)}</span></div>`)
+
+  const addressLine = [displayAddress, displayPhone ? `Tel: ${displayPhone}` : ""].filter(Boolean).join(" | ")
 
   return `<!DOCTYPE html>
 <html>
@@ -112,91 +144,110 @@ function buildTicketHTML(data: TicketData): string {
 <style>
   @page {
     margin: 0;
-    size: 80mm auto;
+    size: ${pageWidth} auto;
   }
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   body {
     font-family: 'Courier New', 'Lucida Console', monospace;
-    font-size: 11px;
-    line-height: 1.4;
-    width: 72mm;
+    font-size: ${fontSize};
+    line-height: 1.45;
+    width: ${bodyWidth};
     margin: 0 auto;
-    padding: 3mm 4mm;
+    padding: ${is58 ? "2mm 3mm" : "3mm 4mm"};
     color: #000;
     background: #fff;
   }
-  table { width: 100%; border-collapse: collapse; font-size: 11px; }
-  th, td { padding: 2px 0; text-align: left; }
 
-  .tc { text-align: center; }
-  .tr { text-align: right; }
-  .tl { text-align: left; }
-  .vtop { vertical-align: top; }
-  .b { font-weight: bold; }
-  .muted { color: #666; }
-  .c-green { color: #166534; }
-  .fs-9 { font-size: 9px; }
-  .fs-10 { font-size: 10px; }
-  .fs-lg { font-size: 14px; }
-  .break-all { word-break: break-all; }
-  .truncate { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 35mm; display: inline-block; }
-  .mt-05 { margin-top: 2px; }
-  .mt-1 { margin-top: 4px; }
-  .mb-1 { margin-bottom: 4px; }
-  .mb-2 { margin-bottom: 8px; }
-  .pt-1 { padding-top: 4px; }
-  .py-1 { padding-top: 3px; padding-bottom: 3px; }
+  .header { text-align: center; margin-bottom: ${is58 ? "2mm" : "3mm"}; }
+  .header .name { font-size: ${headerFontSize}; font-weight: 700; letter-spacing: 0.5px; }
+  .header .nit { font-size: ${smallFont}; margin-top: 1px; }
+  .header .regimen { font-size: ${smallFont}; margin-top: 1px; }
+  .header .contact { font-size: ${smallFont}; margin-top: 1px; color: #444; }
 
-  .b-t { border-top: 1px dashed #999; }
-  .b-b { border-bottom: 1px dashed #999; }
-  .b-t-dash { border-top: 1px dashed #999; }
-  .b-2 { border-top: 2px double #999; }
-  .sep { border-top: 1px dashed #999; margin: 6px 0; }
+  .hr { border: none; border-top: 1px dashed #000; margin: ${is58 ? "1.5mm" : "2mm"} 0; }
 
-  .row { display: flex; justify-content: space-between; align-items: center; }
-  .qr-wrap { display: flex; justify-content: center; margin-top: 6px; }
-  .thankyou { text-align: center; font-size: 9px; color: #999; margin-top: 10px; }
+  .info-grid { display: flex; justify-content: space-between; align-items: baseline; }
+  .info-left { font-weight: 700; }
+  .info-right { text-align: right; color: #444; font-size: ${smallFont}; }
 
-  .w-10 { width: 10%; }
-  .w-15 { width: 15%; }
-  .w-25 { width: 25%; }
+  .customer { margin: ${is58 ? "1.5mm" : "2mm"} 0; font-size: ${smallFont}; }
+  .customer .label { color: #555; }
+  .customer .value { font-weight: 600; }
+
+  table { width: 100%; border-collapse: collapse; font-size: inherit; }
+  thead th {
+    font-weight: 700;
+    padding: ${is58 ? "1mm" : "1.5mm"} 0;
+    border-bottom: 1px dashed #000;
+    text-align: left;
+  }
+  thead th:last-child { text-align: right; }
+  thead th:nth-child(2) { text-align: center; }
+  tbody td { padding: ${is58 ? "0.8mm" : "1mm"} 0; vertical-align: top; border-bottom: 1px dotted #ddd; }
+  tr:last-child td { border-bottom: none; }
+
+  .td-name { width: ${is58 ? "45%" : "50%"}; word-break: break-word; padding-right: 2mm; }
+  .td-qty { width: ${is58 ? "28%" : "25%"}; text-align: center; white-space: nowrap; }
+  .td-total { width: ${is58 ? "27%" : "25%"}; text-align: right; white-space: nowrap; }
+
+  .totals { margin-top: ${is58 ? "1.5mm" : "2mm"}; }
+  .total-row { display: flex; justify-content: space-between; align-items: center; padding: 0.5mm 0; font-size: ${smallFont}; }
+  .total-row.final { border-top: 1px dashed #000; margin-top: 1mm; padding-top: 1.5mm; font-weight: 700; font-size: ${fontSize}; }
+
+  .payments { margin-top: ${is58 ? "2mm" : "3mm"}; }
+  .payments .pay-title { font-weight: 700; margin-bottom: 1mm; }
+  .pay-row { display: flex; justify-content: space-between; align-items: center; padding: 0.5mm 0; }
+  .pay-row.change { border-top: 1px dashed #000; margin-top: 1mm; padding-top: 1mm; font-weight: 700; }
+
+  .dian-info { margin-top: ${is58 ? "2mm" : "3mm"}; font-size: ${smallFont}; color: #555; word-break: break-all; }
+  .dian-info .d-label { font-weight: 600; color: #333; margin-top: 1mm; }
+  .dian-info .d-value { font-size: ${is58 ? "6px" : "7.5px"}; line-height: 1.4; margin-top: 0.5mm; }
+
+  .qr-wrap { display: flex; justify-content: center; margin-top: ${is58 ? "2mm" : "3mm"}; }
+
+  .footer { text-align: center; margin-top: ${is58 ? "2mm" : "3mm"}; padding-top: ${is58 ? "1.5mm" : "2mm"}; border-top: 1px dashed #000; font-size: ${smallFont}; color: #666; }
 
   @media print {
-    body { width: 72mm; padding: 0 4mm; }
+    body { width: ${bodyWidth}; padding: ${is58 ? "2mm 3mm" : "3mm 4mm"}; }
     @page { margin: 0; }
   }
 </style>
 </head>
 <body>
 
-<div class="tc mb-2">
-  <div class="b fs-lg">${displayName}</div>
-  <div>NIT: ${displayNit}</div>
-  <div class="fs-10 b mt-05">${IVA_LEYENDA}</div>
-  <div class="fs-10">${IVA_LEYENDA2}</div>
-  ${displayAddress ? `<div>${displayAddress}</div>` : ""}
-  ${displayPhone ? `<div>Tel: ${displayPhone}</div>` : ""}
-  <div class="sep"></div>
-  <div class="b">FACTURA No: ${inv.invoice_number}</div>
-  <div class="muted">Fecha: ${fmtDate(inv.created_at)}</div>
-  ${order?.table_number ? `<div>Mesa: ${order.table_number}</div>` : `<div class="muted">Mesa: —</div>`}
+<div class="header">
+  <div class="name">${displayName}</div>
+  <div class="nit">NIT: ${displayNit}</div>
+  <div class="regimen">${IVA_LEYENDA}</div>
+  <div class="regimen">${IVA_LEYENDA2}</div>
+  ${addressLine ? `<div class="contact">${addressLine}</div>` : ""}
 </div>
 
-<div class="mb-1">
-  <div><span class="b">Cliente:</span> ${inv.customer_name || "Consumidor Final"}</div>
-  <div><span class="b">NIT:</span> ${inv.customer_document_number || "222222222"}</div>
-  ${inv.customer_email ? `<div class="fs-10 muted">${inv.customer_email}</div>` : ""}
+<div class="hr"></div>
+
+<div class="info-grid">
+  <div class="info-left">FACTURA No: ${inv.invoice_number}</div>
+  <div class="info-right">${fmtDate(inv.created_at)}</div>
+</div>
+<div class="info-grid" style="margin-top:0.5mm;">
+  <div class="info-left">Mesa: ${order?.table_number || "—"}</div>
 </div>
 
-<div class="sep"></div>
+<div class="customer">
+  <span class="label">Cliente:</span> <span class="value">${inv.customer_name || "Consumidor Final"}</span><br/>
+  <span class="label">NIT:</span> ${inv.customer_document_number || "222222222"}
+  ${inv.customer_email ? `<br/><span class="label">Email:</span> ${inv.customer_email}` : ""}
+</div>
+
+<div class="hr"></div>
 
 <table>
   <thead>
-    <tr class="b b-b">
-      <th class="tl">Producto</th>
-      <th class="tc w-25">Cant</th>
-      <th class="tr w-25">Valor</th>
+    <tr>
+      <th>Producto</th>
+      <th>Cant</th>
+      <th>Valor</th>
     </tr>
   </thead>
   <tbody>
@@ -204,41 +255,196 @@ function buildTicketHTML(data: TicketData): string {
   </tbody>
 </table>
 
-<div class="sep"></div>
-
-<div>
-  <div class="row b fs-lg"><span>TOTAL:</span><span class="tr">${fmt(total)}</span></div>
+<div class="totals">
+  ${taxRows.length > 0 ? taxRows.join("\n") : ""}
+  <div class="total-row final">
+    <span>TOTAL</span>
+    <span>${fmt(total)}</span>
+  </div>
 </div>
 
 ${payments && payments.length > 0 ? `
-<div class="sep"></div>
-<div>
-  <div class="b mb-1">MEDIOS DE PAGO</div>
+<div class="hr"></div>
+<div class="payments">
+  <div class="pay-title">MEDIOS DE PAGO</div>
   ${paymentHTML}
+  ${changeHTML}
 </div>
 ` : ""}
 
-${inv.cufe || inv.qr_code || dianHTML ? `
-<div class="sep"></div>
-<div class="muted">
+${inv.cufe || inv.qr_code || inv.resolucion_dian ? `
+<div class="hr"></div>
+<div class="dian-info">
   ${dianHTML}
 </div>
 ${qrHTML}
 ` : ""}
 
-<div class="thankyou">
-  <div class="sep"></div>
-  <div>¡Gracias por su compra!</div>
+<div class="footer">
+  \u00a1Gracias por su compra!
 </div>
 
 </body>
 </html>`
 }
 
-export function openPrintWindow(data: TicketData): Window | null {
+export { buildTicketHTML }
+export function openPrintWindow(data: TicketData, paperSize: PaperSize = "80mm"): Window | null {
   const w = window.open("", "_blank")
   if (!w) return null
-  w.document.write(buildTicketHTML(data))
+  w.document.write(buildTicketHTML(data, paperSize))
   w.document.close()
   return w
+}
+
+export function printKitchenOrder(data: {
+  tableNumber?: string
+  items: { name: string; quantity: number; notes?: string }[]
+  notes?: string
+  businessName?: string
+  nit?: string
+  address?: string
+  phone?: string
+}, paperSize: PaperSize = "80mm") {
+  const w = window.open("", "_blank")
+  if (!w) return
+
+  const is58 = paperSize === "58mm"
+  const pageWidth = is58 ? "58mm" : "80mm"
+  const bodyWidth = is58 ? "48mm" : "72mm"
+  const fontSize = is58 ? "10px" : "12px"
+  const headerFontSize = is58 ? "13px" : "15px"
+  const smallFont = is58 ? "8px" : "10px"
+
+  const now = new Date()
+  const time = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`
+  const date = `${String(now.getDate()).padStart(2, "0")}/${String(now.getMonth() + 1).padStart(2, "0")}/${now.getFullYear()}`
+
+  const itemsHTML = data.items.map((item) => {
+    const notes = item.notes
+      ? `<div class="item-note">→ ${item.notes}</div>`
+      : ""
+    return `<tr>
+  <td class="td-name"><span class="b">${item.name}</span>${notes}</td>
+  <td class="td-qty">x ${item.quantity}</td>
+</tr>`
+  }).join("\n")
+
+  const addressLine = [data.address, data.phone ? `Tel: ${data.phone}` : ""].filter(Boolean).join(" | ")
+
+  const html = `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8"/>
+<title>Comando - Mesa ${data.tableNumber || "—"}</title>
+<style>
+  @page { margin: 0; size: ${pageWidth} auto; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body {
+    font-family: 'Courier New', 'Lucida Console', monospace;
+    font-size: ${fontSize};
+    line-height: 1.45;
+    width: ${bodyWidth};
+    margin: 0 auto;
+    padding: ${is58 ? "2mm 3mm" : "3mm 4mm"};
+    color: #000;
+    background: #fff;
+  }
+
+  .header { text-align: center; margin-bottom: ${is58 ? "2mm" : "3mm"}; }
+  .header .name { font-size: ${headerFontSize}; font-weight: 700; letter-spacing: 0.5px; }
+  .header .nit { font-size: ${smallFont}; margin-top: 1px; }
+  .header .contact { font-size: ${smallFont}; margin-top: 1px; color: #444; }
+
+  .hr { border: none; border-top: 1px dashed #000; margin: ${is58 ? "1.5mm" : "2mm"} 0; }
+
+  .title-section { text-align: center; margin: ${is58 ? "1.5mm" : "2mm"} 0; }
+  .title-section .kitchen-title { font-size: ${is58 ? "14px" : "18px"}; font-weight: 700; }
+  .title-section .meta { font-size: ${smallFont}; margin-top: 0.5mm; color: #444; }
+
+  table { width: 100%; border-collapse: collapse; font-size: inherit; }
+  thead th {
+    font-weight: 700;
+    padding: ${is58 ? "1mm" : "1.5mm"} 0;
+    border-bottom: 1px dashed #000;
+    text-align: left;
+  }
+  thead th:last-child { text-align: center; }
+  tbody td { padding: ${is58 ? "0.8mm" : "1.2mm"} 0; vertical-align: top; border-bottom: 1px dotted #ddd; }
+  tr:last-child td { border-bottom: none; }
+
+  .td-name { width: "75%"; word-break: break-word; padding-right: 2mm; }
+  .td-qty { width: "25%"; text-align: center; white-space: nowrap; font-weight: 700; font-size: ${is58 ? "11px" : "14px"}; }
+
+  .item-note { font-size: ${is58 ? "8px" : "9px"}; color: #555; font-style: italic; margin-top: 0.5mm; padding-left: 1mm; }
+
+  .notes-section { margin-top: ${is58 ? "2mm" : "3mm"}; font-size: ${smallFont}; color: #555; }
+  .notes-section .notes-label { font-weight: 600; color: #333; }
+
+  .footer { text-align: center; margin-top: ${is58 ? "2mm" : "3mm"}; padding-top: ${is58 ? "1.5mm" : "2mm"}; border-top: 1px dashed #000; font-size: ${smallFont}; color: #666; }
+
+  @media print {
+    body { width: ${bodyWidth}; padding: ${is58 ? "2mm 3mm" : "3mm 4mm"}; }
+    @page { margin: 0; }
+  }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <div class="name">${data.businessName || "RESTAURANTE"}</div>
+  ${data.nit ? `<div class="nit">NIT: ${data.nit}</div>` : ""}
+  ${addressLine ? `<div class="contact">${addressLine}</div>` : ""}
+</div>
+
+<div class="hr"></div>
+
+<div class="title-section">
+  <div class="kitchen-title">COMANDO DE COCINA</div>
+  <div class="meta">${date} ${time}</div>
+  <div class="meta" style="font-size:${is58 ? "10px" : "12px"}; font-weight:700; color:#000; margin-top:0.5mm;">
+    Mesa: ${data.tableNumber || "—"}
+  </div>
+</div>
+
+<div class="hr"></div>
+
+<table>
+  <thead>
+    <tr>
+      <th>Producto</th>
+      <th>Cant</th>
+    </tr>
+  </thead>
+  <tbody>
+    ${itemsHTML}
+  </tbody>
+</table>
+
+${data.notes ? `
+<div class="hr"></div>
+<div class="notes-section">
+  <span class="notes-label">Notas generales:</span>
+  <div>${data.notes}</div>
+</div>
+` : ""}
+
+<div class="footer">
+  \u00a1Gracias por su compra!
+</div>
+
+</body>
+</html>`
+
+  w.document.write(html)
+  w.document.close()
+
+  w.onload = () => {
+    w.focus()
+    setTimeout(() => {
+      w.print()
+      setTimeout(() => w.close(), 500)
+    }, 300)
+  }
 }

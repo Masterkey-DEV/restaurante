@@ -11,6 +11,8 @@ import { useProducts } from "@/hooks/use-products"
 import { useAuth } from "@/components/auth-provider"
 import MixedPaymentModal from "@/components/mixed-payment-modal"
 import { api, facturasApi } from "@/lib/api"
+import { useThermalPrint } from "@/hooks/use-thermal-print"
+import { printKitchenOrder } from "@/components/thermal-ticket"
 import { Button } from "@/components/ui/button"
 import { Suspense } from "react"
 
@@ -297,6 +299,7 @@ function CajeroContent() {
   const goToCierre = () => router.push("/dashboard/caja")
 
   const [savingDraft, setSavingDraft] = useState(false)
+  const { printInvoice } = useThermalPrint()
 
   const activeTableNumber = tableNumber || manualTableNumber
 
@@ -309,6 +312,11 @@ function CajeroContent() {
         table_id: tableId || undefined,
         notes: additionalNotes || undefined,
         items: orderItems.map((i) => ({ product_id: i.product.id, quantity: i.quantity, unit_price: i.product.price, notes: i.notes })),
+      })
+      printKitchenOrder({
+        tableNumber: activeTableNumber,
+        items: orderItems.map((i) => ({ name: i.product.name, quantity: i.quantity, notes: i.notes })),
+        notes: additionalNotes || undefined,
       })
       setOrderItems([])
       setAdditionalNotes("")
@@ -326,6 +334,11 @@ function CajeroContent() {
         table_id: tableId || undefined,
         notes: additionalNotes || undefined,
         items: orderItems.map((i) => ({ product_id: i.product.id, quantity: i.quantity, unit_price: i.product.price, notes: i.notes })),
+      })
+      printKitchenOrder({
+        tableNumber: activeTableNumber,
+        items: orderItems.map((i) => ({ name: i.product.name, quantity: i.quantity, notes: i.notes })),
+        notes: additionalNotes || undefined,
       })
       const hasCustomerData = !!invoiceData.clientName
 
@@ -411,10 +424,10 @@ function CajeroContent() {
       setPaymentModalOpen(false)
       refreshLiveTotals()
       const change = (paymentResult as any)?.change || 0
-      const params = new URLSearchParams()
-      if (change > 0) params.set("change", String(change))
-      params.set("autoPrint", "true")
-      if (invoiceId) router.push(`/recibo/${invoiceId}?${params}`)
+      if (invoiceId) {
+        await printInvoice(invoiceId, change)
+        toast.success("Factura enviada a impresión")
+      }
     } catch (e: any) { toast.error(e.message || "Error al procesar pago") }
     finally { setProcessing(false) }
   }

@@ -4,6 +4,7 @@ import { forwardRef, useImperativeHandle, useRef, useEffect, useState } from "re
 import Image from "next/image"
 import { api } from "@/lib/api"
 import { formatCOP, PAYMENT_LABELS, FORMATO_NUMERO } from "@/lib/format"
+import { buildTicketHTML, type TicketData } from "@/components/thermal-ticket"
 import type { RestaurantConfig } from "@/lib/types"
 import type { Invoice } from "@/lib/api"
 
@@ -50,7 +51,7 @@ interface ReceiptData {
 }
 
 export interface ReceiptHandle {
-  print: () => void
+  print: (paperSize?: "58mm" | "80mm") => void
 }
 
 function Separador() {
@@ -77,47 +78,26 @@ const Receipt = forwardRef<ReceiptHandle, ReceiptData>(function Receipt(props, r
   }, [])
 
   useImperativeHandle(ref, () => ({
-    print: () => {
+    print: (paperSize?: "58mm" | "80mm") => {
       const w = window.open("", "_blank")
       if (!w) return
-      const html = `
-        <!DOCTYPE html>
-        <html>
-        <head>
-          <title>Factura - ${inv.invoice_number}</title>
-          <style>
-            @page { margin: 0; size: 80mm auto; }
-            body { font-family: 'Courier New', monospace; font-size: 11px; margin: 0; padding: 8px; color: #000; }
-            table { width: 100%; border-collapse: collapse; font-size: 11px; }
-            th, td { padding: 3px 0; text-align: left; }
-            .text-right { text-align: right; }
-            .text-center { text-align: center; }
-            .border-t { border-top: 1px dashed #999; }
-            .border-b { border-bottom: 1px dashed #999; }
-            .border-double-t { border-top: 3px double #999; }
-            .font-bold { font-weight: bold; }
-            .text-lg { font-size: 14px; }
-            .text-sm { font-size: 9px; }
-            .mt-1 { margin-top: 4px; }
-            .mb-1 { margin-bottom: 4px; }
-            .mt-2 { margin-top: 8px; }
-            .mb-2 { margin-bottom: 8px; }
-            .py-1 { padding-top: 3px; padding-bottom: 3px; }
-            .truncate { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 120px; }
-            .break-all { word-break: break-all; }
-            .text-green { color: #166534; }
-            .text-muted { color: #666; }
-            @media print { body { -webkit-print-color-adjust: exact; } }
-          </style>
-        </head>
-        <body>
-          ${contentRef.current?.innerHTML || ""}
-          <script>window.print(); window.close();</script>
-        </body>
-        </html>
-      `
+      const ticketData: TicketData = {
+        invoice: inv,
+        order: props.order,
+        payments: props.payments,
+        change: props.change,
+        config: props.config,
+      }
+      const html = buildTicketHTML(ticketData, paperSize || "80mm")
       w.document.write(html)
       w.document.close()
+      w.onload = () => {
+        w.focus()
+        setTimeout(() => {
+          w.print()
+          setTimeout(() => w.close(), 500)
+        }, 300)
+      }
     },
   }))
 
