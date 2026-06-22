@@ -34,7 +34,8 @@ export default function CocinaPage() {
 
         const res = await realtime.subscribe("kitchen:orders")
         if (res.ok) {
-          realtime.on("order_updated", () => { if (mounted) refetch() })
+          realtime.on("order_updated", () => { if (mounted) refetch({ silent: true }) })
+          realtime.on("data_changed", () => { if (mounted) refetch({ silent: true }) })
         }
       } catch {
         if (mounted) setRealtimeStatus("disconnected")
@@ -61,16 +62,36 @@ export default function CocinaPage() {
     { key: "listo" as OrderStatus, label: "Listos", icon: Package },
   ]
 
+  const currentOrder = (id: string) => orders.find((o) => o.id === id)
+
   const handleAccept = async (id: string) => {
+    const order = currentOrder(id)
+    if (!order) return
+    if (order.status !== "pendiente") {
+      toast.info(`El pedido ya fue ${order.status === "preparacion" ? "iniciado" : "procesado"}`)
+      refetch({ silent: true })
+      return
+    }
     setActionLoading(id)
-    try { await acceptOrder(id) } catch (e: any) { toast.error(e.message || "Error") }
-    finally { setActionLoading(null) }
+    try { await acceptOrder(id) } catch (e: any) {
+      toast.error(e.message || "Error")
+      refetch({ silent: true })
+    } finally { setActionLoading(null) }
   }
 
   const handleMarkReady = async (id: string) => {
+    const order = currentOrder(id)
+    if (!order) return
+    if (order.status !== "preparacion") {
+      toast.info(`El pedido aún está ${order.status === "pendiente" ? "pendiente" : "en otro estado"}`)
+      refetch({ silent: true })
+      return
+    }
     setActionLoading(id)
-    try { await markReady(id) } catch (e: any) { toast.error(e.message || "Error") }
-    finally { setActionLoading(null) }
+    try { await markReady(id) } catch (e: any) {
+      toast.error(e.message || "Error")
+      refetch({ silent: true })
+    } finally { setActionLoading(null) }
   }
 
   const handleItemToggle = async (itemId: string, currentStatus: string) => {
@@ -136,7 +157,7 @@ export default function CocinaPage() {
             <Radio className={cn("h-3 w-3", realtimeStatus === "connected" && "animate-pulse")} />
             {realtimeStatus === "connected" ? "En vivo" : realtimeStatus === "connecting" ? "Conectando..." : "Offline"}
           </span>
-          <Button variant="outline" size="sm" onClick={refetch} disabled={loading}>
+          <Button variant="outline" size="sm" onClick={() => refetch()} disabled={loading}>
             <Loader2 className={cn("h-4 w-4 mr-1", loading && "animate-spin")} />
             Actualizar
           </Button>

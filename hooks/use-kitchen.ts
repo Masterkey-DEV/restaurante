@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { apiOffline as api } from '@/lib/api-offline'
 import type { OrderStatus } from '@/lib/types'
 
@@ -36,54 +36,66 @@ export function useKitchen() {
   const [orders, setOrders] = useState<KitchenOrder[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const mounted = useRef(true)
 
-  const fetch = useCallback(async () => {
+  const fetch = useCallback(async (opts?: { silent?: boolean }) => {
     try {
-      setLoading(true)
+      if (!opts?.silent) setLoading(true)
       setError(null)
       const [queue, readyOrders] = await Promise.all([
         api.getKitchenQueue() as Promise<KitchenOrder[]>,
         api.getKitchenReady() as Promise<KitchenOrder[]>,
       ])
+      if (!mounted.current) return
       const merged = [...queue, ...readyOrders].map((o) => ({
         ...o,
         time: formatElapsed(o.time),
       }))
       setOrders(merged)
     } catch (e: any) {
-      setError(e.message || 'Error al cargar órdenes')
+      if (mounted.current) setError(e.message || 'Error al cargar órdenes')
     } finally {
-      setLoading(false)
+      if (mounted.current) setLoading(false)
     }
   }, [])
 
   useEffect(() => {
+    mounted.current = true
     fetch()
-    const interval = setInterval(fetch, 30000)
-    return () => clearInterval(interval)
+    const interval = setInterval(() => fetch({ silent: true }), 10000)
+    return () => {
+      mounted.current = false
+      clearInterval(interval)
+    }
   }, [fetch])
 
   const acceptOrder = useCallback(async (id: string) => {
     await api.acceptOrder(id)
-    await fetch()
+    setOrders((prev) =>
+      prev.map((o) => (o.id === id ? { ...o, status: 'preparacion' as OrderStatus } : o))
+    )
+    fetch({ silent: true }).catch(() => {})
   }, [fetch])
 
   const markReady = useCallback(async (id: string) => {
     await api.markOrderReady(id)
-    await fetch()
+    setOrders((prev) => prev.filter((o) => o.id !== id))
+    fetch({ silent: true }).catch(() => {})
   }, [fetch])
 
   const updateItemStatus = useCallback(async (itemId: string, status: string) => {
     await api.updateItemStatus(itemId, status)
     setOrders((prev) =>
-      prev.map((order) => ({
-        ...order,
-        items: order.items.map((item) =>
+      prev.map((order) => {
+        const items = order.items.map((item) =>
           item.id === itemId
             ? { ...item, status, completed: status === 'listo' || status === 'entregado' || status === 'cancelado' }
             : item
-        ),
-      }))
+        )
+        // If all items are completed and order is in preparation, keep it in preparation
+        // (user will click Mark Ready). Otherwise just update items.
+        return { ...order, items }
+      })
     )
   }, [])
 
