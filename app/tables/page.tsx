@@ -13,7 +13,7 @@ import {
 import Link from "next/link"
 import { useTables, type DisplayTable, type TableStatus } from "@/hooks/use-tables"
 import { MergeTablesModal } from "@/components/merge-tables-modal"
-import { api } from "@/lib/api"
+import { apiOffline as api } from "@/lib/api-offline"
 
 const statusConfig: Record<string, { label: string; bgColor: string; textColor: string; dotColor: string }> = {
   libre: { label: "Libre", bgColor: "bg-card", textColor: "text-foreground", dotColor: "bg-gray-300" },

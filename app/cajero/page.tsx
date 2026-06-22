@@ -2,17 +2,20 @@
 
 import { useState, useEffect, useMemo, useRef } from "react"
 import { useSearchParams, useRouter } from "next/navigation"
-import { Search, Minus, Plus, Save, CreditCard, ChevronDown, ChevronUp, UtensilsCrossed, Loader2, DollarSign, LogOut, AlertTriangle, ArrowDownToLine, ArrowUpFromLine, X } from "lucide-react"
+import { Search, Minus, Plus, Save, CreditCard, ChevronDown, ChevronUp, UtensilsCrossed, Loader2, DollarSign, LogOut, AlertTriangle, ArrowDownToLine, ArrowUpFromLine, X, WifiOff } from "lucide-react"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
 import { formatCOP, IVA_RATE, CURRENCY } from "@/lib/format"
 import Image from "next/image"
 import { useProducts } from "@/hooks/use-products"
 import { useAuth } from "@/components/auth-provider"
+import { useOnlineStatus } from "@/hooks/use-online-status"
 import MixedPaymentModal from "@/components/mixed-payment-modal"
-import { api, facturasApi } from "@/lib/api"
+import { apiOffline as api } from "@/lib/api-offline"
 import { Button } from "@/components/ui/button"
 import { Suspense } from "react"
+import { createRealtime } from "@/lib/realtime"
+import { getNetworkState } from "@/lib/network"
 
 interface ProductoDisplay {
   id: string
@@ -33,7 +36,7 @@ function ProductCard({ product, onAdd }: { product: ProductoDisplay; onAdd: () =
     <div className="group relative bg-card rounded-xl overflow-hidden border border-border hover:border-primary/50 hover:shadow-md transition-all duration-200">
       <div className="h-28 bg-muted relative">
         {product.image ? (
-          <Image src={product.image} alt={product.name} fill className="object-cover group-hover:scale-105 transition-transform duration-300" crossOrigin="anonymous" />
+          <Image src={product.image} alt={product.name} fill className="object-cover group-hover:scale-105 transition-transform duration-300" />
         ) : (
           <div className="w-full h-full flex items-center justify-center text-muted-foreground/40"><UtensilsCrossed className="h-10 w-10" /></div>
         )}
@@ -89,6 +92,8 @@ function CajeroContent() {
   const tableNumber = searchParams.get("table") || ""
   const { products: apiProducts, categories: apiCategories, loading: productsLoading } = useProducts()
   const { user } = useAuth()
+  const { mode: connectionMode, pendingCount } = useOnlineStatus()
+  const isOffline = connectionMode === 'offline'
 
   const [registerOpen, setRegisterOpen] = useState<boolean | null>(null)
   const [registerId, setRegisterId] = useState<string | null>(null)
@@ -120,16 +125,9 @@ function CajeroContent() {
 
   const initRealtime = async () => {
     try {
-      const { createClient } = await import("@insforge/sdk")
-      const accessToken = typeof window !== "undefined" ? localStorage.getItem("accessToken") : null
-      if (!accessToken) return
-      const insforge = createClient({
-        baseUrl: process.env.NEXT_PUBLIC_INSFORGE_BASE_URL || "https://n89dh6y6.us-east.insforge.app",
-        anonKey: process.env.NEXT_PUBLIC_INSFORGE_ANON_KEY || "",
-      })
-      ;(insforge as any).getHttpClient().setAuthToken(accessToken)
-      await insforge.realtime.connect()
-      realtimeRef.current = insforge
+      const { mode } = getNetworkState()
+      const realtime = await createRealtime(mode)
+      realtimeRef.current = realtime
     } catch (e) {
       console.warn("Realtime setup failed, falling back to polling", e)
     }
@@ -139,10 +137,10 @@ function CajeroContent() {
     if (!realtimeRef.current) return
     try {
       const channel = `cash-register:${regId}`
-      const res = await realtimeRef.current.realtime.subscribe(channel)
+      const res = await realtimeRef.current.subscribe(channel)
       if (!res.ok) return
-      realtimeRef.current.realtime.off("totals_changed")
-      realtimeRef.current.realtime.on("totals_changed", (payload: any) => {
+      realtimeRef.current.off("totals_changed")
+      realtimeRef.current.on("totals_changed", (payload: any) => {
         const p = payload?.payload || payload
         const init = Number(p.initial_amount ?? 0)
         const sales = Number(p.total_sales ?? 0)
@@ -179,14 +177,14 @@ function CajeroContent() {
 
     return () => {
       if (realtimeRef.current) {
-        try { realtimeRef.current.realtime.disconnect() } catch (e) { console.error('[Cajero] disconnect failed:', e) }
+        try { realtimeRef.current.disconnect() } catch (e) { console.error('[Cajero] disconnect failed:', e) }
         realtimeRef.current = null
       }
     }
   }, [])
 
   const products = useMemo(() =>
-    apiProducts.map((p) => ({ id: p.id, name: p.name, price: Number(p.price), category: p.categories?.name || "General", image: p.image_url || "" })),
+    apiProducts.map((p) => ({ id: p.id, name: p.name, price: Number(p.price), category: p.categories?.name || "General", image: p.image_url || p.image_path || "" })),
     [apiProducts]
   )
   const productIvaMap = useMemo(() => {
@@ -329,46 +327,6 @@ function CajeroContent() {
       })
       const hasCustomerData = !!invoiceData.clientName
 
-      let dianResult = undefined
-      if (hasCustomerData) {
-        try {
-          const medioPagoMap: Record<string, string> = {
-            efectivo: "10", tarjeta_debito: "02", tarjeta_credito: "01",
-            transferencia: "42", qr: "48", nequi: "48", daviplata: "48",
-          }
-          const docTypeMap: Record<string, string> = {
-            CC: "13", NIT: "31", CE: "22", Pasaporte: "41", Otro: "13",
-          }
-          dianResult = await facturasApi.emitirFactura({
-            receptor: {
-              tipo_documento: docTypeMap[invoiceData.docType] || "13",
-              numero_documento: invoiceData.docNumber,
-              nombre: invoiceData.clientName,
-              correo: invoiceData.clientEmail || undefined,
-              direccion: invoiceData.clientAddress || undefined,
-            },
-            items: orderItems.map((i) => ({
-              descripcion: i.product.name,
-              cantidad: i.quantity,
-              precio_unitario: i.product.price,
-              unidad: "EA",
-              impuesto: {
-                codigo: (productIvaMap[i.product.id] || 19) > 0 ? "01" : "ZZ",
-                porcentaje: productIvaMap[i.product.id] || 19,
-              },
-            })),
-            forma_pago: "1",
-            medio_pago: medioPagoMap[splits[0]?.type] || "10",
-          })
-          toast.success("Factura electrónica generada por el servicio DIAN", {
-            description: `Factura: ${dianResult.numero_factura} | ${dianResult.estado_dian}`,
-            duration: 4000,
-          })
-        } catch (e: any) {
-          console.warn("Facturas API no disponible, el backend lo intentará:", e.message)
-        }
-      }
-
       const paymentResult = await api.createMixedPayment({
         order_id: order.id, splits,
         customer_name: hasCustomerData ? invoiceData.clientName : undefined,
@@ -377,31 +335,13 @@ function CajeroContent() {
         customer_email: invoiceData.clientEmail || undefined,
         customer_phone: invoiceData.clientPhone || undefined,
         customer_address: invoiceData.clientAddress || undefined,
-        dian_result: dianResult,
       })
       let invoiceId = ""
       const invoice = await api.getInvoiceByOrderId(order.id)
       if (invoice) {
         invoiceId = invoice.id
         if (hasCustomerData) {
-          if (invoice.status === "emitida" && invoice.cufe) {
-            toast.success(`Factura ${invoice.invoice_number} emitida`, {
-              description: `CUFE: ${invoice.cufe.slice(0, 24)}... | DIAN: ${invoice.mensaje_dian || "Aprobada"}`,
-              duration: 6000,
-            })
-          } else if (invoice.status === "rechazada") {
-            toast.error("Factura rechazada por DIAN", {
-              description: invoice.mensaje_dian || "Error en validación",
-              duration: 6000,
-            })
-          } else if (invoice.status === "pendiente") {
-            toast.warning("Factura pendiente de envío a DIAN", {
-              description: "Se reintentará automáticamente",
-              duration: 5000,
-            })
-          } else {
-            toast.success("Factura generada exitosamente")
-          }
+          toast.success(`Factura ${invoice.invoice_number} generada exitosamente`)
         } else {
           toast.success("Pago procesado exitosamente")
         }
@@ -414,7 +354,10 @@ function CajeroContent() {
       const params = new URLSearchParams()
       if (change > 0) params.set("change", String(change))
       params.set("autoPrint", "true")
-      if (invoiceId) router.push(`/recibo/${invoiceId}?${params}`)
+      if (invoiceId) {
+        params.set("id", invoiceId)
+        router.push(`/recibo?${params}`)
+      }
     } catch (e: any) { toast.error(e.message || "Error al procesar pago") }
     finally { setProcessing(false) }
   }
@@ -466,6 +409,12 @@ function CajeroContent() {
             className="px-3 py-1 text-xs rounded bg-amber-700/50 text-amber-200 hover:bg-amber-700/80 transition-colors disabled:opacity-50">
             {closingStale ? "Cerrando..." : "Cerrar ahora"}
           </button>
+        </div>
+      )}
+      {isOffline && (
+        <div className="bg-amber-950/30 border-b border-amber-800/50 px-4 py-2.5 flex items-center text-sm">
+          <WifiOff className="h-4 w-4 text-amber-400 mr-2" />
+          <span className="text-amber-300">Modo offline — Solo pagos en efectivo. {pendingCount > 0 ? `${pendingCount} operaciones pendientes de sincronizar.` : ''}</span>
         </div>
       )}
       <div className="flex h-[calc(100vh-4rem)]">
@@ -636,7 +585,7 @@ function CajeroContent() {
           </div>
         </div>
       </div>
-      <MixedPaymentModal open={paymentModalOpen} onClose={() => setPaymentModalOpen(false)} total={total} onConfirm={handleConfirmPayment} processing={processing} />
+      <MixedPaymentModal open={paymentModalOpen} onClose={() => setPaymentModalOpen(false)} total={total} onConfirm={handleConfirmPayment} processing={processing} isOffline={isOffline} />
     </>
   )
 }

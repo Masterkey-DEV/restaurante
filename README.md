@@ -1,25 +1,24 @@
-# RestoPro - Sistema de Gestión de Restaurante
+# RestoPro - Sistema de Gestión de Restaurante (Local-First)
 
-Sistema full-stack para administración de restaurantes con API REST, autenticación JWT, base de datos PostgreSQL, validaciones, logs y manejo de excepciones.
+Sistema full-stack para administración de restaurantes 100% offline-capaz. Backend local en Rust + SQLite, frontend Next.js, autenticación JWT y almacenamiento local de imágenes.
 
 ## Stack
 
 - **Frontend:** Next.js 16 + React 19 + TypeScript + Tailwind CSS 4 + shadcn/ui
-- **Backend:** InsForge Edge Functions (Deno/TypeScript) con arquitectura por capas
-- **Base de datos:** PostgreSQL administrado por InsForge
-- **Autenticación:** JWT mediante InsForge Auth
+- **Backend:** Rust (Axum) + SQLite (`local-server/`)
+- **Autenticación:** JWT firmado con `JWT_SECRET` + bcrypt
+- **Almacenamiento:** Sistema de archivos local para imágenes (`uploads/`)
+- **Realtime:** WebSocket nativo a `ws://localhost:3001/api/ws/kitchen`
 - **Desktop:** Tauri v2 (opcional)
 
 ## Arquitectura
 
 ```
-Controller (ruteo HTTP)
-    ↓
-Service (lógica de negocio)
-    ↓
-Repository (acceso a datos via InsForge SDK)
-    ↓
-PostgreSQL (RLS policies + triggers + funciones)
+Frontend Next.js (apiOffline + indexedDB cache)
+              ↓
+      Rust Local Server (Axum)
+              ↓
+          SQLite (local)
 ```
 
 ### Módulos implementados
@@ -28,13 +27,13 @@ PostgreSQL (RLS policies + triggers + funciones)
 |--------|-----------|-------|
 | Auth | login, me, profile | Todos |
 | Categorías | CRUD completo | Gerente |
-| Productos | CRUD + búsqueda + filtros | Gerente |
+| Productos | CRUD + búsqueda + filtros + imagen local | Gerente |
 | Mesas | CRUD + cambio de estado | Gerente (CRUD), Cajero (estado) |
 | Caja | apertura, cierre, movimientos | Gerente, Cajero |
 | Pedidos | crear, listar, cambiar estado | Gerente, Cajero |
 | Cocina | cola, listos, aceptar, marcar listo, incidencias | Cocinero, Gerente |
 | Pagos | registrar, pagos mixtos | Gerente, Cajero |
-| Facturación | emitir, nota crédito, reenvío email | Gerente, Cajero |
+| Facturación | emitir, nota crédito | Gerente, Cajero |
 | Inventario | stock, movimientos, alertas stock bajo | Gerente |
 | Proveedores | CRUD | Gerente |
 | Reportes | ventas, por cajero, top productos, rentabilidad, export CSV | Gerente |
@@ -43,33 +42,48 @@ PostgreSQL (RLS policies + triggers + funciones)
 
 ### Roles
 
-- **Gerente**: acceso total (CRUD en todos los módulos, reportes, auditoría)
-- **Cajero**: caja, ventas, pagos, facturación
-- **Cocinero**: solo cocina (ver cola, preparar, marcar listo)
+- **Gerente**: acceso total
+- **Cajero**: caja, ventas, pagos, facturación, reservas
+- **Cocinero**: solo cocina
 
 ## Requisitos
 
 - Node.js 20+
+- Rust 1.80+
 - npm/pnpm/bun
 
 ## Instalación
 
 ```bash
-# Instalar dependencias
+# Instalar dependencias del frontend
 npm install
 
-# Iniciar entorno de desarrollo
+# Iniciar el servidor local
+cd local-server
+cargo run
+
+# En otra terminal, iniciar el frontend
 npm run dev
 ```
 
 ## Configuración
 
-Crear `.env.local` con:
+Copiar `.env.example` a `.env.local` y ajustar:
 
 ```env
-NEXT_PUBLIC_INSFORGE_BASE_URL=https://n89dh6y6.us-east.insforge.app
-NEXT_PUBLIC_API_URL=https://n89dh6y6.functions.insforge.app/api
+NEXT_PUBLIC_API_URL=http://localhost:3001/api
+JWT_SECRET=cambia-esto-en-produccion
+UPLOAD_DIR=uploads
 ```
+
+## Docker
+
+```bash
+docker compose up -d local-server prod
+```
+
+- Frontend: http://localhost:3000
+- API local: http://localhost:3001/api
 
 ## Usuarios de prueba
 
@@ -81,19 +95,31 @@ NEXT_PUBLIC_API_URL=https://n89dh6y6.functions.insforge.app/api
 
 ## API REST
 
-Base URL: `https://n89dh6y6.functions.insforge.app/api`
+Base URL: `http://localhost:3001/api`
 
 ### Autenticación
 
 ```
 POST /api/auth/login       { email, password } → { accessToken, user }
 GET  /api/auth/me          → usuario actual
-PUT  /api/auth/profile     { name, ... } → perfil actualizado
+PUT  /api/auth/profile     { name, role? } → perfil actualizado
 ```
+
+### Subida de imágenes
+
+```
+POST /api/upload/product-image
+Content-Type: multipart/form-data
+Authorization: Bearer <token>
+
+image: <archivo jpg/png/webp>
+```
+
+Retorna `{ success, filename, url }`. Las imágenes se sirven desde `/uploads/<filename>`.
 
 ### Endpoints principales
 
-Todos requieren header `Authorization: Bearer <token>`.
+Todos requieren header `Authorization: Bearer <token>` (salvo `/api/health`).
 
 #### Categorías
 ```
@@ -108,7 +134,7 @@ DELETE /api/categories/:id
 ```
 GET    /api/products?page=1&search=&category_id=&active=true
 GET    /api/products/:id
-POST   /api/products        { code, name, price, category_id, ... }
+POST   /api/products        { code, name, price, category_id, image_url?, image_path?, iva_percentage }
 PUT    /api/products/:id    { ... }
 DELETE /api/products/:id
 ```
@@ -118,88 +144,60 @@ DELETE /api/products/:id
 GET    /api/tables
 GET    /api/tables/:id
 POST   /api/tables          { table_number, capacity }
-PUT    /api/tables/:id      { ... }
+PUT    /api/tables/:id      { table_number, capacity }
 PATCH  /api/tables/status/:id { status }
+DELETE /api/tables/:id
+```
+
+#### Pedidos
+```
+GET    /api/orders
+GET    /api/orders/pending
+GET    /api/orders/:id
+POST   /api/orders          { table_id?, table_ids?, items, ... }
+PUT    /api/orders/:id      { notes }
+PATCH  /api/orders/status/:id { status }
+POST   /api/orders/:id/add-items { items }
+POST   /api/orders/merge-tables { table_ids }
+POST   /api/orders/split-bill { order_id, groups, ... }
+```
+
+#### Pagos
+```
+GET    /api/payments/order/:order_id
+POST   /api/payments        { order_id, type, amount, reference?, ... }
+POST   /api/payments/mixed  { order_id, splits[], ... }
 ```
 
 #### Caja
 ```
 GET    /api/cash-register/current
-POST   /api/cash-register/open   { initial_amount, observations }
-POST   /api/cash-register/close/:id  { counted_cash }
-```
-
-#### Pedidos
-```
-GET    /api/orders?status=&table_id=
-POST   /api/orders   { table_id, items: [{ product_id, quantity, unit_price }], ... }
-PATCH  /api/orders/status/:id  { status }
+GET    /api/cash-register/history
+POST   /api/cash-register/open { initial_amount, observations? }
+POST   /api/cash-register/close/:id { counted_cash, observations?, order_actions? }
+POST   /api/cash-register/movement { type, amount, description?, cash_register_id? }
 ```
 
 #### Cocina
 ```
 GET    /api/kitchen/queue
 GET    /api/kitchen/ready
-PATCH  /api/kitchen/accept/:id
-PATCH  /api/kitchen/mark-ready/:id
-POST   /api/kitchen/incident  { order_id, message }
+POST   /api/kitchen/accept/:id
+POST   /api/kitchen/mark-ready/:id
+POST   /api/kitchen/item-status/:id { status }
+POST   /api/kitchen/incident { order_id, message }
+GET    /api/ws/kitchen
 ```
 
-#### Pagos
-```
-POST /api/payments  { order_id, type, amount, reference }
-```
-
-#### Facturación
-```
-POST /api/invoices  { order_id, customer_name, customer_document_type, ... }
-POST /api/invoices/credit-note  { invoice_id, reason, total }
-POST /api/invoices/resend-email/:id
-```
-
-#### Reportes
-```
-GET /api/reports/sales?from=&to=
-GET /api/reports/by-cashier?from=&to=
-GET /api/reports/top-products?from=&to=
-GET /api/reports/profit?from=&to=
-GET /api/reports/export/csv?from=&to=
-```
-
-## Base de datos
-
-18 tablas principales con RLS policies, triggers de auditoría, y actualización automática de timestamps.
-
-### Esquema
-
-- `categories` - Categorías del menú
-- `products` - Productos del menú
-- `suppliers` - Proveedores
-- `inventory` - Stock por producto
-- `inventory_movements` - Movimientos de inventario
-- `purchases` / `purchase_items` - Compras a proveedores
-- `tables` - Mesas del restaurante
-- `cash_registers` - Apertura/cierre de caja
-- `cash_register_movements` - Ingresos/egresos manuales
-- `orders` / `order_items` - Pedidos y detalle
-- `payments` - Pagos
-- `invoices` / `invoice_items` - Facturación
-- `credit_notes` - Notas de crédito
-- `notifications` - Alertas del sistema
-- `audit_logs` - Auditoría de cambios
-
-## Comandos InsForge
+## Testing
 
 ```bash
-# Login
-npx @insforge/cli login --user-api-key <key>
-
-# Migraciones
-npx @insforge/cli db import migrations/<file>.sql
-
-# Edge Functions
-npx @insforge/cli functions deploy api --file functions/api.ts
-
-# Ver tablas
-npx @insforge/cli db tables
+cd local-server
+cargo test --test e2e_test
 ```
+
+## Notas
+
+- El backend ya no depende de servicios en la nube.
+- La sincronización cloud fue eliminada; todo opera localmente.
+- Las imágenes de producto se almacenan en disco, no en servicios externos.

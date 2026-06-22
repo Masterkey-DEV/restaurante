@@ -12,8 +12,20 @@ __v0_jsx-dev-runtime.ts
 # Common ignores
 node_modules
 .next/
+out/
 tsconfig.tsbuildinfo
 .DS_Store
+
+# Rust build artifacts
+local-server/target/
+src-tauri/target/
+
+# Local data
+uploads/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
 # InsForge & AI agent skills
 .insforge
 .agent

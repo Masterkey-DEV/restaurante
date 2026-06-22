@@ -10,6 +10,8 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { useKitchen } from "@/hooks/use-kitchen"
 import type { OrderStatus } from "@/lib/types"
+import { createRealtime } from "@/lib/realtime"
+import { getNetworkState } from "@/lib/network"
 
 export default function CocinaPage() {
   const { orders, loading, error, acceptOrder, markReady, refetch } = useKitchen()
@@ -23,21 +25,15 @@ export default function CocinaPage() {
     const initRealtime = async () => {
       try {
         setRealtimeStatus("connecting")
-        const { createClient } = await import("@insforge/sdk")
-        const accessToken = typeof window !== "undefined" ? localStorage.getItem("accessToken") : null
-        if (!accessToken) return
-        const insforge = createClient({
-          baseUrl: process.env.NEXT_PUBLIC_API_URL?.replace("/api", "") || "https://n89dh6y6.us-east.insforge.app",
-          anonKey: process.env.NEXT_PUBLIC_INSFORGE_ANON_KEY || "",
-        })
-        ;(insforge as any).getHttpClient().setAuthToken(accessToken)
-        await insforge.realtime.connect()
+        const { mode } = getNetworkState()
+        const realtime = await createRealtime(mode)
         if (!mounted) return
+        realtimeRef.current = realtime
         setRealtimeStatus("connected")
-        const res = await insforge.realtime.subscribe("kitchen:orders")
+
+        const res = await realtime.subscribe("kitchen:orders")
         if (res.ok) {
-          insforge.realtime.on("order_updated", () => { if (mounted) refetch() })
-          realtimeRef.current = insforge
+          realtime.on("order_updated", () => { if (mounted) refetch() })
         }
       } catch {
         if (mounted) setRealtimeStatus("disconnected")
@@ -47,8 +43,8 @@ export default function CocinaPage() {
     return () => {
       mounted = false
       if (realtimeRef.current) {
-        realtimeRef.current.realtime.unsubscribe("kitchen:orders")
-        realtimeRef.current.realtime.disconnect()
+        realtimeRef.current.disconnect()
+        realtimeRef.current = null
       }
     }
   }, [refetch])

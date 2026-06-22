@@ -1,0 +1,13 @@
+pub mod products;
+pub mod tables;
+pub mod reservations;
+pub mod orders;
+pub mod payments;
+pub mod kitchen;
+pub mod cash_register;
+pub mod general;
+pub mod notifications;
+pub mod audit;
+pub mod analytics;
+pub mod maintenance;
+pub mod upload;

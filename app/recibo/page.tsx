@@ -1,11 +1,12 @@
 "use client"
 
-import { useEffect, useState, useRef, useCallback } from "react"
-import { useParams, useSearchParams, useRouter } from "next/navigation"
-import { Loader2, Printer, ArrowLeft, Settings2, FileDown, FileCode, XCircle } from "lucide-react"
+import { useEffect, useState, useRef, useCallback, Suspense } from "react"
+import { useSearchParams, useRouter } from "next/navigation"
+import { Loader2, Printer, ArrowLeft, XCircle } from "lucide-react"
 import Link from "next/link"
 import { toast } from "sonner"
-import { api, facturasApi, type Invoice } from "@/lib/api"
+import { apiOffline as api } from "@/lib/api-offline"
+import type { Invoice } from "@/lib/types"
 import Receipt from "@/components/receipt"
 import type { ReceiptHandle } from "@/components/receipt"
 import { useThermalPrint } from "@/hooks/use-thermal-print"
@@ -24,7 +25,6 @@ interface InvoiceItem {
 
 interface FullInvoice extends Invoice {
   invoice_items?: InvoiceItem[]
-  qr_code?: string
 }
 
 interface Payment {
@@ -33,8 +33,8 @@ interface Payment {
 }
 
 function ReciboContent() {
-  const { id } = useParams<{ id: string }>()
   const searchParams = useSearchParams()
+  const id = searchParams.get("id") || ""
   const change = Number(searchParams.get("change") || 0)
   const autoPrint = searchParams.get("autoPrint") === "true"
   const [invoice, setInvoice] = useState<FullInvoice | null>(null)
@@ -67,7 +67,7 @@ function ReciboContent() {
                   const match = ord.order_items.find(
                     (oi) => oi.unit_price === item.unit_price && oi.quantity === item.quantity
                   )
-                  if (match) item.description = match.products.name
+                  if (match) item.description = match.products?.name
                 }
               }
             }
@@ -118,28 +118,6 @@ function ReciboContent() {
     }
   }, [invoice, id, change, printInvoice])
 
-  const handleDownloadPdf = useCallback(async () => {
-    if (!invoice?.cufe || !invoice?.invoice_number) return
-    try {
-      const blob = await facturasApi.descargarPdf(invoice.invoice_number)
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement("a")
-      a.href = url; a.download = `${invoice.invoice_number}.pdf`
-      a.click(); URL.revokeObjectURL(url)
-    } catch { /* facturas API not available */ }
-  }, [invoice])
-
-  const handleDownloadXml = useCallback(async () => {
-    if (!invoice?.cufe || !invoice?.invoice_number) return
-    try {
-      const blob = await facturasApi.descargarXml(invoice.invoice_number)
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement("a")
-      a.href = url; a.download = `${invoice.invoice_number}.xml`
-      a.click(); URL.revokeObjectURL(url)
-    } catch { /* facturas API not available */ }
-  }, [invoice])
-
   if (loading) {
     return (
       <div className="flex h-[calc(100vh-4rem)] items-center justify-center text-muted-foreground text-sm gap-2">
@@ -166,20 +144,6 @@ function ReciboContent() {
           Volver
         </Link>
         <div className="flex items-center gap-2">
-          {invoice.cufe && (
-            <>
-              <button onClick={handleDownloadPdf}
-                title="Descargar PDF factura electrónica"
-                className="flex items-center justify-center h-9 w-9 rounded-lg bg-green-100 text-green-700 hover:bg-green-200 transition-colors">
-                <FileDown className="h-4 w-4" />
-              </button>
-              <button onClick={handleDownloadXml}
-                title="Descargar XML firmado DIAN"
-                className="flex items-center justify-center h-9 w-9 rounded-lg bg-blue-100 text-blue-700 hover:bg-blue-200 transition-colors">
-                <FileCode className="h-4 w-4" />
-              </button>
-            </>
-          )}
           {invoice.status !== "anulada" && (
             <button onClick={handleCancelInvoice}
               className="flex items-center gap-1.5 px-4 py-2 bg-red-100 text-red-700 rounded-lg text-sm font-semibold hover:bg-red-200 transition-colors">
@@ -207,5 +171,14 @@ function ReciboContent() {
 }
 
 export default function ReciboPage() {
-  return <ReciboContent />
+  return (
+    <Suspense fallback={
+      <div className="flex h-[calc(100vh-4rem)] items-center justify-center text-muted-foreground text-sm gap-2">
+        <Loader2 className="h-4 w-4 animate-spin" />
+        Cargando recibo...
+      </div>
+    }>
+      <ReciboContent />
+    </Suspense>
+  )
 }

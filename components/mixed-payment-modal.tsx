@@ -3,7 +3,7 @@
 import { useState, useCallback } from "react"
 import { cn } from "@/lib/utils"
 import { formatCOP } from "@/lib/format"
-import { Loader2, Plus, Trash2, ArrowLeftRight } from "lucide-react"
+import { Loader2, Plus, Trash2, ArrowLeftRight, WifiOff } from "lucide-react"
 
 type MetodoPago = "Efectivo" | "Tarjeta débito" | "Tarjeta crédito" | "Transferencia" | "QR"
 
@@ -29,6 +29,7 @@ interface Props {
   total: number
   onConfirm: (splits: { type: string; amount: number; reference?: string }[]) => void
   processing: boolean
+  isOffline?: boolean
 }
 
 let splitIdCounter = 0
@@ -37,7 +38,7 @@ function defaultSplit(total: number, method: MetodoPago = "Efectivo"): SplitRow 
   return { id: `s_${++splitIdCounter}`, method, amount: String(Math.round(total)), reference: "" }
 }
 
-export default function MixedPaymentModal({ open, onClose, total, onConfirm, processing }: Props) {
+export default function MixedPaymentModal({ open, onClose, total, onConfirm, processing, isOffline }: Props) {
   const [splits, setSplits] = useState<SplitRow[]>([defaultSplit(total)])
   const [error, setError] = useState("")
 
@@ -108,6 +109,16 @@ export default function MixedPaymentModal({ open, onClose, total, onConfirm, pro
           </div>
         )}
 
+        {isOffline && (
+          <div className="mx-5 mt-3 px-4 py-3 bg-amber-50 border border-amber-200 rounded-xl flex items-center gap-3">
+            <WifiOff className="h-5 w-5 text-amber-600 shrink-0" />
+            <div>
+              <p className="text-sm font-bold text-amber-700">Modo offline</p>
+              <p className="text-xs text-amber-600">Solo pagos en efectivo disponibles sin conexión</p>
+            </div>
+          </div>
+        )}
+
         <div className="p-5 space-y-3 max-h-72 overflow-auto">
           {splits.map((sp, idx) => (
             <div key={sp.id} className="flex items-start gap-2">
@@ -115,7 +126,11 @@ export default function MixedPaymentModal({ open, onClose, total, onConfirm, pro
                 <div className="flex gap-1.5">
                   <select value={sp.method} onChange={(e) => updateSplit(sp.id, "method", e.target.value)}
                     className="flex-1 h-8 px-2 text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/50">
-                    {METODOS.map((m) => <option key={m} value={m}>{m}</option>)}
+                    {METODOS.map((m) => (
+                      <option key={m} value={m} disabled={isOffline && m !== "Efectivo"}>
+                        {m}{isOffline && m !== "Efectivo" ? " (sin conexión)" : ""}
+                      </option>
+                    ))}
                   </select>
                   <input type="number" value={sp.amount} onChange={(e) => updateSplit(sp.id, "amount", e.target.value)}
                     placeholder="Monto" min={0}

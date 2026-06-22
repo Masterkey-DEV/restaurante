@@ -2,8 +2,8 @@
 
 import { useCallback } from "react"
 import { openPrintWindow } from "@/components/thermal-ticket"
-import { api } from "@/lib/api"
-import type { Invoice } from "@/lib/api"
+import { apiOffline as api } from "@/lib/api-offline"
+import type { Invoice } from "@/lib/types"
 
 interface PrintData {
   invoice: Invoice & {
@@ -12,18 +12,7 @@ interface PrintData {
     customer_document_type?: string
     customer_document_number?: string
     customer_email?: string
-    cufe?: string
-    qr_code?: string
     iva_total?: number
-    impoconsumo_total?: number
-    impuesto_bolsas_total?: number
-    total_neto?: number
-    total_lineas?: number
-    track_id?: string
-    resolucion_dian?: string
-    fecha_resolucion?: string
-    rango_desde?: string
-    rango_hasta?: string
   }
   order?: { table_number?: number | null }
   payments?: { type: string; amount: number }[]

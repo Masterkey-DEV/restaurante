@@ -1,7 +1,8 @@
 'use client'
 
 import { createContext, useContext, useEffect, useState, useCallback } from 'react'
-import { api } from '@/lib/api'
+import { apiOffline } from '@/lib/api-offline'
+import { getDB } from '@/lib/db'
 
 interface User {
   id: string
@@ -31,9 +32,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const token = localStorage.getItem('accessToken')
     if (token) {
-      api.me()
+      apiOffline.me()
         .then(setUser)
-        .catch(() => localStorage.removeItem('accessToken'))
+        .catch(async () => {
+          try {
+            const db = getDB()
+            const cached = await db.session.toCollection().first()
+            if (cached) {
+              setUser(cached.user as any)
+              localStorage.setItem('accessToken', cached.token)
+            } else {
+              localStorage.removeItem('accessToken')
+            }
+          } catch {
+            localStorage.removeItem('accessToken')
+          }
+        })
         .finally(() => setLoading(false))
     } else {
       setLoading(false)
@@ -41,7 +55,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [])
 
   const login = useCallback(async (email: string, password: string) => {
-    const res = await api.login(email, password)
+    const res = await apiOffline.login(email, password)
     localStorage.setItem('accessToken', res.accessToken)
     setUser(res.user)
     return res.user

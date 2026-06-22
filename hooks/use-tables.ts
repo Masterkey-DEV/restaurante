@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect, useCallback } from 'react'
-import { api } from '@/lib/api'
+import { apiOffline } from '@/lib/api-offline'
 import type { Table } from '@/lib/types'
 
 export type TableStatus = 'libre' | 'ocupada' | 'reservada' | 'pendiente_pago' | 'en_limpieza' | 'fuera_servicio'
@@ -22,7 +22,7 @@ export function useTables() {
     try {
       setLoading(true)
       setError(null)
-      const res = await api.getTables()
+      const res = await apiOffline.getTables()
       const mapped: DisplayTable[] = res.data.map((t: Table) => ({
         id: t.id,
         number: t.table_number,

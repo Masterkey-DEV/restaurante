@@ -1,11 +1,10 @@
 "use client"
 
 import { forwardRef, useImperativeHandle, useRef, useEffect, useState } from "react"
-import Image from "next/image"
-import { api } from "@/lib/api"
+import { apiOffline as api } from "@/lib/api-offline"
 import { formatCOP, PAYMENT_LABELS, FORMATO_NUMERO } from "@/lib/format"
 import type { RestaurantConfig } from "@/lib/types"
-import type { Invoice } from "@/lib/api"
+import type { Invoice } from "@/lib/types"
 
 const IVA_LEYENDA = "No responsable del Impuesto sobre las Ventas – IVA"
 const IVA_LEYENDA2 = "(Parágrafo 3°, artículo 437 del E.T.)"
@@ -27,18 +26,7 @@ interface ReceiptData {
     customer_document_type?: string
     customer_document_number?: string
     customer_email?: string
-    cufe?: string
-    qr_code?: string
     iva_total?: number
-    impoconsumo_total?: number
-    impuesto_bolsas_total?: number
-    total_neto?: number
-    total_lineas?: number
-    track_id?: string
-    resolucion_dian?: string
-    fecha_resolucion?: string
-    rango_desde?: string
-    rango_hasta?: string
   }
   order?: {
     table_number?: number | null
@@ -195,36 +183,6 @@ const Receipt = forwardRef<ReceiptHandle, ReceiptData>(function Receipt(props, r
               </div>
             )}
           </div>
-        </>
-      )}
-
-      {(inv.cufe || inv.qr_code || inv.resolucion_dian) && (
-        <>
-          <Separador />
-          <div className="text-muted">
-            {inv.resolucion_dian && <p>Resolución DIAN: {inv.resolucion_dian}</p>}
-            {inv.fecha_resolucion && <p>Fecha Resolución: {new Date(inv.fecha_resolucion).toLocaleDateString("es-CO")}</p>}
-            {inv.rango_desde && inv.rango_hasta && (
-              <p>Rango: {inv.rango_desde} a {inv.rango_hasta}</p>
-            )}
-            {inv.cufe && (
-              <>
-                <p className="font-bold text-foreground mt-1">CUFE:</p>
-                <p className="break-all text-[9px]">{inv.cufe}</p>
-              </>
-            )}
-            {inv.track_id && (
-              <>
-                <p className="font-bold text-foreground mt-1">TrackID:</p>
-                <p className="break-all text-[9px]">{inv.track_id}</p>
-              </>
-            )}
-          </div>
-          {inv.qr_code && (
-            <div className="flex justify-center mt-2">
-              <Image src={inv.qr_code} alt="QR" width={80} height={80} unoptimized />
-            </div>
-          )}
         </>
       )}
 

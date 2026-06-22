@@ -1,0 +1,233 @@
+use axum::{extract::{State, Path, Query}, Json};
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::auth::{AuthUser, require_role};
+use crate::models::*;
+use crate::db::Database;
+use crate::AppState;
+
+#[derive(Deserialize)]
+pub struct ProductQuery {
+    pub page: Option<i64>,
+    pub category_id: Option<String>,
+    pub active: Option<bool>,
+    pub search: Option<String>,
+}
+
+// ── Products ──
+
+pub async fn get_products(
+    State(state): State<AppState>,
+    Query(q): Query<ProductQuery>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    let db = state.db.conn.lock().unwrap();
+    let mut sql = String::from(
+        "SELECT p.id, p.code, p.name, p.description, p.price, p.category_id, c.name as cat_name, p.image_url, p.image_path, p.iva_percentage, p.active \
+         FROM products p LEFT JOIN categories c ON p.category_id = c.id WHERE 1=1"
+    );
+    if q.active.unwrap_or(true) { sql.push_str(" AND p.active = 1"); }
+    if let Some(ref cat_id) = q.category_id { sql.push_str(&format!(" AND p.category_id = '{}'", cat_id)); }
+    if let Some(ref s) = q.search { sql.push_str(&format!(" AND (p.name LIKE '%{}%' OR p.code LIKE '%{}%')", s, s)); }
+    sql.push_str(" ORDER BY p.name");
+
+    let mut stmt = db.prepare(&sql).map_err(|e| err(&e))?;
+    let products: Vec<Product> = stmt.query_map([], |row| {
+        Ok(Product { id: row.get(0)?, code: row.get(1)?, name: row.get(2)?, description: row.get(3)?,
+            price: row.get(4)?, category_id: row.get(5)?, category_name: row.get(6)?,
+            image_url: row.get(7)?, image_path: row.get(8)?, iva_percentage: row.get(9)?, active: row.get(10)? })
+    }).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
+
+    let count = products.len();
+    Ok(Json(json!({ "data": products, "count": count, "page": q.page })))
+}
+
+pub async fn get_product(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    let db = state.db.conn.lock().unwrap();
+    let product = db.query_row(
+        "SELECT p.id, p.code, p.name, p.description, p.price, p.category_id, c.name, p.image_url, p.image_path, p.iva_percentage, p.active \
+         FROM products p LEFT JOIN categories c ON p.category_id = c.id WHERE p.id = ?1",
+        [&id], |row| Ok(Product {
+            id: row.get(0)?, code: row.get(1)?, name: row.get(2)?, description: row.get(3)?,
+            price: row.get(4)?, category_id: row.get(5)?, category_name: row.get(6)?,
+            image_url: row.get(7)?, image_path: row.get(8)?, iva_percentage: row.get(9)?, active: row.get(10)?,
+        }),
+    ).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Producto no encontrado".into() })))?;
+
+    // Also fetch inventory
+    let inventory = db.query_row(
+        "SELECT id, product_id, stock_current, stock_minimum, cost, unit_of_measure, supplier_id FROM inventory WHERE product_id = ?1",
+        [&id], |row| Ok(InventoryItem {
+            id: row.get(0)?, product_id: row.get(1)?, stock_current: row.get(2)?, stock_minimum: row.get(3)?,
+            cost: row.get(4)?, unit_of_measure: row.get(5)?, supplier_id: row.get(6)?,
+            product_name: None, product_code: None, supplier_name: None,
+        }),
+    ).ok();
+
+    Ok(Json(json!({
+        "id": product.id, "code": product.code, "name": product.name,
+        "description": product.description, "price": product.price,
+        "category_id": product.category_id, "categories": { "name": product.category_name },
+        "image_url": product.image_url, "image_path": product.image_path, "iva_percentage": product.iva_percentage,
+        "active": product.active, "inventory": inventory
+    })))
+}
+
+pub async fn create_product(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    require_role(&user, &["gerente"])?;
+    let db = state.db.conn.lock().unwrap();
+    let id = Database::generate_id();
+    let name = body["name"].as_str().ok_or((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: "El nombre del producto es requerido".into() })))?;
+    let price = body["price"].as_f64().unwrap_or(0.0);
+    if price < 0.0 { return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: "El precio debe ser un número positivo".into() }))); }
+
+    let code = body["code"].as_str().unwrap_or(&id[..8]);
+    let desc = body["description"].as_str();
+    let cat_id = body["category_id"].as_str().unwrap_or("");
+    let img = body["image_url"].as_str();
+    let iva = body["iva_percentage"].as_f64().unwrap_or(19.0);
+
+    db.execute(
+        "INSERT INTO products (id, code, name, description, price, category_id, image_url, image_path, iva_percentage) VALUES (?1,?2,?3,?4,?5,?6,?7,NULL,?8)",
+        rusqlite::params![id, code, name, desc, price, cat_id, img, iva],
+    ).map_err(|e| err(&e))?;
+
+    let product = db.query_row("SELECT p.id, p.code, p.name, p.description, p.price, p.category_id, c.name, p.image_url, p.image_path, p.iva_percentage, p.active FROM products p LEFT JOIN categories c ON p.category_id = c.id WHERE p.id = ?1",
+        [&id], |row|         Ok(Product { id: row.get(0)?, code: row.get(1)?, name: row.get(2)?, description: row.get(3)?,
+            price: row.get(4)?, category_id: row.get(5)?, category_name: row.get(6)?,
+            image_url: row.get(7)?, image_path: row.get(8)?, iva_percentage: row.get(9)?, active: row.get(10)? }),
+    ).map_err(|e| err(&e))?;
+
+    Ok(Json(json!(product)))
+}
+
+pub async fn update_product(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<String>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    require_role(&user, &["gerente"])?;
+    let db = state.db.conn.lock().unwrap();
+
+    if let Some(v) = body.get("name").and_then(|s| s.as_str()) { db.execute("UPDATE products SET name = ?1 WHERE id = ?2", [v, &id]).ok(); }
+    if let Some(v) = body.get("code").and_then(|s| s.as_str()) { db.execute("UPDATE products SET code = ?1 WHERE id = ?2", [v, &id]).ok(); }
+    if let Some(v) = body.get("description").and_then(|s| s.as_str()) { db.execute("UPDATE products SET description = ?1 WHERE id = ?2", [v, &id]).ok(); }
+    if let Some(v) = body.get("price").and_then(|s| s.as_f64()) { db.execute("UPDATE products SET price = ?1 WHERE id = ?2", rusqlite::params![v, &id]).ok(); }
+    if let Some(v) = body.get("category_id").and_then(|s| s.as_str()) { db.execute("UPDATE products SET category_id = ?1 WHERE id = ?2", rusqlite::params![v, &id]).ok(); }
+    if let Some(v) = body.get("image_url").and_then(|s| s.as_str()) { db.execute("UPDATE products SET image_url = ?1 WHERE id = ?2", rusqlite::params![v, &id]).ok(); }
+    if let Some(v) = body.get("image_path").and_then(|s| s.as_str()) { db.execute("UPDATE products SET image_path = ?1 WHERE id = ?2", rusqlite::params![v, &id]).ok(); }
+    if let Some(v) = body.get("iva_percentage").and_then(|s| s.as_f64()) { db.execute("UPDATE products SET iva_percentage = ?1 WHERE id = ?2", rusqlite::params![v, &id]).ok(); }
+
+    let product = db.query_row("SELECT p.id, p.code, p.name, p.description, p.price, p.category_id, c.name, p.image_url, p.image_path, p.iva_percentage, p.active FROM products p LEFT JOIN categories c ON p.category_id = c.id WHERE p.id = ?1",
+        [&id], |row|         Ok(Product { id: row.get(0)?, code: row.get(1)?, name: row.get(2)?, description: row.get(3)?,
+            price: row.get(4)?, category_id: row.get(5)?, category_name: row.get(6)?,
+            image_url: row.get(7)?, image_path: row.get(8)?, iva_percentage: row.get(9)?, active: row.get(10)? }),
+    ).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Producto no encontrado".into() })))?;
+
+    Ok(Json(json!(product)))
+}
+
+pub async fn delete_product(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    require_role(&user, &["gerente"])?;
+    let db = state.db.conn.lock().unwrap();
+    db.execute("UPDATE products SET active = 0 WHERE id = ?1", [&id]).map_err(|e| err(&e))?;
+    Ok(Json(json!({ "success": true })))
+}
+
+// ── Categories ──
+
+pub async fn get_categories(
+    State(state): State<AppState>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    let db = state.db.conn.lock().unwrap();
+    let mut stmt = db.prepare("SELECT id, name, description, active FROM categories ORDER BY name").map_err(|e| err(&e))?;
+    let cats: Vec<Category> = stmt.query_map([], |row| {
+        Ok(Category { id: row.get(0)?, name: row.get(1)?, description: row.get(2)?, active: row.get(3)? })
+    }).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
+    Ok(Json(json!({ "data": cats, "count": cats.len() })))
+}
+
+pub async fn get_category(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    let db = state.db.conn.lock().unwrap();
+    let cat = db.query_row("SELECT id, name, description, active FROM categories WHERE id = ?1", [&id], |row| {
+        Ok(Category { id: row.get(0)?, name: row.get(1)?, description: row.get(2)?, active: row.get(3)? })
+    }).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Categoría no encontrada".into() })))?;
+
+    let mut stmt = db.prepare("SELECT p.id, p.code, p.name, p.description, p.price, p.category_id, c.name, p.image_url, p.image_path, p.iva_percentage, p.active FROM products p LEFT JOIN categories c ON p.category_id = c.id WHERE p.category_id = ?1").map_err(|e| err(&e))?;
+    let products: Vec<Product> = stmt.query_map([&id], |row| {
+        Ok(Product { id: row.get(0)?, code: row.get(1)?, name: row.get(2)?, description: row.get(3)?,
+            price: row.get(4)?, category_id: row.get(5)?, category_name: row.get(6)?,
+            image_url: row.get(7)?, image_path: row.get(8)?, iva_percentage: row.get(9)?, active: row.get(10)? })
+    }).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
+
+    Ok(Json(json!({ "id": cat.id, "name": cat.name, "description": cat.description, "active": cat.active, "products": products })))
+}
+
+pub async fn create_category(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    require_role(&user, &["gerente"])?;
+    let db = state.db.conn.lock().unwrap();
+    let id = Database::generate_id();
+    let name = body["name"].as_str().ok_or((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: "El nombre es requerido".into() })))?.trim();
+    if name.is_empty() { return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: "El nombre es requerido".into() }))); }
+
+    let desc = body["description"].as_str();
+    db.execute("INSERT INTO categories (id, name, description) VALUES (?1,?2,?3)", rusqlite::params![id, name, desc]).map_err(|e| err(&e))?;
+
+    let cat = db.query_row("SELECT id, name, description, active FROM categories WHERE id = ?1", [&id], |row| {
+        Ok(Category { id: row.get(0)?, name: row.get(1)?, description: row.get(2)?, active: row.get(3)? })
+    }).map_err(|e| err(&e))?;
+
+    Ok(Json(json!(cat)))
+}
+
+pub async fn update_category(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<String>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    require_role(&user, &["gerente"])?;
+    let db = state.db.conn.lock().unwrap();
+    if let Some(v) = body.get("name").and_then(|s| s.as_str()) { db.execute("UPDATE categories SET name = ?1 WHERE id = ?2", [v.trim(), &id]).ok(); }
+    if let Some(v) = body.get("description").and_then(|s| s.as_str()) { db.execute("UPDATE categories SET description = ?1 WHERE id = ?2", [v, &id]).ok(); }
+
+    let cat = db.query_row("SELECT id, name, description, active FROM categories WHERE id = ?1", [&id], |row| {
+        Ok(Category { id: row.get(0)?, name: row.get(1)?, description: row.get(2)?, active: row.get(3)? })
+    }).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Categoría no encontrada".into() })))?;
+
+    Ok(Json(json!(cat)))
+}
+
+pub async fn delete_category(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    require_role(&user, &["gerente"])?;
+    let db = state.db.conn.lock().unwrap();
+    db.execute("UPDATE categories SET active = 0 WHERE id = ?1", [&id]).map_err(|e| err(&e))?;
+    Ok(Json(json!({ "success": true })))
+}
+
+fn err(e: &rusqlite::Error) -> (axum::http::StatusCode, Json<ErrorResponse>) {
+    (axum::http::StatusCode::INTERNAL_SERVER_ERROR, Json(ErrorResponse { error: e.to_string() }))
+}

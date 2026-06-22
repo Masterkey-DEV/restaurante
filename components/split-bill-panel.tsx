@@ -5,7 +5,7 @@ import { X, Plus, Minus, CreditCard, Users, Loader2 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { formatCOP } from "@/lib/format"
 import { Button } from "@/components/ui/button"
-import { api } from "@/lib/api"
+import { apiOffline as api } from "@/lib/api-offline"
 
 interface SplitItem {
   id: string

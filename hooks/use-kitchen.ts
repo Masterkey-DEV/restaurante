@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect, useCallback } from 'react'
-import { api } from '@/lib/api'
+import { apiOffline as api } from '@/lib/api-offline'
 import type { Order, OrderStatus } from '@/lib/types'
 import { STATUS_MAP } from '@/lib/types'
 

@@ -1,59 +1,32 @@
 # ============================================================
-# Stage 1: Dependencies
-# ============================================================
-FROM node:22-alpine AS deps
-WORKDIR /app
-
-RUN apk add --no-cache libc6-compat
-
-COPY package.json package-lock.json* ./
-
-RUN npm ci
-
-# ============================================================
-# Stage 2: Build
+# Stage 1: Build Next.js (static export)
 # ============================================================
 FROM node:22-alpine AS builder
 WORKDIR /app
 
-COPY --from=deps /app/node_modules ./node_modules
+COPY package.json package-lock.json* ./
+RUN npm ci
+
 COPY . .
 
 ENV NEXT_TELEMETRY_DISABLED=1
-
 RUN npm run build
 
 # ============================================================
-# Stage 3: Production runtime
+# Stage 2: Production (nginx serving static files)
 # ============================================================
-FROM node:22-alpine AS runner
-WORKDIR /app
+FROM nginx:alpine AS runner
 
-ENV NODE_ENV=production
-ENV NEXT_TELEMETRY_DISABLED=1
+COPY --from=builder /app/out /usr/share/nginx/html
 
-RUN addgroup --system --gid 1001 nodejs && \
-    adduser --system --uid 1001 nextjs && \
-    apk add --no-cache wget
+COPY nginx.conf /etc/nginx/conf.d/default.conf
 
-# Copy standalone output (includes bundled node_modules)
-COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
+EXPOSE 80
 
-# Copy static assets
-COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
-COPY --from=builder --chown=nextjs:nodejs /app/public ./public
-
-USER nextjs
-
-EXPOSE 3000
-
-ENV PORT=3000
-ENV HOSTNAME="0.0.0.0"
-
-CMD ["node", "server.js"]
+CMD ["nginx", "-g", "daemon off;"]
 
 # ============================================================
-# Stage 4: Development (default when no target specified)
+# Stage 3: Development
 # ============================================================
 FROM node:22-alpine AS dev
 WORKDIR /app

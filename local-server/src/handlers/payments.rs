@@ -1,0 +1,192 @@
+use axum::{extract::{State, Path}, Json};
+use serde_json::json;
+
+use crate::auth::{AuthUser, require_role};
+use crate::models::*;
+use crate::db::Database;
+use crate::AppState;
+use super::notifications;
+use crate::ws;
+
+pub async fn get_order_payments(
+    State(state): State<AppState>,
+    Path(order_id): Path<String>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    let db = state.db.conn.lock().unwrap();
+    let mut stmt = db.prepare("SELECT id, order_id, type, amount, reference, user_id, created_at FROM payments WHERE order_id = ?1").map_err(|e| err(&e))?;
+    let payments: Vec<Payment> = stmt.query_map([&order_id], |row| {
+        Ok(Payment { id: row.get(0)?, order_id: row.get(1)?, payment_type: row.get(2)?, amount: row.get(3)?, reference: row.get(4)?, user_id: row.get(5)?, created_at: row.get(6)? })
+    }).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
+    Ok(Json(json!(payments)))
+}
+
+pub async fn create_payment(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(req): Json<CreatePaymentRequest>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    require_role(&user, &["gerente", "cajero"])?;
+    let db = state.db.conn.lock().unwrap();
+    let id = Database::generate_id();
+    let now = Database::now();
+
+    let order_total: f64 = db.query_row("SELECT total FROM orders WHERE id = ?1", [&req.order_id], |r| r.get(0)).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Pedido no encontrado".into() })))?;
+    let paid_so_far: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM payments WHERE order_id = ?1", [&req.order_id], |r| r.get(0)).unwrap_or(0.0);
+
+    if paid_so_far + req.amount > order_total {
+        return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse {
+            error: format!("El pago excede el total. Pendiente: ${:.0}", order_total - paid_so_far)
+        })));
+    }
+
+    db.execute(
+        "INSERT INTO payments (id, order_id, type, amount, reference, user_id, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        rusqlite::params![id, req.order_id, req.payment_type, req.amount, req.reference, user.user_id, now],
+    ).map_err(|e| err(&e))?;
+
+    let new_paid = paid_so_far + req.amount;
+    if new_paid >= order_total {
+        db.execute("UPDATE orders SET status = 'EN_COLA_COCINA' WHERE id = ?1", [&req.order_id]).ok();
+        deduct_stock(&db, &req.order_id, &user.user_id);
+        set_order_tables_status(&db, &req.order_id, "pendiente_pago");
+        create_invoice(&db, &req.order_id, &now, &req.customer_name, &req.customer_document_type, &req.customer_document_number, &req.customer_email, &req.customer_phone, &req.customer_address);
+    }
+
+    recalc_register(&db);
+    ws::broadcast_register(&state, "");
+
+    Ok(Json(json!({ "id": id, "order_id": req.order_id, "type": req.payment_type, "amount": req.amount, "reference": req.reference, "user_id": user.user_id, "created_at": now })))
+}
+
+pub async fn create_mixed_payment(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(req): Json<MixedPaymentRequest>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    require_role(&user, &["gerente", "cajero"])?;
+    let db = state.db.conn.lock().unwrap();
+    let now = Database::now();
+
+    let order_total: f64 = db.query_row("SELECT total FROM orders WHERE id = ?1", [&req.order_id], |r| r.get(0)).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Pedido no encontrado".into() })))?;
+    let paid_so_far: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM payments WHERE order_id = ?1", [&req.order_id], |r| r.get(0)).unwrap_or(0.0);
+    let split_total: f64 = req.splits.iter().map(|s| s.amount).sum();
+    let remaining = order_total - paid_so_far;
+
+    let mut change = 0.0;
+    let _capped_splits: Vec<&PaymentSplit> = req.splits.iter().collect();
+
+    if paid_so_far + split_total > order_total {
+        change = (paid_so_far + split_total) - order_total;
+    }
+
+    let mut payments = Vec::new();
+    for split in &req.splits {
+        if split.amount <= 0.0 { continue; }
+        let actual_amount = if remaining > 0.0 { split.amount.min(remaining) } else { split.amount };
+        let id = Database::generate_id();
+        db.execute(
+        "INSERT INTO payments (id, order_id, type, amount, reference, user_id, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        rusqlite::params![id, req.order_id, split.payment_type, actual_amount, split.reference, user.user_id, now],
+    ).map_err(|e| err(&e))?;
+    payments.push(Payment { id, order_id: req.order_id.clone(), payment_type: split.payment_type.clone(), amount: actual_amount, reference: split.reference.clone(), user_id: user.user_id.clone(), created_at: now.clone() });
+    }
+
+    let new_paid: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM payments WHERE order_id = ?1", [&req.order_id], |r| r.get(0)).unwrap_or(0.0);
+    if new_paid >= order_total {
+        db.execute("UPDATE orders SET status = 'EN_COLA_COCINA' WHERE id = ?1", [&req.order_id]).ok();
+        deduct_stock(&db, &req.order_id, &user.user_id);
+        set_order_tables_status(&db, &req.order_id, "pendiente_pago");
+        create_invoice(&db, &req.order_id, &now, &req.customer_name, &req.customer_document_type, &req.customer_document_number, &req.customer_email, &req.customer_phone, &req.customer_address);
+    }
+
+    recalc_register(&db);
+    ws::broadcast_register(&state, "");
+
+    Ok(Json(json!({ "payments": payments, "change": change })))
+}
+
+// ── Helpers ──
+
+fn deduct_stock(db: &rusqlite::Connection, order_id: &str, user_id: &str) {
+    let mut stmt = db.prepare("SELECT product_id, quantity FROM order_items WHERE order_id = ?1").unwrap();
+    let items: Vec<(String, i32)> = stmt.query_map([order_id], |row| Ok((row.get(0)?, row.get(1)?))).unwrap().filter_map(|r| r.ok()).collect();
+
+    for (product_id, quantity) in &items {
+        db.execute("UPDATE inventory SET stock_current = MAX(0, stock_current - ?1) WHERE product_id = ?2", rusqlite::params![*quantity as f64, product_id.as_str()]).ok();
+
+        let before: f64 = db.query_row("SELECT COALESCE(stock_current,0) + ?1 FROM inventory WHERE product_id = ?2", rusqlite::params![*quantity as f64, product_id.as_str()], |r| r.get(0)).unwrap_or(0.0);
+        let after = before - *quantity as f64;
+        let mid = Database::generate_id();
+        let now = Database::now();
+        db.execute(
+            "INSERT INTO inventory_movements (id, product_id, type, quantity, stock_before, stock_after, user_id, observation, created_at) VALUES (?1,?2,'venta',?3,?4,?5,?6,?7,?8)",
+            rusqlite::params![mid, product_id, *quantity as f64, before, after, user_id, format!("Venta orden #{}", &order_id[..8.min(order_id.len())]), now],
+        ).ok();
+
+        let after_stock: f64 = db.query_row("SELECT stock_current FROM inventory WHERE product_id = ?1", [product_id.as_str()], |r| r.get(0)).unwrap_or(0.0);
+        let min_stock: f64 = db.query_row("SELECT stock_minimum FROM inventory WHERE product_id = ?1", [product_id.as_str()], |r| r.get(0)).unwrap_or(0.0);
+        if after_stock <= min_stock {
+            notifications::create_notification(db, "STOCK_BAJO", &format!("Stock bajo para producto {}", product_id), Some(product_id), Some("product"));
+        }
+    }
+}
+
+fn set_order_tables_status(db: &rusqlite::Connection, order_id: &str, status: &str) {
+    db.execute(
+        "UPDATE tables SET status = ?1 WHERE id IN (SELECT table_id FROM order_tables WHERE order_id = ?2)",
+        rusqlite::params![status, order_id],
+    ).ok();
+}
+
+fn create_invoice(
+    db: &rusqlite::Connection, order_id: &str, now: &str,
+    cn: &Option<String>, cdt: &Option<String>, cdn: &Option<String>,
+    ce: &Option<String>, cp: &Option<String>, ca: &Option<String>,
+) {
+    let exists: bool = db.query_row("SELECT COUNT(*) > 0 FROM invoices WHERE order_id = ?1", [order_id], |r| r.get(0)).unwrap_or(false);
+    if exists { return; }
+
+    let order_total: f64 = db.query_row("SELECT total FROM orders WHERE id = ?1", [order_id], |r| r.get(0)).unwrap_or(0.0);
+    let invoice_id = Database::generate_id();
+    let invoice_num = format!("INV-{}", chrono::Utc::now().timestamp_millis());
+    let subtotal = order_total / 1.19;
+    let iva_total = order_total - subtotal;
+
+    db.execute(
+        "INSERT INTO invoices (id, order_id, invoice_number, customer_name, customer_document_type, customer_document_number, customer_email, customer_phone, customer_address, subtotal, iva, iva_total, total, status, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,'emitida',?14)",
+        rusqlite::params![invoice_id, order_id, invoice_num, cn, cdt, cdn, ce, cp, ca, subtotal, iva_total, iva_total, order_total, now],
+    ).ok();
+
+    let mut is = db.prepare("SELECT oi.product_id, oi.quantity, oi.unit_price, p.name, p.iva_percentage FROM order_items oi LEFT JOIN products p ON oi.product_id = p.id WHERE oi.order_id = ?1").unwrap();
+    let items: Vec<(String, i32, f64, Option<String>, f64)> = is.query_map([order_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))).unwrap().filter_map(|r| r.ok()).collect();
+    for (pid, qty, price, pname, iva_pct) in &items {
+        let ii_id = Database::generate_id();
+        let amt = *qty as f64 * price;
+        db.execute(
+            "INSERT INTO invoice_items (id, invoice_id, product_id, description, quantity, unit_price, iva_percentage, iva_amount, subtotal) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            rusqlite::params![ii_id, invoice_id, pid, pname.as_deref().unwrap_or("Producto"), qty, price, iva_pct, amt * (*iva_pct / 100.0), amt],
+        ).ok();
+    }
+}
+
+fn recalc_register(db: &rusqlite::Connection) {
+    let reg: Option<(String, f64)> = db.query_row(
+        "SELECT id, initial_amount FROM cash_registers WHERE status = 'abierta' LIMIT 1",
+        [], |r| Ok((r.get(0)?, r.get(1)?)),
+    ).ok();
+    if let Some((reg_id, initial)) = reg {
+        let sales: f64 = db.query_row(
+            "SELECT COALESCE(SUM(o.total), 0) FROM orders o WHERE o.created_at >= (SELECT opened_at FROM cash_registers WHERE id = ?1) AND o.status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO')",
+            [&reg_id], |r| r.get(0),
+        ).unwrap_or(0.0);
+        let income: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM cash_register_movements WHERE cash_register_id = ?1 AND type = 'ingreso_manual'", [&reg_id], |r| r.get(0)).unwrap_or(0.0);
+        let expenses: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM cash_register_movements WHERE cash_register_id = ?1 AND type = 'egreso_manual'", [&reg_id], |r| r.get(0)).unwrap_or(0.0);
+        let expected = initial + sales + income - expenses;
+        db.execute("UPDATE cash_registers SET total_sales = ?1, total_manual_income = ?2, total_manual_expenses = ?3, expected_cash = ?4 WHERE id = ?5",
+            rusqlite::params![sales, income, expenses, expected, reg_id]).ok();
+    }
+}
+
+fn err(e: &rusqlite::Error) -> (axum::http::StatusCode, Json<ErrorResponse>) {
+    (axum::http::StatusCode::INTERNAL_SERVER_ERROR, Json(ErrorResponse { error: e.to_string() }))
+}

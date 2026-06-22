@@ -8,7 +8,7 @@ import {
   FileText, CreditCard, Calendar, BarChartHorizontal, PieChart, Activity, Layers,
   Receipt, ArrowDownToLine, ArrowUpFromLine,
 } from "lucide-react"
-import { api } from "@/lib/api"
+import { apiOffline as api, getActiveApiUrl } from "@/lib/api-offline"
 import { cn } from "@/lib/utils"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -23,6 +23,8 @@ import { Label } from "@/components/ui/label"
 import type {
   Product, Category, Table as Mesa, AppUser, RestaurantConfig, RecipeIngredient, DashboardData, CashRegisterRecord,
 } from "@/lib/types"
+import { createRealtime } from "@/lib/realtime"
+import { getNetworkState } from "@/lib/network"
 type Tab = "dashboard" | "productos" | "inventario" | "mesas" | "personal" | "config" | "recetas" | "reportes"
 
 const TABS: { key: Tab; label: string; icon: any }[] = [
@@ -90,22 +92,15 @@ function DashboardPanel() {
     let mounted = true
     const initRealtime = async () => {
       try {
-        const { createClient } = await import("@insforge/sdk")
-        const accessToken = typeof window !== "undefined" ? localStorage.getItem("accessToken") : null
-        if (!accessToken) return
-        const insforge = createClient({
-          baseUrl: process.env.NEXT_PUBLIC_API_URL?.replace("/api", "") || "https://n89dh6y6.us-east.insforge.app",
-          anonKey: process.env.NEXT_PUBLIC_INSFORGE_ANON_KEY || "",
-        })
-        ;(insforge as any).getHttpClient().setAuthToken(accessToken)
+        const { mode } = getNetworkState()
+        const realtime = await createRealtime(mode)
         if (!mounted) return
-        await insforge.realtime.connect()
-        const res = await insforge.realtime.subscribe("admin:dashboard")
+        const res = await realtime.subscribe("admin:dashboard")
         if (res.ok) {
-          insforge.realtime.on("data_changed", () => {
+          realtime.on("data_changed", () => {
             if (mounted) fetch(selectedDate)
           })
-          realtimeRef.current = insforge
+          realtimeRef.current = realtime
         }
       } catch {}
     }
@@ -113,8 +108,8 @@ function DashboardPanel() {
     return () => {
       mounted = false
       if (realtimeRef.current) {
-        realtimeRef.current.realtime.unsubscribe("admin:dashboard")
-        realtimeRef.current.realtime.disconnect()
+        realtimeRef.current.disconnect()
+        realtimeRef.current = null
       }
     }
   }, [fetch, selectedDate])
@@ -392,7 +387,8 @@ function ProductosPanel() {
   const [open, setOpen] = useState(false)
   const [editing, setEditing] = useState<Product | null>(null)
   const [saving, setSaving] = useState(false)
-  const [form, setForm] = useState({ name: "", price: "", code: "", category_id: "", description: "", image_url: "", iva_percentage: "19" })
+  const [form, setForm] = useState({ name: "", price: "", code: "", category_id: "", description: "", image_url: "", image_path: "", iva_percentage: "19" })
+  const [uploadingImage, setUploadingImage] = useState(false)
 
   // Category management state
   const [catOpen, setCatOpen] = useState(false)
@@ -410,7 +406,7 @@ function ProductosPanel() {
 
   const openCreate = () => {
     setEditing(null)
-    setForm({ name: "", price: "", code: `P-${Date.now()}`, category_id: categories[0]?.id || "", description: "", image_url: "", iva_percentage: "19" })
+    setForm({ name: "", price: "", code: `P-${Date.now()}`, category_id: categories[0]?.id || "", description: "", image_url: "", image_path: "", iva_percentage: "19" })
     setOpen(true)
   }
 
@@ -418,9 +414,33 @@ function ProductosPanel() {
     setEditing(p)
     setForm({
       name: p.name, price: String(p.price), code: p.code, category_id: p.category_id,
-      description: p.description || "", image_url: p.image_url || "", iva_percentage: String(p.iva_percentage || 19),
+      description: p.description || "", image_url: p.image_url || "", image_path: p.image_path || "",
+      iva_percentage: String(p.iva_percentage || 19),
     })
     setOpen(true)
+  }
+
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setUploadingImage(true)
+    try {
+      const fd = new FormData()
+      fd.append('image', file)
+        const res = await fetch(`${getActiveApiUrl()}/upload/product-image`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${localStorage.getItem('accessToken') || ''}` },
+        body: fd,
+      })
+      if (!res.ok) throw new Error('Error subiendo imagen')
+      const data = await res.json()
+      setForm((f) => ({ ...f, image_url: data.url, image_path: data.url }))
+      toast.success('Imagen subida')
+    } catch (err: any) {
+      toast.error(err.message || 'Error subiendo imagen')
+    } finally {
+      setUploadingImage(false)
+    }
   }
 
   const handleSave = async () => {
@@ -432,6 +452,7 @@ function ProductosPanel() {
         category_id: form.category_id || null,
         description: form.description || null,
         image_url: form.image_url || null,
+        image_path: form.image_path || null,
         iva_percentage: Number(form.iva_percentage),
       }
       if (editing) {
@@ -568,8 +589,13 @@ function ProductosPanel() {
             <Label className="space-y-1 text-sm"><span>Descripción</span>
               <Input value={form.description} onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))} />
             </Label>
-            <Label className="space-y-1 text-sm"><span>URL de imagen</span>
-              <Input value={form.image_url} onChange={(e) => setForm((f) => ({ ...f, image_url: e.target.value }))} />
+            <Label className="space-y-1 text-sm"><span>Imagen del producto</span>
+              <div className="flex items-center gap-2">
+                {(form.image_url || form.image_path) && (
+                  <img src={form.image_url || form.image_path} alt="preview" className="h-10 w-10 rounded object-cover border" />
+                )}
+                <Input type="file" accept="image/*" onChange={handleImageUpload} disabled={uploadingImage} />
+              </div>
             </Label>
           </div>
           <DialogFooter>
@@ -1221,7 +1247,7 @@ function PersonalPanel() {
 }
 
 // ============================================================
-// 7. CONFIGURACIÓN (DIAN)
+// 7. CONFIGURACIÓN
 // ============================================================
 function ConfigPanel() {
   const [config, setConfig] = useState<RestaurantConfig | null>(null)
@@ -1230,8 +1256,7 @@ function ConfigPanel() {
   const [saveMsg, setSaveMsg] = useState<{ type: "success" | "error"; text: string } | null>(null)
   const [form, setForm] = useState<RestaurantConfig>({
     business_name: "", nit: "", address: "", phone: "", iva_percentage: 19, suggested_tip: 10,
-    invoice_prefix: "INV", resolution_number: "", resolution_start: "", resolution_end: "",
-    resolution_date: null, technical_key: "", cufe_test_mode: true,
+    invoice_prefix: "INV",
   })
 
   useEffect(() => {
@@ -1284,41 +1309,8 @@ function ConfigPanel() {
           <Label className="space-y-1 text-sm"><span>Propina sugerida %</span>
             <Input type="number" value={form.suggested_tip} onChange={(e) => setForm((f) => ({ ...f, suggested_tip: Number(e.target.value) }))} />
           </Label>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader><CardTitle>Resolución de Facturación Electrónica (DIAN)</CardTitle></CardHeader>
-        <CardContent className="grid gap-4">
-          <div className="grid grid-cols-2 gap-4">
-            <Label className="space-y-1 text-sm"><span>Prefijo</span>
-              <Input value={form.invoice_prefix} onChange={(e) => setForm((f) => ({ ...f, invoice_prefix: e.target.value }))} />
-            </Label>
-            <Label className="space-y-1 text-sm"><span>N° Resolución</span>
-              <Input value={form.resolution_number} onChange={(e) => setForm((f) => ({ ...f, resolution_number: e.target.value }))} />
-            </Label>
-          </div>
-          <div className="grid grid-cols-2 gap-4">
-            <Label className="space-y-1 text-sm"><span>N° Inicial</span>
-              <Input value={form.resolution_start} onChange={(e) => setForm((f) => ({ ...f, resolution_start: e.target.value }))} />
-            </Label>
-            <Label className="space-y-1 text-sm"><span>N° Final</span>
-              <Input value={form.resolution_end} onChange={(e) => setForm((f) => ({ ...f, resolution_end: e.target.value }))} />
-            </Label>
-          </div>
-          <div className="grid grid-cols-2 gap-4">
-            <Label className="space-y-1 text-sm"><span>Fecha de Vigencia</span>
-              <Input type="date" value={form.resolution_date || ""} onChange={(e) => setForm((f) => ({ ...f, resolution_date: e.target.value || null }))} />
-            </Label>
-            <Label className="space-y-1 text-sm flex items-end pb-2 gap-2">
-              <input type="checkbox" checked={form.cufe_test_mode} onChange={(e) => setForm((f) => ({ ...f, cufe_test_mode: e.target.checked }))}
-                className="h-4 w-4" />
-              <span>Modo prueba CUFE</span>
-            </Label>
-          </div>
-          <Label className="space-y-1 text-sm"><span>Llave Técnica (Technical Key)</span>
-            <textarea value={form.technical_key} onChange={(e) => setForm((f) => ({ ...f, technical_key: e.target.value }))}
-              className="w-full h-20 px-3 py-2 rounded-lg border border-border bg-background text-sm focus:outline-none focus:ring-1 focus:ring-primary/50" />
+          <Label className="space-y-1 text-sm"><span>Prefijo de Factura</span>
+            <Input value={form.invoice_prefix} onChange={(e) => setForm((f) => ({ ...f, invoice_prefix: e.target.value }))} />
           </Label>
         </CardContent>
       </Card>

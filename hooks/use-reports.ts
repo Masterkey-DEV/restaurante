@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect, useCallback } from 'react'
-import { api } from '@/lib/api'
+import { apiOffline } from '@/lib/api-offline'
 
 interface SalesReport {
   orders: any[]
@@ -24,8 +24,8 @@ export function useReports() {
       const to = new Date().toISOString()
 
       const [salesData, topData] = await Promise.all([
-        api.getSalesReport(from, to),
-        api.getTopProducts(from, to),
+        apiOffline.getSalesReport(from, to),
+        apiOffline.getTopProducts(from, to),
       ])
       setSales(salesData)
       setTopProducts(topData.top || [])

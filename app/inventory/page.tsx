@@ -10,7 +10,7 @@ import {
   Dialog, DialogTrigger, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, DialogClose,
 } from "@/components/ui/dialog"
 import { useInventory } from "@/hooks/use-inventory"
-import { api } from "@/lib/api"
+import { apiOffline as api } from "@/lib/api-offline"
 
 interface ArticuloDisplay {
   id: string

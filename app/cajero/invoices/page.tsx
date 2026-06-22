@@ -2,9 +2,10 @@
 
 import { useEffect, useState, useCallback } from "react"
 import { useRouter } from "next/navigation"
-import { Search, FileText, ChevronLeft, ChevronRight, Loader2, Eye, FileDown, FileCode, XCircle } from "lucide-react"
+import { Search, FileText, ChevronLeft, ChevronRight, Loader2, Eye, XCircle } from "lucide-react"
 import { toast } from "sonner"
-import { api, facturasApi, type Invoice, type ApiListResponse } from "@/lib/api"
+import { apiOffline as api } from "@/lib/api-offline"
+import type { Invoice, ApiListResponse } from "@/lib/types"
 import { formatCOP } from "@/lib/format"
 
 const STATUS_LABELS: Record<string, string> = {
@@ -61,17 +62,6 @@ export default function InvoiceHistoryPage() {
 
   useEffect(() => { fetchInvoices(page) }, [page, fetchInvoices])
 
-  const handleDownloadPdf = useCallback(async (inv: InvoiceRow) => {
-    if (!inv.cufe) return
-    try {
-      const blob = await facturasApi.descargarPdf(inv.invoice_number)
-      const a = document.createElement("a")
-      a.href = URL.createObjectURL(blob); a.download = `${inv.invoice_number}.pdf`
-      a.click(); URL.revokeObjectURL(a.href)
-      toast.success("PDF descargado")
-    } catch { toast.error("No se pudo descargar el PDF") }
-  }, [])
-
   const handleCancelInvoice = useCallback(async (inv: InvoiceRow) => {
     const reason = prompt(`Motivo para anular la factura ${inv.invoice_number}:`)
     if (!reason || !reason.trim()) return
@@ -83,17 +73,6 @@ export default function InvoiceHistoryPage() {
       toast.error(e.message || "Error al anular factura")
     }
   }, [page, fetchInvoices])
-
-  const handleDownloadXml = useCallback(async (inv: InvoiceRow) => {
-    if (!inv.cufe) return
-    try {
-      const blob = await facturasApi.descargarXml(inv.invoice_number)
-      const a = document.createElement("a")
-      a.href = URL.createObjectURL(blob); a.download = `${inv.invoice_number}.xml`
-      a.click(); URL.revokeObjectURL(a.href)
-      toast.success("XML firmado descargado")
-    } catch { toast.error("No se pudo descargar el XML") }
-  }, [])
 
   const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE))
 
@@ -190,22 +169,10 @@ export default function InvoiceHistoryPage() {
                       </td>
                       <td className="px-4 py-3 text-center">
                         <div className="flex items-center justify-center gap-1">
-                          <button onClick={() => router.push(`/recibo/${inv.id}`)}
+                          <button onClick={() => router.push(`/recibo?id=${inv.id}`)}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md bg-primary/10 text-primary hover:bg-primary/20">
                             <Eye className="h-3 w-3" /> Ver
                           </button>
-                          {inv.cufe && (
-                            <>
-                              <button onClick={() => handleDownloadPdf(inv)} title="PDF factura electrónica"
-                                className="inline-flex items-center justify-center h-7 w-7 rounded-md bg-green-100 text-green-700 hover:bg-green-200">
-                                <FileDown className="h-3.5 w-3.5" />
-                              </button>
-                              <button onClick={() => handleDownloadXml(inv)} title="XML firmado DIAN"
-                                className="inline-flex items-center justify-center h-7 w-7 rounded-md bg-blue-100 text-blue-700 hover:bg-blue-200">
-                                <FileCode className="h-3.5 w-3.5" />
-                              </button>
-                            </>
-                          )}
                           {inv.status !== "anulada" && (
                             <button onClick={() => handleCancelInvoice(inv)} title="Anular factura"
                               className="inline-flex items-center justify-center h-7 w-7 rounded-md bg-red-100 text-red-700 hover:bg-red-200">

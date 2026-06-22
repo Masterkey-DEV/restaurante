@@ -1,0 +1,704 @@
+use std::time::Instant;
+use std::sync::OnceLock;
+use axum::{extract::{State, Path, Query}, Json};
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::auth::{AuthUser, require_role};
+
+use crate::models::*;
+use crate::db::Database;
+use crate::AppState;
+
+static START_TIME: OnceLock<Instant> = OnceLock::new();
+
+pub async fn health_check() -> Json<serde_json::Value> {
+    let started = START_TIME.get_or_init(Instant::now);
+    Json(json!({
+        "status": "ok",
+        "uptime_secs": started.elapsed().as_secs(),
+        "version": env!("CARGO_PKG_VERSION"),
+        "timestamp": chrono::Utc::now().to_rfc3339()
+    }))
+}
+
+// ── Config ────────────────────────────────────────────
+
+pub async fn get_config(
+    State(state): State<AppState>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    let db = state.db.conn.lock().unwrap();
+    let config = db.query_row(
+        "SELECT id, business_name, nit, address, phone, iva_percentage, suggested_tip, invoice_prefix FROM config LIMIT 1",
+        [], |row| Ok(RestaurantConfig {
+            id: row.get(0)?, business_name: row.get(1)?, nit: row.get(2)?, address: row.get(3)?,
+            phone: row.get(4)?, iva_percentage: row.get(5)?, suggested_tip: row.get(6)?, invoice_prefix: row.get(7)?,
+        }),
+    ).unwrap_or(RestaurantConfig {
+        id: "default".into(), business_name: "Restaurante".into(), nit: "".into(),
+        address: "".into(), phone: "".into(), iva_percentage: 19.0, suggested_tip: 10.0, invoice_prefix: "FAC".into(),
+    });
+    Ok(Json(json!(config)))
+}
+
+pub async fn update_config(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(req): Json<ConfigUpdateRequest>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    require_role(&user, &["gerente"])?;
+    let db = state.db.conn.lock().unwrap();
+    if let Some(ref v) = req.business_name { db.execute("UPDATE config SET business_name = ?1", [v.as_str()]).ok(); }
+    if let Some(ref v) = req.nit { db.execute("UPDATE config SET nit = ?1", [v.as_str()]).ok(); }
+    if let Some(ref v) = req.address { db.execute("UPDATE config SET address = ?1", [v.as_str()]).ok(); }
+    if let Some(ref v) = req.phone { db.execute("UPDATE config SET phone = ?1", [v.as_str()]).ok(); }
+    if let Some(v) = req.iva_percentage { db.execute("UPDATE config SET iva_percentage = ?1", [v]).ok(); }
+    if let Some(v) = req.suggested_tip { db.execute("UPDATE config SET suggested_tip = ?1", [v]).ok(); }
+    if let Some(ref v) = req.invoice_prefix { db.execute("UPDATE config SET invoice_prefix = ?1", [v.as_str()]).ok(); }
+
+    let config = db.query_row("SELECT id, business_name, nit, address, phone, iva_percentage, suggested_tip, invoice_prefix FROM config LIMIT 1",
+        [], |row| Ok(RestaurantConfig { id: row.get(0)?, business_name: row.get(1)?, nit: row.get(2)?, address: row.get(3)?,
+            phone: row.get(4)?, iva_percentage: row.get(5)?, suggested_tip: row.get(6)?, invoice_prefix: row.get(7)? }),
+    ).unwrap_or(RestaurantConfig { id: "default".into(), business_name: "Restaurante".into(), nit: "".into(),
+        address: "".into(), phone: "".into(), iva_percentage: 19.0, suggested_tip: 10.0, invoice_prefix: "FAC".into() });
+    Ok(Json(json!(config)))
+}
+
+// ── Dashboard ─────────────────────────────────────────
+
+pub async fn get_dashboard(
+    State(state): State<AppState>,
+    _user: AuthUser,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    let db = state.db.conn.lock().unwrap();
+    let total_sales: f64 = db.query_row("SELECT COALESCE(SUM(total),0) FROM orders WHERE status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO')", [], |r| r.get(0)).unwrap_or(0.0);
+    let order_count: i64 = db.query_row("SELECT COUNT(*) FROM orders WHERE status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO')", [], |r| r.get(0)).unwrap_or(0);
+    let total_expenses: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM cash_register_movements WHERE type = 'egreso_manual'", [], |r| r.get(0)).unwrap_or(0.0);
+    let total_income: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM cash_register_movements WHERE type = 'ingreso_manual'", [], |r| r.get(0)).unwrap_or(0.0);
+    let free: i64 = db.query_row("SELECT COUNT(*) FROM tables WHERE status = 'libre'", [], |r| r.get(0)).unwrap_or(0);
+    let occupied: i64 = db.query_row("SELECT COUNT(*) FROM tables WHERE status IN ('ocupada','pendiente_pago')", [], |r| r.get(0)).unwrap_or(0);
+    let total_t: i64 = db.query_row("SELECT COUNT(*) FROM tables", [], |r| r.get(0)).unwrap_or(0);
+
+    let mut ls = db.prepare("SELECT i.id, i.product_id, i.stock_current, i.stock_minimum, i.cost, i.unit_of_measure, i.supplier_id, p.name, p.code, s.name FROM inventory i LEFT JOIN products p ON i.product_id = p.id LEFT JOIN suppliers s ON i.supplier_id = s.id WHERE i.stock_current <= i.stock_minimum LIMIT 10").map_err(|e| err(&e))?;
+    let low_stock: Vec<InventoryItem> = ls.query_map([], |row| Ok(InventoryItem {
+        id: row.get(0)?, product_id: row.get(1)?, stock_current: row.get(2)?, stock_minimum: row.get(3)?,
+        cost: row.get(4)?, unit_of_measure: row.get(5)?, supplier_id: row.get(6)?,
+        product_name: row.get(7)?, product_code: row.get(8)?, supplier_name: row.get(9)?,
+    })).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
+
+    let open_regs: i64 = db.query_row("SELECT COUNT(*) FROM cash_registers WHERE status = 'abierta'", [], |r| r.get(0)).unwrap_or(0);
+    let day_ago = (chrono::Utc::now() - chrono::Duration::hours(24)).to_rfc3339();
+    let stale_regs: i64 = db.query_row("SELECT COUNT(*) FROM cash_registers WHERE status = 'abierta' AND opened_at < ?1", [&day_ago], |r| r.get(0)).unwrap_or(0);
+
+    // Payment breakdown
+    let cash: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM payments WHERE type = 'efectivo'", [], |r| r.get(0)).unwrap_or(0.0);
+    let card: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM payments WHERE type IN ('tarjeta_debito','tarjeta_credito')", [], |r| r.get(0)).unwrap_or(0.0);
+    let transfer: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM payments WHERE type = 'transferencia'", [], |r| r.get(0)).unwrap_or(0.0);
+    let other: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM payments WHERE type NOT IN ('efectivo','tarjeta_debito','tarjeta_credito','transferencia')", [], |r| r.get(0)).unwrap_or(0.0);
+
+    let now = chrono::Utc::now().to_rfc3339();
+    Ok(Json(json!({
+        "totalSales": total_sales, "orderCount": order_count, "totalExpenses": total_expenses,
+        "totalManualIncome": total_income, "freeTables": free, "occupiedTables": occupied,
+        "totalTables": total_t, "lowStock": low_stock, "pendingInvoices": [],
+        "from": now, "to": now,
+        "paymentBreakdown": { "cash": cash, "card": card, "transfer": transfer, "other": other },
+        "openRegisters": open_regs, "openRegistersStale": stale_regs
+    })))
+}
+
+// ── Inventory ─────────────────────────────────────────
+
+pub async fn get_inventory(
+    State(state): State<AppState>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    let db = state.db.conn.lock().unwrap();
+    let mut stmt = db.prepare(
+        "SELECT i.id, i.product_id, i.stock_current, i.stock_minimum, i.cost, i.unit_of_measure, i.supplier_id, p.name, p.code, s.name \
+         FROM inventory i LEFT JOIN products p ON i.product_id = p.id LEFT JOIN suppliers s ON i.supplier_id = s.id ORDER BY p.name"
+    ).map_err(|e| err(&e))?;
+    let items: Vec<InventoryItem> = stmt.query_map([], |row| Ok(InventoryItem {
+        id: row.get(0)?, product_id: row.get(1)?, stock_current: row.get(2)?, stock_minimum: row.get(3)?,
+        cost: row.get(4)?, unit_of_measure: row.get(5)?, supplier_id: row.get(6)?,
+        product_name: row.get(7)?, product_code: row.get(8)?, supplier_name: row.get(9)?,
+    })).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
+    Ok(Json(json!(items)))
+}
+
+pub async fn get_low_stock(
+    State(state): State<AppState>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    let db = state.db.conn.lock().unwrap();
+    let mut stmt = db.prepare(
+        "SELECT i.id, i.product_id, i.stock_current, i.stock_minimum, i.cost, i.unit_of_measure, i.supplier_id, p.name, p.code, s.name \
+         FROM inventory i LEFT JOIN products p ON i.product_id = p.id LEFT JOIN suppliers s ON i.supplier_id = s.id WHERE i.stock_current <= i.stock_minimum"
+    ).map_err(|e| err(&e))?;
+    let items: Vec<InventoryItem> = stmt.query_map([], |row| Ok(InventoryItem {
+        id: row.get(0)?, product_id: row.get(1)?, stock_current: row.get(2)?, stock_minimum: row.get(3)?,
+        cost: row.get(4)?, unit_of_measure: row.get(5)?, supplier_id: row.get(6)?,
+        product_name: row.get(7)?, product_code: row.get(8)?, supplier_name: row.get(9)?,
+    })).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
+    Ok(Json(json!(items)))
+}
+
+pub async fn update_inventory(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<String>,
+    Json(req): Json<InventoryUpdateRequest>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    require_role(&user, &["gerente"])?;
+    let db = state.db.conn.lock().unwrap();
+    if let Some(v) = req.stock_current { db.execute("UPDATE inventory SET stock_current = ?1 WHERE id = ?2", rusqlite::params![v, id.as_str()]).ok(); }
+    if let Some(v) = req.stock_minimum { db.execute("UPDATE inventory SET stock_minimum = ?1 WHERE id = ?2", rusqlite::params![v, id.as_str()]).ok(); }
+    if let Some(v) = req.cost { db.execute("UPDATE inventory SET cost = ?1 WHERE id = ?2", rusqlite::params![v, id.as_str()]).ok(); }
+    if let Some(ref v) = req.unit_of_measure { db.execute("UPDATE inventory SET unit_of_measure = ?1 WHERE id = ?2", [v.as_str(), &id]).ok(); }
+    if let Some(ref v) = req.supplier_id { db.execute("UPDATE inventory SET supplier_id = ?1 WHERE id = ?2", [v.as_str(), &id]).ok(); }
+
+    let item = db.query_row("SELECT i.id, i.product_id, i.stock_current, i.stock_minimum, i.cost, i.unit_of_measure, i.supplier_id, p.name, p.code, s.name FROM inventory i LEFT JOIN products p ON i.product_id = p.id LEFT JOIN suppliers s ON i.supplier_id = s.id WHERE i.id = ?1",
+        [&id], |row| Ok(InventoryItem {
+            id: row.get(0)?, product_id: row.get(1)?, stock_current: row.get(2)?, stock_minimum: row.get(3)?,
+            cost: row.get(4)?, unit_of_measure: row.get(5)?, supplier_id: row.get(6)?,
+            product_name: row.get(7)?, product_code: row.get(8)?, supplier_name: row.get(9)?,
+        }),
+    ).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Inventario no encontrado".into() })))?;
+    Ok(Json(json!(item)))
+}
+
+pub async fn get_inventory_movements(
+    State(state): State<AppState>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    let db = state.db.conn.lock().unwrap();
+    let mut stmt = db.prepare(
+        "SELECT im.id, im.inventory_id, im.product_id, im.type, im.quantity, im.stock_before, im.stock_after, im.user_id, im.observation, im.created_at, p.name \
+         FROM inventory_movements im LEFT JOIN products p ON im.product_id = p.id ORDER BY im.created_at DESC LIMIT 100"
+    ).map_err(|e| err(&e))?;
+    let movements: Vec<InventoryMovement> = stmt.query_map([], |row| Ok(InventoryMovement {
+        id: row.get(0)?, inventory_id: row.get(1)?, product_id: row.get(2)?, movement_type: row.get(3)?,
+        quantity: row.get(4)?, stock_before: row.get(5)?, stock_after: row.get(6)?,
+        user_id: row.get(7)?, observation: row.get(8)?, created_at: row.get(9)?, product_name: row.get(10)?,
+    })).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
+
+    let count = movements.len();
+    Ok(Json(json!({ "data": movements, "count": count, "page": 1, "pageSize": count })))
+}
+
+pub async fn create_inventory_movement(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(req): Json<InventoryMovementRequest>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    require_role(&user, &["gerente", "cajero"])?;
+    let db = state.db.conn.lock().unwrap();
+    let id = Database::generate_id();
+    let now = Database::now();
+
+    let inv = db.query_row("SELECT id, stock_current FROM inventory WHERE product_id = ?1", [&req.product_id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, f64>(1)?))).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Producto sin inventario registrado".into() })))?;
+
+    let (inv_id, before) = inv;
+    let after = if req.movement_type == "compra" || req.movement_type == "ajuste" {
+        before + req.quantity
+    } else {
+        (before - req.quantity).max(0.0)
+    };
+
+    db.execute("UPDATE inventory SET stock_current = ?1 WHERE id = ?2", rusqlite::params![after, inv_id.as_str()]).map_err(|e| err(&e))?;
+    db.execute(
+        "INSERT INTO inventory_movements (id, inventory_id, product_id, type, quantity, stock_before, stock_after, user_id, observation, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+        rusqlite::params![id, inv_id, req.product_id, req.movement_type, req.quantity, before, after, user.user_id, req.observation, now],
+    ).map_err(|e| err(&e))?;
+
+    Ok(Json(json!({ "id": id, "product_id": req.product_id, "type": req.movement_type, "quantity": req.quantity })))
+}
+
+// ── Suppliers ─────────────────────────────────────────
+
+pub async fn get_suppliers(
+    State(state): State<AppState>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    let db = state.db.conn.lock().unwrap();
+    let mut stmt = db.prepare("SELECT id, name, contact_name, phone, email, active FROM suppliers ORDER BY name").map_err(|e| err(&e))?;
+    let suppliers: Vec<Supplier> = stmt.query_map([], |row| Ok(Supplier {
+        id: row.get(0)?, name: row.get(1)?, contact_name: row.get(2)?, phone: row.get(3)?, email: row.get(4)?, active: row.get(5)?,
+    })).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
+    Ok(Json(json!(suppliers)))
+}
+
+pub async fn get_supplier(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    let db = state.db.conn.lock().unwrap();
+    let supplier = db.query_row("SELECT id, name, contact_name, phone, email, active FROM suppliers WHERE id = ?1", [&id], |row| Ok(Supplier {
+        id: row.get(0)?, name: row.get(1)?, contact_name: row.get(2)?, phone: row.get(3)?, email: row.get(4)?, active: row.get(5)?,
+    })).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Proveedor no encontrado".into() })))?;
+    Ok(Json(json!(supplier)))
+}
+
+pub async fn create_supplier(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    require_role(&user, &["gerente"])?;
+    let db = state.db.conn.lock().unwrap();
+    let id = Database::generate_id();
+    let name = body["name"].as_str().ok_or((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: "El nombre del proveedor es requerido".into() })))?;
+    let contact = body["contact_name"].as_str();
+    let phone = body["phone"].as_str();
+    let email = body["email"].as_str();
+
+    db.execute("INSERT INTO suppliers (id, name, contact_name, phone, email) VALUES (?1,?2,?3,?4,?5)", rusqlite::params![id, name, contact, phone, email]).map_err(|e| err(&e))?;
+    let supplier = db.query_row("SELECT id, name, contact_name, phone, email, active FROM suppliers WHERE id = ?1", [&id], |row| Ok(Supplier {
+        id: row.get(0)?, name: row.get(1)?, contact_name: row.get(2)?, phone: row.get(3)?, email: row.get(4)?, active: row.get(5)?,
+    })).map_err(|e| err(&e))?;
+    Ok(Json(json!(supplier)))
+}
+
+pub async fn update_supplier(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<String>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    require_role(&user, &["gerente"])?;
+    let db = state.db.conn.lock().unwrap();
+    if let Some(v) = body.get("name").and_then(|s| s.as_str()) { db.execute("UPDATE suppliers SET name = ?1 WHERE id = ?2", [v, &id]).ok(); }
+    if let Some(v) = body.get("contact_name").and_then(|s| s.as_str()) { db.execute("UPDATE suppliers SET contact_name = ?1 WHERE id = ?2", [v, &id]).ok(); }
+    if let Some(v) = body.get("phone").and_then(|s| s.as_str()) { db.execute("UPDATE suppliers SET phone = ?1 WHERE id = ?2", [v, &id]).ok(); }
+    if let Some(v) = body.get("email").and_then(|s| s.as_str()) { db.execute("UPDATE suppliers SET email = ?1 WHERE id = ?2", [v, &id]).ok(); }
+
+    let supplier = db.query_row("SELECT id, name, contact_name, phone, email, active FROM suppliers WHERE id = ?1", [&id], |row| Ok(Supplier {
+        id: row.get(0)?, name: row.get(1)?, contact_name: row.get(2)?, phone: row.get(3)?, email: row.get(4)?, active: row.get(5)?,
+    })).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Proveedor no encontrado".into() })))?;
+    Ok(Json(json!(supplier)))
+}
+
+pub async fn delete_supplier(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    require_role(&user, &["gerente"])?;
+    let db = state.db.conn.lock().unwrap();
+    db.execute("UPDATE suppliers SET active = 0 WHERE id = ?1", [&id]).map_err(|e| err(&e))?;
+    Ok(Json(json!({ "success": true })))
+}
+
+// ── Recipes ───────────────────────────────────────────
+
+pub async fn get_recipes(
+    State(state): State<AppState>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    let db = state.db.conn.lock().unwrap();
+    let mut stmt = db.prepare("SELECT id, product_id, inventory_id, quantity, unit_of_measure FROM recipe_ingredients").map_err(|e| err(&e))?;
+    let recipes: Vec<RecipeIngredient> = stmt.query_map([], |row| Ok(RecipeIngredient {
+        id: row.get(0)?, product_id: row.get(1)?, inventory_id: row.get(2)?, quantity: row.get(3)?, unit_of_measure: row.get(4)?,
+    })).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
+    Ok(Json(json!(recipes)))
+}
+
+pub async fn get_recipes_by_product(
+    State(state): State<AppState>,
+    Path(product_id): Path<String>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    let db = state.db.conn.lock().unwrap();
+    let mut stmt = db.prepare("SELECT id, product_id, inventory_id, quantity, unit_of_measure FROM recipe_ingredients WHERE product_id = ?1").map_err(|e| err(&e))?;
+    let recipes: Vec<RecipeIngredient> = stmt.query_map([&product_id], |row| Ok(RecipeIngredient {
+        id: row.get(0)?, product_id: row.get(1)?, inventory_id: row.get(2)?, quantity: row.get(3)?, unit_of_measure: row.get(4)?,
+    })).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
+    Ok(Json(json!(recipes)))
+}
+
+pub async fn create_recipe(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    require_role(&user, &["gerente"])?;
+    let db = state.db.conn.lock().unwrap();
+    let id = Database::generate_id();
+    let now = Database::now();
+    let product_id = body["product_id"].as_str().unwrap_or("");
+    let inventory_id = body["inventory_id"].as_str().unwrap_or("");
+    let quantity = body["quantity"].as_f64().unwrap_or(1.0);
+    let uom = body["unit_of_measure"].as_str().unwrap_or("unidad");
+
+    db.execute("INSERT INTO recipe_ingredients (id, product_id, inventory_id, quantity, unit_of_measure, created_at) VALUES (?1,?2,?3,?4,?5,?6)",
+        rusqlite::params![id, product_id, inventory_id, quantity, uom, now]).map_err(|e| err(&e))?;
+
+    let recipe = db.query_row("SELECT id, product_id, inventory_id, quantity, unit_of_measure FROM recipe_ingredients WHERE id = ?1", [&id], |row| Ok(RecipeIngredient {
+        id: row.get(0)?, product_id: row.get(1)?, inventory_id: row.get(2)?, quantity: row.get(3)?, unit_of_measure: row.get(4)?,
+    })).map_err(|e| err(&e))?;
+    Ok(Json(json!(recipe)))
+}
+
+pub async fn update_recipe(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<String>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    require_role(&user, &["gerente"])?;
+    let db = state.db.conn.lock().unwrap();
+    if let Some(v) = body.get("quantity").and_then(|s| s.as_f64()) { db.execute("UPDATE recipe_ingredients SET quantity = ?1 WHERE id = ?2", rusqlite::params![v, id.as_str()]).ok(); }
+    if let Some(v) = body.get("unit_of_measure").and_then(|s| s.as_str()) { db.execute("UPDATE recipe_ingredients SET unit_of_measure = ?1 WHERE id = ?2", [v, &id]).ok(); }
+
+    let recipe = db.query_row("SELECT id, product_id, inventory_id, quantity, unit_of_measure FROM recipe_ingredients WHERE id = ?1", [&id], |row| Ok(RecipeIngredient {
+        id: row.get(0)?, product_id: row.get(1)?, inventory_id: row.get(2)?, quantity: row.get(3)?, unit_of_measure: row.get(4)?,
+    })).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Receta no encontrada".into() })))?;
+    Ok(Json(json!(recipe)))
+}
+
+pub async fn delete_recipe(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    require_role(&user, &["gerente"])?;
+    let db = state.db.conn.lock().unwrap();
+    db.execute("DELETE FROM recipe_ingredients WHERE id = ?1", [&id]).map_err(|e| err(&e))?;
+    Ok(Json(json!({ "success": true })))
+}
+
+// ── Reports ───────────────────────────────────────────
+
+#[derive(Deserialize)]
+pub struct ReportQuery {
+    pub from: Option<String>,
+    pub to: Option<String>,
+}
+
+pub async fn get_reports_sales(
+    State(state): State<AppState>,
+    Query(q): Query<ReportQuery>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    let db = state.db.conn.lock().unwrap();
+    let from = q.from.unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%dT00:00:00Z").to_string());
+    let to = q.to.unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
+
+    let mut stmt = db.prepare(
+        "SELECT id, user_id, status, subtotal, discount, iva, total, notes, created_at FROM orders WHERE status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO') AND created_at >= ?1 AND created_at <= ?2 ORDER BY created_at DESC"
+    ).map_err(|e| err(&e))?;
+    let orders: Vec<Order> = stmt.query_map(rusqlite::params![from, to], |row| Ok(Order {
+        id: row.get(0)?, user_id: row.get(1)?, status: row.get(2)?, subtotal: row.get(3)?,
+        discount: row.get(4)?, iva: row.get(5)?, total: row.get(6)?, notes: row.get(7)?,
+        created_at: row.get(8)?, table_id: None, table_ids: None, waiter_name: None, table_number: None, items: None,
+    })).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
+
+    let total: f64 = orders.iter().map(|o| o.total).sum();
+    let count = orders.len() as i64;
+    Ok(Json(json!({ "orders": orders, "total": total, "count": count, "from": from, "to": to })))
+}
+
+pub async fn get_reports_by_cashier(
+    State(state): State<AppState>,
+    Query(q): Query<ReportQuery>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    let db = state.db.conn.lock().unwrap();
+    let from = q.from.unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%dT00:00:00Z").to_string());
+    let to = q.to.unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
+
+    let mut stmt = db.prepare(
+        "SELECT user_id, SUM(total), COUNT(*) FROM orders WHERE status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO') AND created_at >= ?1 AND created_at <= ?2 GROUP BY user_id"
+    ).map_err(|e| err(&e))?;
+    let rows: Vec<(String, f64, i64)> = stmt.query_map(rusqlite::params![from, to], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
+
+    let mut result = serde_json::Map::new();
+    for (uid, total, count) in &rows { result.insert(uid.clone(), json!({ "total": total, "count": count })); }
+    Ok(Json(json!(result)))
+}
+
+pub async fn get_reports_top_products(
+    State(state): State<AppState>,
+    Query(q): Query<ReportQuery>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    let db = state.db.conn.lock().unwrap();
+    let from = q.from.unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%dT00:00:00Z").to_string());
+    let to = q.to.unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
+
+    let mut stmt = db.prepare(
+        "SELECT oi.product_id, p.name, SUM(oi.quantity) FROM order_items oi \
+         JOIN products p ON oi.product_id = p.id \
+         JOIN orders o ON o.id = oi.order_id \
+         WHERE o.created_at >= ?1 AND o.created_at <= ?2 \
+         GROUP BY oi.product_id ORDER BY SUM(oi.quantity) DESC LIMIT 20"
+    ).map_err(|e| err(&e))?;
+    let rows: Vec<(String, String, i64)> = stmt.query_map(rusqlite::params![from, to], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
+
+    let all: Vec<(&str, &str, i64)> = rows.iter().map(|(id, name, qty)| (id.as_str(), name.as_str(), *qty)).collect();
+    let top: Vec<(String, TopProduct)> = all.iter().take(10).map(|(id, name, qty)| (id.to_string(), TopProduct { name: name.to_string(), quantity: *qty })).collect();
+    let mut rev: Vec<_> = all.iter().collect();
+    rev.reverse();
+    let bottom: Vec<(String, TopProduct)> = rev.iter().take(10).map(|(id, name, qty)| (id.to_string(), TopProduct { name: name.to_string(), quantity: *qty })).collect();
+
+    Ok(Json(json!({ "top": top, "bottom": bottom })))
+}
+
+pub async fn get_reports_profit(
+    State(state): State<AppState>,
+    Query(q): Query<ReportQuery>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    let db = state.db.conn.lock().unwrap();
+    let from = q.from.unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%dT00:00:00Z").to_string());
+    let to = q.to.unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
+
+    let total_sales: f64 = db.query_row("SELECT COALESCE(SUM(total),0) FROM orders WHERE status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO') AND created_at >= ?1 AND created_at <= ?2", rusqlite::params![from, to], |r| r.get(0)).unwrap_or(0.0);
+    let cost_of_sales: f64 = db.query_row("SELECT COALESCE(SUM(im.quantity * i.cost),0) FROM inventory_movements im JOIN inventory i ON im.product_id = i.product_id WHERE im.type = 'venta' AND im.created_at >= ?1 AND im.created_at <= ?2", rusqlite::params![from, to], |r| r.get(0)).unwrap_or(0.0);
+    let total_expenses: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM cash_register_movements WHERE type = 'egreso_manual' AND created_at >= ?1 AND created_at <= ?2", rusqlite::params![from, to], |r| r.get(0)).unwrap_or(0.0);
+    let gross = total_sales - cost_of_sales;
+    let net = gross - total_expenses;
+
+    Ok(Json(json!({ "totalSales": total_sales, "costOfSales": cost_of_sales, "grossProfit": gross, "totalExpenses": total_expenses, "netProfit": net })))
+}
+
+pub async fn get_reports_csv(
+    State(state): State<AppState>,
+    Query(q): Query<ReportQuery>,
+) -> Result<(axum::http::StatusCode, axum::http::HeaderMap, String), (axum::http::StatusCode, Json<ErrorResponse>)> {
+    let db = state.db.conn.lock().unwrap();
+    let from = q.from.unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%dT00:00:00Z").to_string());
+    let to = q.to.unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
+
+    let mut stmt = db.prepare(
+        "SELECT id, total, iva, status, created_at FROM orders WHERE created_at >= ?1 AND created_at <= ?2"
+    ).map_err(|e| err(&e))?;
+
+    let rows: Vec<(String, f64, f64, String, String)> = stmt.query_map(rusqlite::params![from, to], |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
+    }).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
+
+    let mut csv = String::from("ID,Total,IVA,Estado,Fecha\n");
+    for (id, total, iva, status, created_at) in &rows {
+        csv.push_str(&format!("{},{},{},{},{}\n", id, total, iva, status, created_at));
+    }
+
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert("Content-Type", "text/csv".parse().unwrap());
+    headers.insert("Content-Disposition", "attachment; filename=reporte.csv".parse().unwrap());
+    Ok((axum::http::StatusCode::OK, headers, csv))
+}
+
+// ── Invoices ──────────────────────────────────────────
+
+#[derive(Deserialize)]
+pub struct InvoiceQuery {
+    pub page: Option<i64>,
+    #[serde(rename = "pageSize")]
+    pub page_size: Option<i64>,
+    pub status: Option<String>,
+    pub search: Option<String>,
+    pub order_id: Option<String>,
+}
+
+pub async fn get_invoices(
+    State(state): State<AppState>,
+    Query(q): Query<InvoiceQuery>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    let db = state.db.conn.lock().unwrap();
+
+    // Single invoice by order_id
+    if let Some(ref order_id) = q.order_id {
+        let inv = db.query_row(
+            "SELECT id, order_id, invoice_number, customer_name, customer_document_type, customer_document_number, customer_email, customer_phone, customer_address, subtotal, iva, iva_total, total, status, created_at FROM invoices WHERE order_id = ?1",
+            [order_id.as_str()], |row| Ok(Invoice {
+                id: row.get(0)?, order_id: row.get(1)?, invoice_number: row.get(2)?, customer_name: row.get(3)?,
+                customer_document_type: row.get(4)?, customer_document_number: row.get(5)?, customer_email: row.get(6)?,
+                customer_phone: row.get(7)?, customer_address: row.get(8)?, subtotal: row.get(9)?,
+                iva: row.get(10)?, iva_total: row.get(11)?, total: row.get(12)?, status: row.get(13)?, created_at: row.get(14)?,
+                invoice_items: None,
+            }),
+        ).ok();
+        return Ok(Json(json!(inv)));
+    }
+
+    let mut stmt = db.prepare("SELECT id, order_id, invoice_number, customer_name, customer_document_type, customer_document_number, customer_email, customer_phone, customer_address, subtotal, iva, iva_total, total, status, created_at FROM invoices ORDER BY created_at DESC LIMIT 50").map_err(|e| err(&e))?;
+    let invoices: Vec<Invoice> = stmt.query_map([], |row| Ok(Invoice {
+        id: row.get(0)?, order_id: row.get(1)?, invoice_number: row.get(2)?, customer_name: row.get(3)?,
+        customer_document_type: row.get(4)?, customer_document_number: row.get(5)?, customer_email: row.get(6)?,
+        customer_phone: row.get(7)?, customer_address: row.get(8)?, subtotal: row.get(9)?,
+        iva: row.get(10)?, iva_total: row.get(11)?, total: row.get(12)?, status: row.get(13)?, created_at: row.get(14)?,
+        invoice_items: None,
+    })).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
+    let count = invoices.len();
+    Ok(Json(json!({ "data": invoices, "count": count })))
+}
+
+pub async fn get_invoice_by_id(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    let db = state.db.conn.lock().unwrap();
+    let mut inv = db.query_row(
+        "SELECT id, order_id, invoice_number, customer_name, customer_document_type, customer_document_number, customer_email, customer_phone, customer_address, subtotal, iva, iva_total, total, status, created_at FROM invoices WHERE id = ?1",
+        [&id], |row| Ok(Invoice {
+            id: row.get(0)?, order_id: row.get(1)?, invoice_number: row.get(2)?, customer_name: row.get(3)?,
+            customer_document_type: row.get(4)?, customer_document_number: row.get(5)?, customer_email: row.get(6)?,
+            customer_phone: row.get(7)?, customer_address: row.get(8)?, subtotal: row.get(9)?,
+            iva: row.get(10)?, iva_total: row.get(11)?, total: row.get(12)?, status: row.get(13)?, created_at: row.get(14)?,
+            invoice_items: None,
+        }),
+    ).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Factura no encontrada".into() })))?;
+
+    let mut iis = db.prepare("SELECT id, invoice_id, product_id, description, quantity, unit_price, iva_percentage, iva_amount, subtotal FROM invoice_items WHERE invoice_id = ?1").map_err(|e| err(&e))?;
+    let items: Vec<InvoiceItem> = iis.query_map([&id], |row| Ok(InvoiceItem {
+        id: row.get(0)?, invoice_id: row.get(1)?, product_id: row.get(2)?, description: row.get(3)?,
+        quantity: row.get(4)?, unit_price: row.get(5)?, iva_percentage: row.get(6)?, iva_amount: row.get(7)?,
+        subtotal: row.get(8)?,
+    })).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
+    inv.invoice_items = Some(items);
+
+    Ok(Json(json!(inv)))
+}
+
+pub async fn create_invoice(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(req): Json<CreateInvoiceRequest>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    require_role(&user, &["gerente", "cajero"])?;
+    let db = state.db.conn.lock().unwrap();
+    let now = Database::now();
+    let invoice_id = Database::generate_id();
+    let invoice_num = format!("INV-{}", chrono::Utc::now().timestamp_millis());
+
+    let order_total: f64 = db.query_row("SELECT total FROM orders WHERE id = ?1", [&req.order_id], |r| r.get(0)).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Pedido no encontrado".into() })))?;
+    let subtotal = order_total / 1.19;
+    let iva_total = order_total - subtotal;
+
+    db.execute(
+        "INSERT INTO invoices (id, order_id, invoice_number, customer_name, customer_document_type, customer_document_number, customer_email, customer_phone, customer_address, subtotal, iva, iva_total, total, status, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,'emitida',?14)",
+        rusqlite::params![invoice_id, req.order_id, invoice_num, req.customer_name, req.customer_document_type, req.customer_document_number, req.customer_email, req.customer_phone, req.customer_address, subtotal, iva_total, iva_total, order_total, now],
+    ).map_err(|e| err(&e))?;
+
+    // Create invoice items
+    let mut is = db.prepare("SELECT oi.product_id, oi.quantity, oi.unit_price, p.name, p.iva_percentage FROM order_items oi LEFT JOIN products p ON oi.product_id = p.id WHERE oi.order_id = ?1").map_err(|e| err(&e))?;
+    let items: Vec<(String, i32, f64, Option<String>, f64)> = is.query_map([&req.order_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
+    for (pid, qty, price, pname, iva_pct) in &items {
+        let ii_id = Database::generate_id();
+        let amt = *qty as f64 * price;
+        db.execute("INSERT INTO invoice_items (id, invoice_id, product_id, description, quantity, unit_price, iva_percentage, iva_amount, subtotal) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            rusqlite::params![ii_id, invoice_id, pid, pname.as_deref().unwrap_or("Producto"), qty, price, iva_pct, amt * (*iva_pct / 100.0), amt]).map_err(|e| err(&e))?;
+    }
+
+    db.execute("UPDATE invoices SET email_sent = 1, sent_at = ?1 WHERE id = ?2", [&now, &invoice_id]).ok();
+
+    let inv = db.query_row("SELECT id, order_id, invoice_number, customer_name, customer_document_type, customer_document_number, customer_email, customer_phone, customer_address, subtotal, iva, iva_total, total, status, created_at FROM invoices WHERE id = ?1",
+        [&invoice_id], |row| Ok(Invoice {
+            id: row.get(0)?, order_id: row.get(1)?, invoice_number: row.get(2)?, customer_name: row.get(3)?,
+            customer_document_type: row.get(4)?, customer_document_number: row.get(5)?, customer_email: row.get(6)?,
+            customer_phone: row.get(7)?, customer_address: row.get(8)?, subtotal: row.get(9)?,
+            iva: row.get(10)?, iva_total: row.get(11)?, total: row.get(12)?, status: row.get(13)?, created_at: row.get(14)?,
+            invoice_items: None,
+        }),
+    ).map_err(|e| err(&e))?;
+    Ok(Json(json!(inv)))
+}
+
+pub async fn create_credit_note(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(req): Json<CreditNoteRequest>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    require_role(&user, &["gerente", "cajero"])?;
+    let db = state.db.conn.lock().unwrap();
+    let id = Database::generate_id();
+    let now = Database::now();
+    let note_num = format!("NC-{}", chrono::Utc::now().timestamp_millis());
+
+    db.execute(
+        "INSERT INTO credit_notes (id, invoice_id, credit_note_number, reason, total, user_id, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        rusqlite::params![id, req.invoice_id, note_num, req.reason, req.total, user.user_id, now],
+    ).map_err(|e| err(&e))?;
+
+    db.execute("UPDATE invoices SET status = 'anulada' WHERE id = ?1", [&req.invoice_id]).ok();
+
+    let cn = db.query_row("SELECT id, invoice_id, credit_note_number, reason, total, user_id, created_at FROM credit_notes WHERE id = ?1", [&id], |row| Ok(CreditNote {
+        id: row.get(0)?, invoice_id: row.get(1)?, credit_note_number: row.get(2)?, reason: row.get(3)?, total: row.get(4)?, user_id: row.get(5)?, created_at: row.get(6)?,
+    })).map_err(|e| err(&e))?;
+    Ok(Json(json!(cn)))
+}
+
+pub async fn resend_invoice_email(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    require_role(&user, &["gerente", "cajero"])?;
+    let db = state.db.conn.lock().unwrap();
+    let exists: bool = db.query_row("SELECT COUNT(*) > 0 FROM invoices WHERE id = ?1", [&id], |r| r.get(0)).unwrap_or(false);
+    if !exists {
+        return Err((axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Factura no encontrada".into() })));
+    }
+    let now = Database::now();
+    db.execute("UPDATE invoices SET email_sent = 1, sent_at = ?1 WHERE id = ?2", [&now, &id]).map_err(|e| err(&e))?;
+    Ok(Json(json!({ "success": true, "message": "Factura reenviada" })))
+}
+
+// ── Users ─────────────────────────────────────────────
+
+pub async fn get_users(
+    State(state): State<AppState>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    let db = state.db.conn.lock().unwrap();
+    let mut stmt = db.prepare("SELECT id, email, name, role, active FROM users ORDER BY name").map_err(|e| err(&e))?;
+    let users: Vec<AppUser> = stmt.query_map([], |row| Ok(AppUser {
+        id: row.get(0)?, email: row.get(1)?, name: row.get(2)?, role: row.get(3)?, active: row.get(4)?, password_hash: None,
+    })).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
+    Ok(Json(json!(users)))
+}
+
+pub async fn create_user(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(req): Json<CreateUserRequest>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    require_role(&user, &["gerente"])?;
+    let db = state.db.conn.lock().unwrap();
+    let id = Database::generate_id();
+    let hash = bcrypt::hash(&req.password, 4).map_err(|_| (axum::http::StatusCode::INTERNAL_SERVER_ERROR, Json(ErrorResponse { error: "Error al generar hash de contraseña".into() })))?;
+
+    db.execute("INSERT INTO users (id, email, name, role, password_hash) VALUES (?1,?2,?3,?4,?5)",
+        rusqlite::params![id, req.email, req.name, req.role, hash]).map_err(|e| err(&e))?;
+    Ok(Json(json!({ "id": id, "email": req.email, "name": req.name, "role": req.role })))
+}
+
+pub async fn update_user(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<String>,
+    Json(req): Json<UpdateUserRequest>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    require_role(&user, &["gerente"])?;
+    let db = state.db.conn.lock().unwrap();
+    if let Some(ref v) = req.name { db.execute("UPDATE users SET name = ?1 WHERE id = ?2", [v.as_str(), &id]).ok(); }
+    if let Some(ref v) = req.role { db.execute("UPDATE users SET role = ?1 WHERE id = ?2", [v.as_str(), &id]).ok(); }
+    if let Some(v) = req.active { db.execute("UPDATE users SET active = ?1 WHERE id = ?2", rusqlite::params![v as i32, id.as_str()]).ok(); }
+    if let Some(ref v) = req.password {
+        let hash = bcrypt::hash(v, 4).map_err(|_| (axum::http::StatusCode::INTERNAL_SERVER_ERROR, Json(ErrorResponse { error: "Error al generar hash".into() })))?;
+        db.execute("UPDATE users SET password_hash = ?1 WHERE id = ?2", rusqlite::params![hash.as_str(), id.as_str()]).map_err(|e| err(&e))?;
+    }
+
+    let user = db.query_row("SELECT id, email, name, role, active FROM users WHERE id = ?1", [&id], |row| Ok(AppUser {
+        id: row.get(0)?, email: row.get(1)?, name: row.get(2)?, role: row.get(3)?, active: row.get(4)?, password_hash: None,
+    })).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Usuario no encontrado".into() })))?;
+
+    Ok(Json(json!({ "id": user.id, "email": user.email, "name": user.name, "role": user.role, "active": user.active, "passwordChanged": req.password.is_some(), "success": true })))
+}
+
+pub async fn delete_user(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    require_role(&user, &["gerente"])?;
+    let db = state.db.conn.lock().unwrap();
+    db.execute("UPDATE users SET active = 0 WHERE id = ?1", [&id]).map_err(|e| err(&e))?;
+    Ok(Json(json!({ "success": true })))
+}
+
+// ── Misc ──────────────────────────────────────────────
+
+fn err(e: &rusqlite::Error) -> (axum::http::StatusCode, Json<ErrorResponse>) {
+    (axum::http::StatusCode::INTERNAL_SERVER_ERROR, Json(ErrorResponse { error: e.to_string() }))
+}

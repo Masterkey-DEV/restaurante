@@ -11,7 +11,7 @@ import { useProducts } from "@/hooks/use-products"
 import { useAuth } from "@/components/auth-provider"
 import MixedPaymentModal from "@/components/mixed-payment-modal"
 import { SplitBillPanel } from "@/components/split-bill-panel"
-import { api } from "@/lib/api"
+import { apiOffline as api } from "@/lib/api-offline"
 import type { Table, Order } from "@/lib/types"
 
 interface ProductoDisplay {
@@ -38,7 +38,6 @@ function ProductCard({ product, onAdd }: { product: ProductoDisplay; onAdd: () =
             alt={product.name}
             fill
             className="object-cover group-hover:scale-105 transition-transform duration-300"
-            crossOrigin="anonymous"
           />
         ) : (
           <div className="w-full h-full flex items-center justify-center text-muted-foreground/40">
@@ -188,7 +187,7 @@ function SalesContent() {
       name: p.name,
       price: Number(p.price),
       category: p.categories?.name || "General",
-      image: p.image_url || "",
+      image: p.image_url || p.image_path || "",
     })),
     [apiProducts]
   )
@@ -353,7 +352,10 @@ function SalesContent() {
       const params = new URLSearchParams()
       if (change > 0) params.set("change", String(change))
       params.set("autoPrint", "true")
-      if (invoiceId) router.push(`/recibo/${invoiceId}?${params}`)
+      if (invoiceId) {
+        params.set("id", invoiceId)
+        router.push(`/recibo?${params}`)
+      }
     } catch (e: any) {
       toast.error(e.message || "Error")
     } finally {

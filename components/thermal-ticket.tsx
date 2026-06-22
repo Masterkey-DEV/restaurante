@@ -1,7 +1,7 @@
 "use client"
 
 import { formatCOP, PAYMENT_LABELS, FORMATO_NUMERO } from "@/lib/format"
-import type { Invoice } from "@/lib/api"
+import type { Invoice } from "@/lib/types"
 
 interface InvoiceItem {
   id?: string
@@ -25,18 +25,7 @@ interface TicketData {
     customer_document_type?: string
     customer_document_number?: string
     customer_email?: string
-    cufe?: string
-    qr_code?: string
     iva_total?: number
-    impoconsumo_total?: number
-    impuesto_bolsas_total?: number
-    total_neto?: number
-    total_lineas?: number
-    track_id?: string
-    resolucion_dian?: string
-    fecha_resolucion?: string
-    rango_desde?: string
-    rango_hasta?: string
   }
   order?: { table_number?: number | null; created_at?: string }
   payments?: Payment[]
@@ -91,18 +80,6 @@ function buildTicketHTML(data: TicketData): string {
   const itemsHTML = (inv.invoice_items || []).map((item) =>
     `<tr><td class="vtop truncate">${item.description || ""}</td><td class="vtop tc">${num(item.quantity)} x ${fmt(item.unit_price)}</td><td class="vtop tr">${fmt(item.subtotal)}</td></tr>`
   ).join("")
-
-  const dianHTML = [
-    inv.resolucion_dian ? `<div>Resolución DIAN: ${inv.resolucion_dian}</div>` : "",
-    inv.fecha_resolucion ? `<div>Fecha Resolución: ${new Date(inv.fecha_resolucion).toLocaleDateString("es-CO")}</div>` : "",
-    inv.rango_desde && inv.rango_hasta ? `<div>Rango: ${inv.rango_desde} a ${inv.rango_hasta}</div>` : "",
-    inv.cufe ? `<div class="b mt-05">CUFE:</div><div class="break-all fs-9">${inv.cufe}</div>` : "",
-    inv.track_id ? `<div class="b mt-05">TrackID:</div><div class="break-all fs-9">${inv.track_id}</div>` : "",
-  ].filter(Boolean).join("")
-
-  const qrHTML = inv.qr_code
-    ? `<div class="qr-wrap"><img src="${inv.qr_code}" width="80" height="80" alt="QR"/></div>`
-    : ""
 
   return `<!DOCTYPE html>
 <html>
@@ -216,14 +193,6 @@ ${payments && payments.length > 0 ? `
   <div class="b mb-1">MEDIOS DE PAGO</div>
   ${paymentHTML}
 </div>
-` : ""}
-
-${inv.cufe || inv.qr_code || dianHTML ? `
-<div class="sep"></div>
-<div class="muted">
-  ${dianHTML}
-</div>
-${qrHTML}
 ` : ""}
 
 <div class="thankyou">

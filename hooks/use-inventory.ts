@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect, useCallback } from 'react'
-import { api } from '@/lib/api'
+import { apiOffline } from '@/lib/api-offline'
 import type { InventoryItem } from '@/lib/types'
 
 export function useInventory() {
@@ -12,7 +12,7 @@ export function useInventory() {
   const fetch = useCallback(async () => {
     try {
       setLoading(true)
-      const data = await api.getInventory()
+      const data = await apiOffline.getInventory()
       setItems(data)
     } catch (e: any) {
       setError(e.message)
@@ -24,7 +24,7 @@ export function useInventory() {
   useEffect(() => { fetch() }, [fetch])
 
   const updateItem = useCallback(async (id: string, data: any) => {
-    const updated = await api.updateInventory(id, data)
+    const updated = await apiOffline.updateInventory(id, data)
     setItems((prev) => prev.map((i) => (i.id === id ? { ...i, ...updated } : i)))
     return updated
   }, [])

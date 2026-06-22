@@ -14,6 +14,7 @@ export interface Product {
   category_id: string
   categories: { name: string }
   image_url?: string
+  image_path?: string
   iva_percentage: number
   active: boolean
 }
@@ -122,12 +123,6 @@ export interface RestaurantConfig {
   iva_percentage: number
   suggested_tip: number
   invoice_prefix: string
-  resolution_number: string
-  resolution_start: string
-  resolution_end: string
-  resolution_date: string | null
-  technical_key: string
-  cufe_test_mode: boolean
 }
 
 export interface RecipeIngredient {
@@ -184,6 +179,7 @@ export interface DashboardTrend {
 }
 
 export interface DashboardData {
+  id?: string
   totalSales: number
   orderCount: number
   totalExpenses: number
@@ -214,6 +210,16 @@ export interface DashboardData {
   openRegistersStale?: number
 }
 
+export interface CachedDashboard extends DashboardData {
+  id: string
+}
+
+export interface CachedReport {
+  id: string
+  data: any
+  cachedAt: string
+}
+
 export interface CashRegisterRecord {
   id: string
   user_id: string
@@ -229,4 +235,130 @@ export interface CashRegisterRecord {
   observations: string | null
   status: string
   created_at: string
+}
+
+export interface ApiListResponse<T> {
+  data: T[]
+  count: number
+  page?: number
+  pageSize?: number
+}
+
+export interface UserProfile {
+  id: string
+  email: string
+  name: string
+  role: string
+}
+
+export interface AuthResponse {
+  accessToken: string
+  user: UserProfile
+}
+
+export interface CashRegister {
+  id: string
+  user_id: string
+  initial_amount: number
+  total_sales: number
+  total_manual_expenses: number
+  total_manual_income: number
+  expected_cash: number
+  counted_cash: number | null
+  difference: number | null
+  status: string
+  opened_at: string
+  closed_at: string | null
+  observations: string | null
+}
+
+export interface Payment {
+  id: string
+  order_id: string
+  type: string
+  amount: number
+  reference?: string
+  user_id: string
+  created_at: string
+}
+
+export interface Invoice {
+  id: string
+  order_id: string
+  invoice_number: string
+  customer_name?: string
+  customer_document_type?: string
+  customer_document_number?: string
+  customer_email?: string
+  customer_phone?: string
+  customer_address?: string
+  subtotal: number
+  iva: number
+  iva_total: number
+  total: number
+  status: string
+  created_at: string
+}
+
+export interface InventoryMovement {
+  id: string
+  product_id: string
+  type: 'compra' | 'salida' | 'ajuste'
+  quantity: number
+  observation?: string
+  created_at: string
+}
+
+export interface Supplier {
+  id: string
+  name: string
+  contact_name?: string
+  phone?: string
+  email?: string
+  active: boolean
+}
+
+export interface SalesReport {
+  orders: Order[]
+  total: number
+  count: number
+}
+
+export interface Notification {
+  id: string
+  type: string
+  title: string
+  message: string
+  read: boolean
+  created_at: string
+}
+
+export interface AuditLog {
+  id: string
+  user_id: string
+  action: string
+  entity: string
+  entity_id: string
+  old_values?: any
+  new_values?: any
+  ip_address?: string
+  created_at: string
+}
+
+export interface KitchenOrderItem {
+  id: string
+  name: string
+  quantity: number
+  notes?: string
+  completed: boolean
+}
+
+export interface KitchenOrder {
+  id: string
+  orderNumber: string
+  tableNumber: number | null
+  waiter: string
+  time: string
+  status: 'pendiente' | 'preparacion' | 'listo'
+  items: KitchenOrderItem[]
 }

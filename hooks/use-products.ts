@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect, useCallback } from 'react'
-import { api } from '@/lib/api'
+import { apiOffline } from '@/lib/api-offline'
 import type { Category, Product } from '@/lib/types'
 
 export function useProducts() {
@@ -14,8 +14,8 @@ export function useProducts() {
     try {
       setLoading(true)
       const [prodRes, catRes] = await Promise.all([
-        api.getProducts({ active: true }),
-        api.getCategories(),
+        apiOffline.getProducts({ active: true }),
+        apiOffline.getCategories(),
       ])
       setProducts(prodRes.data)
       setCategories(catRes.data)

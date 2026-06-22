@@ -1,0 +1,59 @@
+'use client'
+
+import { useState, useEffect, useCallback } from 'react'
+import { getNetworkState, onNetworkChange, detectMode, type NetworkState, type ConnectionMode } from '@/lib/network'
+import { processSyncQueue, onSyncChange } from '@/lib/sync'
+
+export function useOnlineStatus() {
+  const [state, setState] = useState<NetworkState>(getNetworkState())
+  const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'error'>('idle')
+  const [syncProgress, setSyncProgress] = useState<{ done: number; total: number } | null>(null)
+
+  useEffect(() => {
+    const unsub = onNetworkChange((newState) => setState({ ...newState }))
+    const unsubSync = onSyncChange((status, progress) => {
+      setSyncStatus(status)
+      setSyncProgress(progress || null)
+    })
+
+    detectMode()
+
+    return () => {
+      unsub()
+      unsubSync()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (state.isOnline && state.mode === 'local') {
+      processSyncQueue()
+    }
+  }, [state.isOnline, state.mode])
+
+  const syncNow = useCallback(async () => {
+    if (state.mode === 'local') {
+      await processSyncQueue()
+    } else {
+      await detectMode()
+      if (getNetworkState().mode === 'local') {
+        await processSyncQueue()
+      }
+    }
+  }, [state.mode])
+
+  const checkConnection = useCallback(async () => {
+    await detectMode()
+    setState(getNetworkState())
+  }, [])
+
+  return {
+    isOnline: state.isOnline,
+    mode: state.mode,
+    localServerUrl: state.localServerUrl,
+    pendingCount: state.pendingSyncCount,
+    syncStatus,
+    syncProgress,
+    syncNow,
+    checkConnection,
+  }
+}

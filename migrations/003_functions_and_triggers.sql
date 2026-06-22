@@ -65,7 +65,7 @@ LANGUAGE SQL
 STABLE
 SECURITY DEFINER
 AS $$
-  SELECT COALESCE((raw_user_meta_data->>'role')::user_role, 'cajero'::user_role)
+  SELECT COALESCE((profile->>'role')::user_role, 'cajero'::user_role)
   FROM auth.users
   WHERE id = auth.uid();
 $$;

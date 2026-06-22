@@ -10,7 +10,7 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, DialogClose,
 } from "@/components/ui/dialog"
 import { Checkbox } from "@/components/ui/checkbox"
-import { api } from "@/lib/api"
+import { apiOffline as api } from "@/lib/api-offline"
 import type { Table } from "@/lib/types"
 
 interface MergeTablesModalProps {
