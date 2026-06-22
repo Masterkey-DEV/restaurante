@@ -75,6 +75,12 @@ export default function MixedPaymentModal({ open, onClose, total, onConfirm, pro
       setError("Debe ingresar al menos un pago con monto mayor a 0")
       return
     }
+
+    if (sum < total) {
+      setError(`El total de los pagos (${formatCOP(sum)}) no cubre el total de la cuenta (${formatCOP(total)}). Falta ${formatCOP(total - sum)}.`)
+      return
+    }
+
     onConfirm(valid)
   }
 

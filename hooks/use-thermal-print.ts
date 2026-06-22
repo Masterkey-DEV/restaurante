@@ -27,8 +27,8 @@ interface PrintData {
 }
 
 export function useThermalPrint() {
-  const printTicket = useCallback(async (data: PrintData, autoClose = true) => {
-    const w = openPrintWindow(data)
+  const printTicket = useCallback(async (data: PrintData, autoClose = true, paperSize?: "58mm" | "80mm") => {
+    const w = openPrintWindow(data, paperSize)
     if (!w) return
 
     if (autoClose) {
