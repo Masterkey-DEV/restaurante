@@ -3,13 +3,12 @@
 import { useEffect, useRef, useCallback } from "react"
 import { useState } from "react"
 import {
-  Clock, User, UtensilsCrossed, Package, Play, Check, Loader2, AlertCircle, Radio, Printer,
+  Clock, User, UtensilsCrossed, Package, Play, Check, Loader2, AlertCircle, Radio,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
-import { useKitchen, type KitchenOrder } from "@/hooks/use-kitchen"
-import { printKitchenOrder } from "@/components/thermal-ticket"
+import { useKitchen } from "@/hooks/use-kitchen"
 import type { OrderStatus } from "@/lib/types"
 import { createRealtime } from "@/lib/realtime"
 import { getNetworkState } from "@/lib/network"
@@ -71,15 +70,6 @@ export default function CocinaPage() {
     setActionLoading(id)
     try { await markReady(id) } catch (e: any) { toast.error(e.message || "Error") }
     finally { setActionLoading(null) }
-  }
-
-  const handlePrintOrder = (order: KitchenOrder) => {
-    const tableNumber = order.tableNumbers?.[0] ? String(order.tableNumbers[0]) : undefined
-    printKitchenOrder({
-      tableNumber,
-      items: order.items.map((item) => ({ name: item.name, quantity: item.quantity, notes: item.notes })),
-      notes: order.notes,
-    })
   }
 
   const getStatusColor = (status: OrderStatus) => {
@@ -163,17 +153,10 @@ export default function CocinaPage() {
               <div className="mb-4">
                 <div className="flex items-start justify-between">
                   <div>
-                    <div className="flex items-center gap-2">
-                      <h3 className={cn("text-2xl font-bold",
-                        order.status === "pendiente" ? "text-[#f97316]" : "text-primary")}>
-                        {order.orderNumber}
-                      </h3>
-                      <button onClick={() => handlePrintOrder(order)}
-                        title="Reimprimir comando"
-                        className="h-7 w-7 flex items-center justify-center rounded-lg border border-border hover:bg-accent transition-colors">
-                        <Printer className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
+                    <h3 className={cn("text-2xl font-bold",
+                      order.status === "pendiente" ? "text-[#f97316]" : "text-primary")}>
+                      {order.orderNumber}
+                    </h3>
                     <div className="flex items-center gap-2 text-sm text-muted-foreground mt-1">
                       {order.tableNumbers && order.tableNumbers.length > 0 ? (
                         <><UtensilsCrossed className="h-3 w-3" /><span>{order.tableLabel}</span></>

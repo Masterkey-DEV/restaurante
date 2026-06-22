@@ -2,7 +2,7 @@
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "restaurante",
   "version": "0.1.0",
-  "identifier": "com.restaurante.app",
+  "identifier": "com.tauri.dev",
   "build": {
     "frontendDist": "../out",
     "devUrl": "http://localhost:3000",
