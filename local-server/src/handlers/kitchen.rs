@@ -4,69 +4,93 @@ use serde_json::json;
 use crate::auth::{AuthUser, require_role};
 use crate::models::*;
 use crate::AppState;
-use crate::ws::broadcast_kitchen;
+use crate::ws::{broadcast_kitchen, broadcast_event};
 use super::notifications;
+
+fn build_kitchen_order_json(
+    db: &rusqlite::Connection,
+    order_id: &str,
+    status: &str,
+    created_at: &str,
+    waiter_name: Option<String>,
+) -> Result<serde_json::Value, rusqlite::Error> {
+    // All table numbers for this order
+    let mut ts = db.prepare(
+        "SELECT t.table_number FROM order_tables ot JOIN tables t ON ot.table_id = t.id WHERE ot.order_id = ?1 ORDER BY t.table_number"
+    )?;
+    let table_numbers: Vec<i32> = ts.query_map([order_id], |row| row.get(0))?
+        .filter_map(|r| r.ok()).collect();
+
+    let table_label = if table_numbers.len() > 1 {
+        format!("Mesas {}", table_numbers.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(", "))
+    } else if table_numbers.len() == 1 {
+        format!("Mesa {}", table_numbers[0])
+    } else {
+        "Para llevar".into()
+    };
+
+    // Items with id and status
+    let mut is = db.prepare(
+        "SELECT oi.id, oi.product_id, oi.quantity, oi.unit_price, oi.notes, oi.status, p.name \
+         FROM order_items oi LEFT JOIN products p ON oi.product_id = p.id WHERE oi.order_id = ?1"
+    )?;
+    let items: Vec<serde_json::Value> = is.query_map([order_id], |row| {
+        let status: String = row.get(5)?;
+        Ok(json!({
+            "id": row.get::<_, String>(0)?,
+            "product_id": row.get::<_, String>(1)?,
+            "name": row.get::<_, Option<String>>(6)?,
+            "quantity": row.get::<_, i32>(2)?,
+            "unit_price": row.get::<_, f64>(3)?,
+            "notes": row.get::<_, Option<String>>(4)?,
+            "status": status.clone(),
+            "completed": status == "listo" || status == "entregado" || status == "cancelado"
+        }))
+    })?.filter_map(|r| r.ok()).collect();
+
+    let order_num = order_id.chars().take(4).collect::<String>().to_uppercase();
+
+    Ok(json!({
+        "id": order_id,
+        "orderNumber": format!("#{}", order_num),
+        "tableNumber": table_numbers.first().copied(),
+        "tableNumbers": table_numbers,
+        "tableLabel": table_label,
+        "type": if table_numbers.is_empty() { "para_llevar" } else { "mesa" },
+        "waiter": waiter_name.unwrap_or_default(),
+        "time": created_at,
+        "status": match status {
+            "EN_COLA_COCINA" => "pendiente",
+            "EN_PREPARACION" => "preparacion",
+            "LISTO" => "listo",
+            _ => "pendiente"
+        },
+        "notes": Option::<String>::None,
+        "items": items
+    }))
+}
 
 pub async fn get_kitchen_queue(
     State(state): State<AppState>,
 ) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
     let db = state.db.conn.lock().unwrap();
     let mut stmt = db.prepare(
-        "SELECT o.id, o.user_id, o.status, o.subtotal, o.discount, o.iva, o.total, o.notes, o.created_at, \
-                u.name as waiter_name, \
-                (SELECT t.table_number FROM order_tables ot JOIN tables t ON ot.table_id = t.id WHERE ot.order_id = o.id LIMIT 1) as table_number \
+        "SELECT o.id, o.status, o.created_at, u.name as waiter_name \
          FROM orders o LEFT JOIN users u ON o.user_id = u.id \
          WHERE o.status IN ('EN_COLA_COCINA','EN_PREPARACION') \
          ORDER BY o.created_at ASC LIMIT 50"
     ).map_err(|e| err(&e))?;
 
-    let orders: Vec<Order> = stmt.query_map([], |row| Ok(Order {
-        id: row.get(0)?, user_id: row.get(1)?, status: row.get(2)?, subtotal: row.get(3)?,
-        discount: row.get(4)?, iva: row.get(5)?, total: row.get(6)?, notes: row.get(7)?,
-        created_at: row.get(8)?, waiter_name: row.get(9)?, table_number: row.get(10)?,
-        table_id: None, table_ids: None, items: None,
-    })).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
+    let rows: Vec<(String, String, String, Option<String>)> = stmt.query_map([], |row| Ok((
+        row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?,
+    ))).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
 
     let mut result = Vec::new();
-    for order in &orders {
-        let mut is = db.prepare(
-            "SELECT oi.id, oi.order_id, oi.product_id, oi.quantity, oi.unit_price, oi.discount, oi.notes, oi.status, p.name \
-             FROM order_items oi LEFT JOIN products p ON oi.product_id = p.id WHERE oi.order_id = ?1"
-        ).map_err(|e| err(&e))?;
-        let items: Vec<OrderItem> = is.query_map([&order.id], |row| {
-            let product_name: Option<String> = row.get(8)?;
-            Ok(OrderItem {
-                id: row.get(0)?, order_id: row.get(1)?, product_id: row.get(2)?, quantity: row.get(3)?,
-                unit_price: row.get(4)?, discount: row.get(5)?, notes: row.get(6)?, status: row.get(7)?,
-                product_name: product_name.clone(),
-                products: product_name.map(|n| crate::models::ProductNameRef { name: n }),
-            })
-        }).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
-
-        let order_num = order.id.chars().take(4).collect::<String>().to_uppercase();
-        let table_label = match order.table_number {
-            Some(tn) => format!("Mesa {}", tn),
-            None => "Para llevar".into(),
-        };
-        result.push(json!({
-            "id": order.id,
-            "orderNumber": format!("#{}", order_num),
-            "tableNumber": order.table_number,
-            "tableLabel": table_label,
-            "type": if order.table_number.is_some() { "mesa" } else { "para_llevar" },
-            "waiter": order.waiter_name.clone().unwrap_or_default(),
-            "time": order.created_at,
-            "status": match order.status.as_str() {
-                "EN_COLA_COCINA" => "pendiente",
-                "EN_PREPARACION" => "preparacion",
-                "LISTO" => "listo",
-                _ => "pendiente"
-            },
-            "items": items.iter().map(|i| json!({
-                "id": i.id, "name": i.product_name, "quantity": i.quantity,
-                "notes": i.notes, "completed": i.status == "listo" || i.status == "entregado"
-            })).collect::<Vec<_>>()
-        }));
+    for (id, status, created_at, waiter_name) in rows {
+        match build_kitchen_order_json(&db, &id, &status, &created_at, waiter_name) {
+            Ok(v) => result.push(v),
+            Err(e) => eprintln!("[kitchen] error building order {}: {}", id, e),
+        }
     }
 
     Ok(Json(json!(result)))
@@ -77,16 +101,24 @@ pub async fn get_kitchen_ready(
 ) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
     let db = state.db.conn.lock().unwrap();
     let mut stmt = db.prepare(
-        "SELECT o.id, o.user_id, o.status, o.subtotal, o.discount, o.iva, o.total, o.notes, o.created_at \
-         FROM orders o WHERE o.status = 'LISTO' ORDER BY o.created_at DESC LIMIT 50"
+        "SELECT o.id, o.status, o.created_at, u.name as waiter_name \
+         FROM orders o LEFT JOIN users u ON o.user_id = u.id \
+         WHERE o.status = 'LISTO' ORDER BY o.created_at DESC LIMIT 50"
     ).map_err(|e| err(&e))?;
-    let orders: Vec<Order> = stmt.query_map([], |row| Ok(Order {
-        id: row.get(0)?, user_id: row.get(1)?, status: row.get(2)?, subtotal: row.get(3)?,
-        discount: row.get(4)?, iva: row.get(5)?, total: row.get(6)?, notes: row.get(7)?,
-        created_at: row.get(8)?, table_id: None, table_ids: None, waiter_name: None, table_number: None, items: None,
-    })).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
 
-    Ok(Json(json!(orders)))
+    let rows: Vec<(String, String, String, Option<String>)> = stmt.query_map([], |row| Ok((
+        row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?,
+    ))).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
+
+    let mut result = Vec::new();
+    for (id, status, created_at, waiter_name) in rows {
+        match build_kitchen_order_json(&db, &id, &status, &created_at, waiter_name) {
+            Ok(v) => result.push(v),
+            Err(e) => eprintln!("[kitchen] error building order {}: {}", id, e),
+        }
+    }
+
+    Ok(Json(json!(result)))
 }
 
 pub async fn accept_order(
@@ -105,6 +137,7 @@ pub async fn accept_order(
 
     db.execute("UPDATE orders SET status = 'EN_PREPARACION' WHERE id = ?1", [&id]).map_err(|e| err(&e))?;
     broadcast_kitchen(&state, &format!("order_updated:{}", id));
+    broadcast_event(&state, "data_changed", "");
     Ok(Json(json!({ "success": true, "status": "EN_PREPARACION" })))
 }
 
@@ -116,19 +149,24 @@ pub async fn mark_order_ready(
     require_role(&user, &["gerente", "cocinero"])?;
     let db = state.db.conn.lock().unwrap();
 
-    // Verify all items are ready
+    let current_status: String = db.query_row("SELECT status FROM orders WHERE id = ?1", [&id], |r| r.get(0)).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Pedido no encontrado".into() })))?;
+
+    if !["EN_PREPARACION", "EN_COLA_COCINA"].contains(&current_status.as_str()) {
+        return Err((axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: format!("Pedido no encontrado o no está en preparación (status actual: {})", current_status) })));
+    }
+
+    // Auto-mark pending items as ready, then verify
+    db.execute(
+        "UPDATE order_items SET status = 'listo' WHERE order_id = ?1 AND status NOT IN ('listo','entregado','cancelado')",
+        [&id]
+    ).map_err(|e| err(&e))?;
+
     let pending_items: i64 = db.query_row(
         "SELECT COUNT(*) FROM order_items WHERE order_id = ?1 AND status != 'listo' AND status != 'entregado' AND status != 'cancelado'",
         [&id], |r| r.get(0),
     ).unwrap_or(0);
     if pending_items > 0 {
-        return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: format!("{} ítem(s) aún no están listos. Marque todos los ítems como listos primero.", pending_items) })));
-    }
-
-    let current_status: String = db.query_row("SELECT status FROM orders WHERE id = ?1", [&id], |r| r.get(0)).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Pedido no encontrado".into() })))?;
-
-    if !["EN_PREPARACION", "EN_COLA_COCINA"].contains(&current_status.as_str()) {
-        return Err((axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: format!("Pedido no encontrado o no está en preparación (status actual: {})", current_status) })));
+        return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: format!("{} ítem(s) aún no están listos.", pending_items) })));
     }
 
     db.execute("UPDATE orders SET status = 'LISTO' WHERE id = ?1", [&id]).map_err(|e| err(&e))?;
@@ -146,6 +184,7 @@ pub async fn mark_order_ready(
     notifications::create_notification(&db, "PLATO_LISTO", &msg, Some(&id), Some("order"));
 
     broadcast_kitchen(&state, &format!("order_updated:{}", id));
+    broadcast_event(&state, "data_changed", "");
     Ok(Json(json!({ "success": true, "status": "LISTO" })))
 }
 
@@ -159,6 +198,17 @@ pub async fn update_item_status(
     let db = state.db.conn.lock().unwrap();
     let status = body["status"].as_str().unwrap_or("pendiente");
     db.execute("UPDATE order_items SET status = ?1 WHERE id = ?2", [status, &id]).map_err(|e| err(&e))?;
+
+    // Notify order update so kitchen refreshes
+    let order_id: Option<String> = db.query_row(
+        "SELECT order_id FROM order_items WHERE id = ?1",
+        [&id], |r| r.get(0)
+    ).ok();
+    if let Some(oid) = order_id {
+        broadcast_kitchen(&state, &format!("order_updated:{}", oid));
+    }
+    broadcast_event(&state, "data_changed", "");
+
     Ok(Json(json!({ "success": true })))
 }
 

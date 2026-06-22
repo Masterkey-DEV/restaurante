@@ -2,8 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import { apiOffline as api } from '@/lib/api-offline'
-import type { Order, OrderStatus } from '@/lib/types'
-import { STATUS_MAP } from '@/lib/types'
+import type { OrderStatus } from '@/lib/types'
 
 export interface KitchenOrder {
   id: string
@@ -16,37 +15,14 @@ export interface KitchenOrder {
   time: string
   status: OrderStatus
   notes?: string
-  items: { name: string; quantity: number; notes?: string; completed?: boolean }[]
-}
-
-function orderToKitchen(raw: Order): KitchenOrder {
-  const tables = raw.order_tables?.map((ot: any) => ot.tables?.table_number).filter(Boolean) || []
-  if (raw.tables?.table_number && !tables.includes(raw.tables.table_number)) {
-    tables.unshift(raw.tables.table_number)
-  }
-  const tableLabel = tables.length > 1
-    ? `Mesas ${tables.sort((a: number, b: number) => a - b).join(', ')}`
-    : tables.length === 1
-      ? `Mesa ${tables[0]}`
-      : 'Para llevar'
-  return {
-    id: raw.id,
-    orderNumber: `#${raw.id.slice(0, 6).toUpperCase()}`,
-    tableNumber: tables[0],
-    tableNumbers: tables,
-    tableLabel,
-    type: tables.length > 0 ? 'mesa' : 'para_llevar',
-    waiter: raw.user_id?.slice(0, 8) || '—',
-    time: formatElapsed(raw.created_at),
-    status: STATUS_MAP[raw.status] || 'pendiente',
-    notes: raw.notes || undefined,
-    items: (raw.order_items || []).map((oi) => ({
-      name: oi.products?.name || 'Producto',
-      quantity: oi.quantity,
-      notes: oi.notes,
-      completed: oi.status === 'listo' || oi.status === 'entregado',
-    })),
-  }
+  items: {
+    id: string
+    name?: string
+    quantity: number
+    notes?: string
+    status: string
+    completed?: boolean
+  }[]
 }
 
 function formatElapsed(createdAt: string): string {
@@ -65,10 +41,15 @@ export function useKitchen() {
     try {
       setLoading(true)
       setError(null)
-      const queue = await api.getKitchenQueue()
-      const readyOrders = await api.getKitchenReady()
-      const raw = [...queue, ...readyOrders]
-      setOrders(raw.map(orderToKitchen))
+      const [queue, readyOrders] = await Promise.all([
+        api.getKitchenQueue() as Promise<KitchenOrder[]>,
+        api.getKitchenReady() as Promise<KitchenOrder[]>,
+      ])
+      const merged = [...queue, ...readyOrders].map((o) => ({
+        ...o,
+        time: formatElapsed(o.time),
+      }))
+      setOrders(merged)
     } catch (e: any) {
       setError(e.message || 'Error al cargar órdenes')
     } finally {
@@ -78,23 +59,33 @@ export function useKitchen() {
 
   useEffect(() => {
     fetch()
-    const interval = setInterval(fetch, 15000)
+    const interval = setInterval(fetch, 30000)
     return () => clearInterval(interval)
   }, [fetch])
 
   const acceptOrder = useCallback(async (id: string) => {
     await api.acceptOrder(id)
-    setOrders((prev) =>
-      prev.map((o) => (o.id === id ? { ...o, status: 'preparacion' as OrderStatus, time: '00:00' } : o))
-    )
-  }, [])
+    await fetch()
+  }, [fetch])
 
   const markReady = useCallback(async (id: string) => {
     await api.markOrderReady(id)
+    await fetch()
+  }, [fetch])
+
+  const updateItemStatus = useCallback(async (itemId: string, status: string) => {
+    await api.updateItemStatus(itemId, status)
     setOrders((prev) =>
-      prev.map((o) => (o.id === id ? { ...o, status: 'listo' as OrderStatus } : o))
+      prev.map((order) => ({
+        ...order,
+        items: order.items.map((item) =>
+          item.id === itemId
+            ? { ...item, status, completed: status === 'listo' || status === 'entregado' || status === 'cancelado' }
+            : item
+        ),
+      }))
     )
   }, [])
 
-  return { orders, loading, error, refetch: fetch, acceptOrder, markReady }
+  return { orders, loading, error, refetch: fetch, acceptOrder, markReady, updateItemStatus }
 }

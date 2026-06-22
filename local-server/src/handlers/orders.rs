@@ -6,7 +6,7 @@ use crate::auth::{AuthUser, require_role};
 use crate::models::*;
 use crate::db::Database;
 use crate::AppState;
-use crate::ws::broadcast_kitchen;
+use crate::ws::{broadcast_kitchen, broadcast_event};
 use super::notifications;
 
 #[derive(Deserialize)]
@@ -110,7 +110,7 @@ pub async fn get_pending_orders(
     let db = state.db.conn.lock().unwrap();
     let mut stmt = db.prepare(
         "SELECT o.id, o.status, o.total, o.subtotal, o.iva, o.created_at, o.notes \
-         FROM orders o WHERE o.status NOT IN ('FINALIZADO','CANCELADO','REEMBOLSADO') ORDER BY o.created_at DESC"
+         FROM orders o WHERE o.status NOT IN ('FINALIZADO','CANCELADO','REEMBOLSADO') ORDER BY o.created_at DESC LIMIT 100"
     ).map_err(|e| err(&e))?;
 
     let mut result = Vec::new();
@@ -224,6 +224,7 @@ pub async fn create_order(
     }
 
     broadcast_kitchen(&state, &format!("new_order:{}", order_id));
+    broadcast_event(&state, "data_changed", "");
 
     let order = db.query_row(
         "SELECT o.id, o.user_id, o.status, o.subtotal, o.discount, o.iva, o.total, o.notes, o.created_at FROM orders o WHERE o.id = ?1",
@@ -376,6 +377,7 @@ pub async fn add_items_to_order(
     db.execute("UPDATE orders SET subtotal = ?1, iva = ?2, total = ?3 WHERE id = ?4", rusqlite::params![subtotal, iva, total, order_id]).map_err(|e| err(&e))?;
 
     broadcast_kitchen(&state, &format!("order_updated:{}", order_id));
+    broadcast_event(&state, "data_changed", "");
     Ok(Json(json!({ "success": true, "subtotal": subtotal, "iva": iva, "total": total })))
 }
 
@@ -417,6 +419,7 @@ pub async fn update_order_status(
     ).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Pedido no encontrado".into() })))?;
 
     broadcast_kitchen(&state, &format!("order_updated:{}", id));
+    broadcast_event(&state, "data_changed", "");
     Ok(Json(json!(order)))
 }
 

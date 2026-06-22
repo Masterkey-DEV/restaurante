@@ -290,6 +290,24 @@ impl Database {
                 invoice_prefix TEXT NOT NULL DEFAULT 'FAC'
             );
 
+            CREATE INDEX IF NOT EXISTS idx_products_category ON products(category_id);
+            CREATE INDEX IF NOT EXISTS idx_products_active ON products(active);
+            CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
+            CREATE INDEX IF NOT EXISTS idx_orders_created_status ON orders(created_at, status);
+            CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(user_id);
+            CREATE INDEX IF NOT EXISTS idx_order_items_order ON order_items(order_id);
+            CREATE INDEX IF NOT EXISTS idx_order_items_status ON order_items(status);
+            CREATE INDEX IF NOT EXISTS idx_order_items_order_status ON order_items(order_id, status);
+            CREATE INDEX IF NOT EXISTS idx_payments_order ON payments(order_id);
+            CREATE INDEX IF NOT EXISTS idx_invoices_order ON invoices(order_id);
+            CREATE INDEX IF NOT EXISTS idx_inventory_product ON inventory(product_id);
+            CREATE INDEX IF NOT EXISTS idx_order_tables_order ON order_tables(order_id);
+            CREATE INDEX IF NOT EXISTS idx_cash_registers_status ON cash_registers(status);
+            CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id);
+            CREATE INDEX IF NOT EXISTS idx_notifications_read ON notifications(read);
+            CREATE INDEX IF NOT EXISTS idx_audit_logs_entity ON audit_logs(entity, entity_id);
+            CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at DESC);
+
             INSERT OR IGNORE INTO config (id) VALUES ('default');
         ")?;
         drop(conn);

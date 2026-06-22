@@ -6,7 +6,7 @@ use crate::models::*;
 use crate::db::Database;
 use crate::AppState;
 use super::notifications;
-use crate::ws;
+use crate::ws::{self, broadcast_event};
 
 pub async fn get_order_payments(
     State(state): State<AppState>,
@@ -54,6 +54,7 @@ pub async fn create_payment(
 
     recalc_register(&db);
     ws::broadcast_register(&state, "");
+    broadcast_event(&state, "data_changed", "");
 
     Ok(Json(json!({ "id": id, "order_id": req.order_id, "type": req.payment_type, "amount": req.amount, "reference": req.reference, "user_id": user.user_id, "created_at": now })))
 }
@@ -101,6 +102,7 @@ pub async fn create_mixed_payment(
 
     recalc_register(&db);
     ws::broadcast_register(&state, "");
+    broadcast_event(&state, "data_changed", "");
 
     Ok(Json(json!({ "payments": payments, "change": change })))
 }

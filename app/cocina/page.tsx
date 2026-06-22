@@ -14,9 +14,10 @@ import { createRealtime } from "@/lib/realtime"
 import { getNetworkState } from "@/lib/network"
 
 export default function CocinaPage() {
-  const { orders, loading, error, acceptOrder, markReady, refetch } = useKitchen()
+  const { orders, loading, error, acceptOrder, markReady, updateItemStatus, refetch } = useKitchen()
   const [selectedTab, setSelectedTab] = useState<OrderStatus | "all">("all")
   const [actionLoading, setActionLoading] = useState<string | null>(null)
+  const [itemLoading, setItemLoading] = useState<string | null>(null)
   const [realtimeStatus, setRealtimeStatus] = useState<"connected" | "disconnected" | "connecting">("disconnected")
   const realtimeRef = useRef<any>(null)
 
@@ -70,6 +71,14 @@ export default function CocinaPage() {
     setActionLoading(id)
     try { await markReady(id) } catch (e: any) { toast.error(e.message || "Error") }
     finally { setActionLoading(null) }
+  }
+
+  const handleItemToggle = async (itemId: string, currentStatus: string) => {
+    setItemLoading(itemId)
+    const next = currentStatus === 'listo' ? 'pendiente' : 'listo'
+    try { await updateItemStatus(itemId, next) }
+    catch (e: any) { toast.error(e.message || "Error al actualizar ítem") }
+    finally { setItemLoading(null) }
   }
 
   const getStatusColor = (status: OrderStatus) => {
@@ -176,19 +185,27 @@ export default function CocinaPage() {
                 )}
               </div>
 
-              <div className="space-y-3 mb-4">
+              <div className="space-y-2 mb-4">
                 {order.items.map((item, idx) => (
-                  <div key={idx} className={cn("flex items-start gap-3", item.completed && "opacity-50")}>
+                  <button
+                    key={item.id || idx}
+                    onClick={() => item.id && handleItemToggle(item.id, item.status || '')}
+                    disabled={!item.id || itemLoading === item.id}
+                    className={cn(
+                      "w-full flex items-start gap-3 p-2 rounded-lg text-left transition-colors",
+                      item.completed ? "opacity-50 bg-muted/30" : "hover:bg-primary/5"
+                    )}
+                  >
                     <span className={cn("flex-shrink-0 w-6 h-6 rounded flex items-center justify-center text-xs font-medium",
                       item.completed ? "bg-muted text-muted-foreground" : "bg-primary/10 text-primary")}>
-                      {item.quantity}x
+                      {itemLoading === item.id ? <Loader2 className="h-3 w-3 animate-spin" /> : `${item.quantity}x`}
                     </span>
-                    <div className="flex-1">
+                    <div className="flex-1 min-w-0">
                       <p className={cn("font-medium text-sm", item.completed && "line-through")}>{item.name}</p>
                       {item.notes && <p className="text-xs text-[#f97316] whitespace-pre-line">{item.notes}</p>}
                     </div>
-                    {item.completed && <Check className="h-4 w-4 text-muted-foreground" />}
-                  </div>
+                    {item.completed ? <Check className="h-4 w-4 text-muted-foreground" /> : <div className="h-4 w-4 rounded border border-muted-foreground/30" />}
+                  </button>
                 ))}
               </div>
 

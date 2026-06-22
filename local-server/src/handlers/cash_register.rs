@@ -6,6 +6,7 @@ use crate::auth::{AuthUser, require_role};
 use crate::models::*;
 use crate::db::Database;
 use crate::AppState;
+use crate::ws::{broadcast_register, broadcast_event};
 
 #[derive(Deserialize)]
 pub struct HistoryQuery {
@@ -191,6 +192,9 @@ pub async fn open_register(
         rusqlite::params![id, user.user_id, req.initial_amount, now, req.observations],
     ).map_err(|e| err(&e))?;
 
+    broadcast_register(&state, &id);
+    broadcast_event(&state, "data_changed", "");
+
     Ok(Json(json!({
         "id": id, "user_id": user.user_id, "initial_amount": req.initial_amount,
         "total_sales": 0, "total_manual_expenses": 0, "total_manual_income": 0,
@@ -237,6 +241,9 @@ pub async fn close_register(
         rusqlite::params![now, req.counted_cash, diff, req.observations, id],
     ).map_err(|e| err(&e))?;
 
+    broadcast_register(&state, &id);
+    broadcast_event(&state, "data_changed", "");
+
     let updated = db.query_row(
         "SELECT id, user_id, initial_amount, total_sales, total_manual_expenses, total_manual_income, expected_cash, counted_cash, difference, status, opened_at, closed_at, observations FROM cash_registers WHERE id = ?1",
         [&id], |row| Ok(CashRegister {
@@ -275,6 +282,9 @@ pub async fn create_movement(
     ).map_err(|e| err(&e))?;
 
     recalc_single(&db, &reg_id);
+
+    broadcast_register(&state, &reg_id);
+    broadcast_event(&state, "data_changed", "");
 
     Ok(Json(json!({ "success": true, "id": movement_id })))
 }
