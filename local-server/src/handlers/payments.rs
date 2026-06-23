@@ -114,6 +114,10 @@ fn deduct_stock(db: &rusqlite::Connection, order_id: &str, user_id: &str) {
     let items: Vec<(String, i32)> = stmt.query_map([order_id], |row| Ok((row.get(0)?, row.get(1)?))).unwrap().filter_map(|r| r.ok()).collect();
 
     for (product_id, quantity) in &items {
+        // Only track stock for products that have an inventory record
+        let inv_exists: bool = db.query_row("SELECT 1 FROM inventory WHERE product_id = ?1", [product_id.as_str()], |_| Ok(true)).unwrap_or(false);
+        if !inv_exists { continue; }
+
         db.execute("UPDATE inventory SET stock_current = MAX(0, stock_current - ?1) WHERE product_id = ?2", rusqlite::params![*quantity as f64, product_id.as_str()]).ok();
 
         let before: f64 = db.query_row("SELECT COALESCE(stock_current,0) + ?1 FROM inventory WHERE product_id = ?2", rusqlite::params![*quantity as f64, product_id.as_str()], |r| r.get(0)).unwrap_or(0.0);

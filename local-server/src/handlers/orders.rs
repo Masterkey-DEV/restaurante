@@ -162,14 +162,15 @@ pub async fn create_order(
         return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: "No hay caja abierta. Debe abrir caja primero.".into() })));
     }
 
-    // Validate stock
+    // Validate stock only for products with inventory tracking
     if let Some(items) = &req.items {
         for item in items {
-            let stock: f64 = db.query_row("SELECT COALESCE(stock_current, 0) FROM inventory WHERE product_id = ?1", [&item.product_id], |r| r.get(0)).unwrap_or(0.0);
-            if stock < item.quantity as f64 {
-                return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse {
-                    error: format!("Stock insuficiente para {}: disponible {:.0}, necesita {}", item.product_id, stock, item.quantity)
-                })));
+            if let Ok(stock) = db.query_row("SELECT stock_current FROM inventory WHERE product_id = ?1", [&item.product_id], |r| r.get::<_, f64>(0)) {
+                if stock < item.quantity as f64 {
+                    return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse {
+                        error: format!("Stock insuficiente para {}: disponible {:.0}, necesita {}", item.product_id, stock, item.quantity)
+                    })));
+                }
             }
         }
     }
@@ -338,13 +339,14 @@ pub async fn add_items_to_order(
         return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: "El pedido no está activo".into() })));
     }
 
-    // Validate stock
+    // Validate stock only for products with inventory tracking
     for item in &req.items {
-        let stock: f64 = db.query_row("SELECT COALESCE(stock_current, 0) FROM inventory WHERE product_id = ?1", [&item.product_id], |r| r.get(0)).unwrap_or(0.0);
-        if stock < item.quantity as f64 {
-            return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse {
-                error: format!("Stock insuficiente para {}: disponible {:.0}, necesita {}", item.product_id, stock, item.quantity)
-            })));
+        if let Ok(stock) = db.query_row("SELECT stock_current FROM inventory WHERE product_id = ?1", [&item.product_id], |r| r.get::<_, f64>(0)) {
+            if stock < item.quantity as f64 {
+                return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse {
+                    error: format!("Stock insuficiente para {}: disponible {:.0}, necesita {}", item.product_id, stock, item.quantity)
+                })));
+            }
         }
     }
 
@@ -441,6 +443,10 @@ fn deduct_stock_for_order(db: &rusqlite::Connection, order_id: &str, user_id: &s
     let items: Vec<(String, i32)> = stmt.query_map([order_id], |row| Ok((row.get(0)?, row.get(1)?))).unwrap().filter_map(|r| r.ok()).collect();
 
     for (product_id, quantity) in &items {
+        // Only track stock for products that have an inventory record
+        let inv_exists: bool = db.query_row("SELECT 1 FROM inventory WHERE product_id = ?1", [product_id.as_str()], |_| Ok(true)).unwrap_or(false);
+        if !inv_exists { continue; }
+
         db.execute("UPDATE inventory SET stock_current = MAX(0, stock_current - ?1) WHERE product_id = ?2", rusqlite::params![*quantity as f64, product_id.as_str()]).ok();
 
         // Record inventory movement
