@@ -97,6 +97,35 @@ docker compose -f docker-compose.dev.yml up --build
 - Changes to `local-server/` require restarting the `restopro-server-dev` container because Rust does not hot-reload.
 - To share with a colleague on Windows, zip the repo (excluding `node_modules`, `.next`, `target`) and send it; they only need Docker Desktop.
 
+## Desktop App (Tauri)
+
+The project includes a Tauri wrapper that bundles the Next.js frontend **and** the Rust local server into a single executable.
+
+### Build desktop app
+
+```bash
+npm run tauri build
+```
+
+Output (platform-dependent):
+- Windows: `src-tauri/target/release/bundle/msi/*.msi` or `*.exe`
+- macOS: `src-tauri/target/release/bundle/dmg/*.dmg`
+- Linux: `src-tauri/target/release/bundle/deb/*.deb`
+
+### How it works
+
+- Tauri starts the Axum/SQLite server in a background task on `0.0.0.0:3001`.
+- The bundled webview loads the static frontend (`out/`).
+- The frontend still calls `http://localhost:3001/api`, so no frontend changes are needed.
+- Other devices on the network can still connect to the PC central via `http://<IP>:3001/api`.
+- The database (`restopro.db`) and uploads folder are created next to the executable (or in the current working directory).
+
+### System prerequisites
+
+- Windows: WebView2 (preinstalled on Windows 10/11) and MSVC build tools.
+- Linux: `pkg-config`, `libwebkit2gtk-4.1-dev`, `libappindicator3-dev`, etc. See [Tauri prerequisites](https://tauri.app/start/prerequisites/).
+- macOS: Xcode Command Line Tools.
+
 ## Important Conventions
 
 - Always use `apiOffline` for API calls; never import `@insforge/sdk` (removed).
