@@ -71,28 +71,28 @@ pub async fn create_mixed_payment(
     let order_total: f64 = db.query_row("SELECT total FROM orders WHERE id = ?1", [&req.order_id], |r| r.get(0)).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Pedido no encontrado".into() })))?;
     let paid_so_far: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM payments WHERE order_id = ?1", [&req.order_id], |r| r.get(0)).unwrap_or(0.0);
     let split_total: f64 = req.splits.iter().map(|s| s.amount).sum();
-    let remaining = order_total - paid_so_far;
+    let new_paid = paid_so_far + split_total;
 
-    let mut change = 0.0;
-    let _capped_splits: Vec<&PaymentSplit> = req.splits.iter().collect();
-
-    if paid_so_far + split_total > order_total {
-        change = (paid_so_far + split_total) - order_total;
+    // Reject incomplete payments
+    if new_paid + 1e-6 < order_total {
+        return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse {
+            error: format!("Pago incompleto: falta ${:.0}", order_total - new_paid)
+        })));
     }
+
+    let change = if new_paid > order_total { new_paid - order_total } else { 0.0 };
 
     let mut payments = Vec::new();
     for split in &req.splits {
         if split.amount <= 0.0 { continue; }
-        let actual_amount = if remaining > 0.0 { split.amount.min(remaining) } else { split.amount };
         let id = Database::generate_id();
         db.execute(
         "INSERT INTO payments (id, order_id, type, amount, reference, user_id, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
-        rusqlite::params![id, req.order_id, split.payment_type, actual_amount, split.reference, user.user_id, now],
+        rusqlite::params![id, req.order_id, split.payment_type, split.amount, split.reference, user.user_id, now],
     ).map_err(|e| err(&e))?;
-    payments.push(Payment { id, order_id: req.order_id.clone(), payment_type: split.payment_type.clone(), amount: actual_amount, reference: split.reference.clone(), user_id: user.user_id.clone(), created_at: now.clone() });
+    payments.push(Payment { id, order_id: req.order_id.clone(), payment_type: split.payment_type.clone(), amount: split.amount, reference: split.reference.clone(), user_id: user.user_id.clone(), created_at: now.clone() });
     }
 
-    let new_paid: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM payments WHERE order_id = ?1", [&req.order_id], |r| r.get(0)).unwrap_or(0.0);
     if new_paid >= order_total {
         db.execute("UPDATE orders SET status = 'EN_COLA_COCINA' WHERE id = ?1", [&req.order_id]).ok();
         deduct_stock(&db, &req.order_id, &user.user_id);

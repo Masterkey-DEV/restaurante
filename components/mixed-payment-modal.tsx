@@ -8,6 +8,7 @@ import { Loader2, Plus, Trash2, ArrowLeftRight, WifiOff } from "lucide-react"
 type MetodoPago = "Efectivo" | "Tarjeta débito" | "Tarjeta crédito" | "Transferencia" | "QR"
 
 const METODOS: MetodoPago[] = ["Efectivo", "Tarjeta débito", "Tarjeta crédito", "Transferencia", "QR"]
+const PAYMENT_TOLERANCE = 0.01
 const METHOD_TO_DB: Record<string, string> = {
   "Efectivo": "efectivo",
   "Tarjeta débito": "tarjeta_debito",
@@ -75,6 +76,12 @@ export default function MixedPaymentModal({ open, onClose, total, onConfirm, pro
       setError("Debe ingresar al menos un pago con monto mayor a 0")
       return
     }
+
+    if (sum + PAYMENT_TOLERANCE < total) {
+      setError(`Falta dinero: ${formatCOP(total - sum)}`)
+      return
+    }
+
     onConfirm(valid)
   }
 
@@ -163,7 +170,7 @@ export default function MixedPaymentModal({ open, onClose, total, onConfirm, pro
             className="flex-1 py-2.5 rounded-lg border border-border text-sm font-medium hover:bg-muted transition-colors disabled:opacity-50">
             Cancelar
           </button>
-          <button onClick={handleConfirm} disabled={processing || (splitTotal <= 0)}
+          <button onClick={handleConfirm} disabled={processing || splitTotal <= 0 || splitTotal + PAYMENT_TOLERANCE < total}
             className="flex-1 py-2.5 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 active:scale-[0.98] transition-all disabled:opacity-50 flex items-center justify-center gap-2">
             {processing && <Loader2 className="h-4 w-4 animate-spin" />}
             {processing ? "Procesando..." : `Cobrar ${formatCOP(Math.min(splitTotal, total))}`}
