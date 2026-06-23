@@ -38,8 +38,22 @@ pub async fn get_products(
             image_url: row.get(7)?, image_path: row.get(8)?, iva_percentage: row.get(9)?, active: row.get(10)? })
     }).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
 
-    let count = products.len();
-    Ok(Json(json!({ "data": products, "count": count, "page": q.page })))
+    let data: Vec<serde_json::Value> = products.iter().map(|p| json!({
+        "id": p.id,
+        "code": p.code,
+        "name": p.name,
+        "description": p.description,
+        "price": p.price,
+        "category_id": p.category_id,
+        "categories": { "name": p.category_name },
+        "image_url": p.image_url,
+        "image_path": p.image_path,
+        "iva_percentage": p.iva_percentage,
+        "active": p.active,
+    })).collect();
+
+    let count = data.len();
+    Ok(Json(json!({ "data": data, "count": count, "page": q.page })))
 }
 
 pub async fn get_product(
@@ -105,7 +119,19 @@ pub async fn create_product(
             image_url: row.get(7)?, image_path: row.get(8)?, iva_percentage: row.get(9)?, active: row.get(10)? }),
     ).map_err(|e| err(&e))?;
 
-    Ok(Json(json!(product)))
+    Ok(Json(json!({
+        "id": product.id,
+        "code": product.code,
+        "name": product.name,
+        "description": product.description,
+        "price": product.price,
+        "category_id": product.category_id,
+        "categories": { "name": product.category_name },
+        "image_url": product.image_url,
+        "image_path": product.image_path,
+        "iva_percentage": product.iva_percentage,
+        "active": product.active,
+    })))
 }
 
 pub async fn update_product(
@@ -132,7 +158,19 @@ pub async fn update_product(
             image_url: row.get(7)?, image_path: row.get(8)?, iva_percentage: row.get(9)?, active: row.get(10)? }),
     ).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Producto no encontrado".into() })))?;
 
-    Ok(Json(json!(product)))
+    Ok(Json(json!({
+        "id": product.id,
+        "code": product.code,
+        "name": product.name,
+        "description": product.description,
+        "price": product.price,
+        "category_id": product.category_id,
+        "categories": { "name": product.category_name },
+        "image_url": product.image_url,
+        "image_path": product.image_path,
+        "iva_percentage": product.iva_percentage,
+        "active": product.active,
+    })))
 }
 
 pub async fn delete_product(
