@@ -1,10 +1,11 @@
-services:
+# Producción / demo local: frontend estático + servidor Rust.
+# Para desarrollo con hot reload usar: docker compose -f docker-compose.dev.yml up
 
-  # ── Local Server (Rust HTTP API) ──
+services:
   local-server:
     build:
       context: ./local-server
-      dockerfile: Dockerfile
+      target: runner
     container_name: restopro-server
     ports:
       - "3001:3001"
@@ -23,7 +24,6 @@ services:
       timeout: 5s
       retries: 3
 
-  # ── Production (nginx + static files) ──
   prod:
     build:
       context: .
@@ -35,28 +35,8 @@ services:
       - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL:-http://localhost:3001/api}
     restart: unless-stopped
     depends_on:
-      - local-server
-    networks:
-      - restopro
-
-  # ── Development (hot reload) ──
-  dev:
-    build:
-      context: .
-      target: dev
-    container_name: restopro-dev
-    ports:
-      - "3000:3000"
-    environment:
-      - NODE_ENV=development
-      - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL:-http://localhost:3001/api}
-    volumes:
-      - .:/app
-      - /app/node_modules
-      - /app/.next
-    restart: unless-stopped
-    depends_on:
-      - local-server
+      local-server:
+        condition: service_healthy
     networks:
       - restopro
 

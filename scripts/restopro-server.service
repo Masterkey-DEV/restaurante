@@ -1,0 +1,18 @@
+[Unit]
+Description=RestoPro Local Server
+After=network.target
+
+[Service]
+Type=simple
+User=%I
+WorkingDirectory=/opt/restopro
+Environment="JWT_SECRET=restopro-local-secret-change-me"
+Environment="LOCAL_SERVER_PORT=3001"
+Environment="UPLOAD_DIR=/opt/restopro/uploads"
+Environment="RUST_LOG=info"
+ExecStart=/opt/restopro/local-server/target/release/restopro-local-server /opt/restopro/restopro.db
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
