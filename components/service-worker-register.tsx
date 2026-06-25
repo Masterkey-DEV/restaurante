@@ -5,19 +5,33 @@ import { cleanupStaleCache } from '@/lib/db'
 
 export function ServiceWorkerRegister() {
   useEffect(() => {
-    // Solo registrar SW en producción; en dev puede interferir con HMR/Turbopack
-    if (process.env.NODE_ENV === 'development') return
+    if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return
 
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker
-        .register('/sw.js')
-        .then((reg) => {
-          console.log('[SW] Registrado:', reg.scope)
-        })
-        .catch((err) => {
-          console.error('[SW] Error:', err)
-        })
+    // En desarrollo desregistramos cualquier SW activo y limpiamos caches para
+    // evitar que sirva contenido cacheado que rompa HMR/Turbopack.
+    if (process.env.NODE_ENV === 'development') {
+      navigator.serviceWorker.getRegistrations().then((regs) => {
+        for (const reg of regs) {
+          reg.unregister().catch(() => {})
+        }
+      }).catch(() => {})
+
+      if ('caches' in window) {
+        caches.keys().then((keys) => {
+          return Promise.all(keys.map((k) => caches.delete(k).catch(() => false)))
+        }).catch(() => {})
+      }
+      return
     }
+
+    navigator.serviceWorker
+      .register('/sw.js')
+      .then((reg) => {
+        console.log('[SW] Registrado:', reg.scope)
+      })
+      .catch((err) => {
+        console.error('[SW] Error:', err)
+      })
 
     cleanupStaleCache().catch(() => {})
   }, [])
