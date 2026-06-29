@@ -1,11 +1,12 @@
 "use client"
 
-import { useState, useEffect, useMemo, useRef } from "react"
+import { useState, useEffect, useMemo, useRef, useCallback } from "react"
 import { useSearchParams, useRouter } from "next/navigation"
 import { Search, Minus, Plus, Save, CreditCard, ChevronDown, ChevronUp, UtensilsCrossed, Loader2, DollarSign, LogOut, AlertTriangle, ArrowDownToLine, ArrowUpFromLine, X, WifiOff } from "lucide-react"
 import { toast } from "sonner"
-import { cn } from "@/lib/utils"
-import { formatCOP, IVA_RATE, CURRENCY } from "@/lib/format"
+import { cn, resolveImageUrl } from "@/lib/utils"
+import { formatCOP, CURRENCY } from "@/lib/format"
+import { generateInvoiceSummary } from "@/lib/calculations"
 import Image from "next/image"
 import { useProducts } from "@/hooks/use-products"
 import { useAuth } from "@/components/auth-provider"
@@ -90,7 +91,7 @@ function CajeroContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const tableNumber = searchParams.get("table") || ""
-  const { products: apiProducts, categories: apiCategories, loading: productsLoading } = useProducts()
+  const { products: apiProducts, categories: apiCategories, loading: productsLoading, refetch: refetchProducts } = useProducts()
   const { user } = useAuth()
   const { mode: connectionMode, pendingCount } = useOnlineStatus()
   const isOffline = connectionMode === 'offline'
@@ -120,14 +121,31 @@ function CajeroContent() {
   const [invoiceData, setInvoiceData] = useState<InvoiceData>({
     clientName: "", docType: "NIT", docNumber: "222222222", clientEmail: "", clientPhone: "", clientAddress: "",
   })
+  const [config, setConfig] = useState<{ business_name: string; nit: string; address: string; phone: string; include_iva: boolean } | null>(null)
   const orderEndRef = useRef<HTMLDivElement>(null)
   const realtimeRef = useRef<any>(null)
+
+  const refreshConfig = useCallback(() => {
+    api.getConfig().then((cfg) => {
+      setConfig({
+        business_name: cfg.business_name || "Restaurante",
+        nit: cfg.nit || "",
+        address: cfg.address || "",
+        phone: cfg.phone || "",
+        include_iva: cfg.include_iva ?? true,
+      })
+    }).catch((e) => { console.error('[Cajero] getConfig failed:', e) })
+  }, [])
 
   const initRealtime = async () => {
     try {
       const { mode } = getNetworkState()
       const realtime = await createRealtime(mode)
       realtimeRef.current = realtime
+      realtime.on("data_changed", () => {
+        refetchProducts({ silent: true })
+        refreshConfig()
+      })
     } catch (e) {
       console.warn("Realtime setup failed, falling back to polling", e)
     }
@@ -174,6 +192,15 @@ function CajeroContent() {
       for (const t of res.data) map[t.table_number] = t.id
       setTableMap(map)
     }).catch((e) => { console.error('[Cajero] getTables failed:', e) })
+    api.getConfig().then((cfg) => {
+      setConfig({
+        business_name: cfg.business_name || "Restaurante",
+        nit: cfg.nit || "",
+        address: cfg.address || "",
+        phone: cfg.phone || "",
+        include_iva: cfg.include_iva ?? true,
+      })
+    }).catch((e) => { console.error('[Cajero] getConfig failed:', e) })
 
     return () => {
       if (realtimeRef.current) {
@@ -184,7 +211,7 @@ function CajeroContent() {
   }, [])
 
   const products = useMemo(() =>
-    apiProducts.map((p) => ({ id: p.id, name: p.name, price: Number(p.price), category: p.categories?.name || "General", image: p.image_url || p.image_path || "" })),
+    apiProducts.map((p) => ({ id: p.id, name: p.name, price: Number(p.price), category: p.categories?.name || "General", image: resolveImageUrl(p.image_url || p.image_path) })),
     [apiProducts]
   )
   const productIvaMap = useMemo(() => {
@@ -362,9 +389,12 @@ function CajeroContent() {
     finally { setProcessing(false) }
   }
 
-  const subtotal = orderItems.reduce((sum, i) => sum + i.product.price * i.quantity, 0)
-  const iva = subtotal * IVA_RATE
-  const total = subtotal + iva
+  // IVA temporarily disabled until DIAN integration
+  const includeIva = false
+  const { subtotal, iva_total: iva, total } = useMemo(
+    () => generateInvoiceSummary(orderItems.map((i) => ({ quantity: i.quantity, unit_price: i.product.price, iva_percentage: includeIva ? productIvaMap[i.product.id] : 0 }))),
+    [orderItems, productIvaMap]
+  )
 
   if (registerOpen === null || productsLoading) {
     return <div className="flex h-[calc(100vh-4rem)] items-center justify-center text-muted-foreground text-sm gap-2"><Loader2 className="h-4 w-4 animate-spin" />Cargando...</div>
@@ -516,7 +546,10 @@ function CajeroContent() {
           <div className="border-t border-border p-5 space-y-5 shrink-0">
             <div className="space-y-2">
               <div className="flex justify-between text-sm text-muted-foreground"><span>Subtotal</span><span className="tabular-nums">{formatCOP(subtotal)}</span></div>
-              <div className="flex justify-between text-sm text-muted-foreground"><span>IVA ({Math.round(IVA_RATE * 100)}%)</span><span className="tabular-nums">{formatCOP(iva)}</span></div>
+              <div className="flex justify-between text-sm text-muted-foreground"><span>IVA</span><span className="tabular-nums">{formatCOP(iva)}</span></div>
+              {!includeIva && (
+                <div className="text-xs text-amber-600 bg-amber-50 border border-amber-200 rounded px-2 py-1">IVA deshabilitado globalmente</div>
+              )}
               <div className="flex justify-between font-bold text-lg pt-2 border-t-2 border-border"><span>Total</span><span className="tabular-nums text-primary">{formatCOP(total)}</span></div>
             </div>
 

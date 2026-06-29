@@ -143,7 +143,7 @@ export default function TablesPage() {
               </div>
             </div>
 
-            <Link href={`/sales?table=${selectedTable.number}`}>
+            <Link href={`/cajero?table=${selectedTable.number}`}>
               <Button className="w-full mb-6 bg-primary hover:bg-primary/90">
                 <Plus className="h-4 w-4 mr-2" />
                 Abrir Mesa

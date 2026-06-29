@@ -1,9 +1,55 @@
 use std::sync::Arc;
 use restopro_local_server::{AppState, db::Database, router};
 
+mod print;
+
+#[tauri::command]
+fn get_printers() -> Result<Vec<String>, String> {
+    print::list_printers()
+}
+
+#[tauri::command]
+fn get_default_printer(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    print::read_default(&app)
+}
+
+#[tauri::command]
+fn set_default_printer(app: tauri::AppHandle, name: String) -> Result<(), String> {
+    print::save_default(&app, &name)
+}
+
+#[tauri::command]
+fn get_kitchen_printer(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    print::read_kitchen(&app)
+}
+
+#[tauri::command]
+fn set_kitchen_printer(app: tauri::AppHandle, name: String) -> Result<(), String> {
+    print::save_kitchen(&app, &name)
+}
+
+#[tauri::command]
+fn print_invoice(app: tauri::AppHandle, payload: print::PrintPayload) -> Result<(), String> {
+    print::print_invoice(&app, payload)
+}
+
+#[tauri::command]
+fn print_kitchen_order(app: tauri::AppHandle, payload: print::KitchenPrintPayload) -> Result<(), String> {
+    print::print_kitchen_order(&app, payload)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            get_printers,
+            get_default_printer,
+            set_default_printer,
+            get_kitchen_printer,
+            set_kitchen_printer,
+            print_invoice,
+            print_kitchen_order
+        ])
         .setup(|_app| {
             // Spawn the local Rust server (Axum + SQLite) in the background.
             // The webview frontend talks to http://localhost:3001/api as usual,

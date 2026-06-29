@@ -6,6 +6,7 @@ use crate::auth::{AuthUser, require_role};
 use crate::models::*;
 use crate::db::Database;
 use crate::AppState;
+use crate::handlers::audit::log_audit;
 
 #[derive(Deserialize)]
 pub struct ProductQuery {
@@ -119,6 +120,8 @@ pub async fn create_product(
             image_url: row.get(7)?, image_path: row.get(8)?, iva_percentage: row.get(9)?, active: row.get(10)? }),
     ).map_err(|e| err(&e))?;
 
+    log_audit(&db, Some(&user.user_id), "crear", "producto", Some(&id), None, Some(&body.to_string()));
+
     Ok(Json(json!({
         "id": product.id,
         "code": product.code,
@@ -146,17 +149,29 @@ pub async fn update_product(
     if let Some(v) = body.get("name").and_then(|s| s.as_str()) { db.execute("UPDATE products SET name = ?1 WHERE id = ?2", [v, &id]).ok(); }
     if let Some(v) = body.get("code").and_then(|s| s.as_str()) { db.execute("UPDATE products SET code = ?1 WHERE id = ?2", [v, &id]).ok(); }
     if let Some(v) = body.get("description").and_then(|s| s.as_str()) { db.execute("UPDATE products SET description = ?1 WHERE id = ?2", [v, &id]).ok(); }
-    if let Some(v) = body.get("price").and_then(|s| s.as_f64()) { db.execute("UPDATE products SET price = ?1 WHERE id = ?2", rusqlite::params![v, &id]).ok(); }
+    if let Some(v) = body.get("price").and_then(|s| s.as_f64()) {
+        if v < 0.0 {
+            return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: "El precio no puede ser negativo".into() })));
+        }
+        db.execute("UPDATE products SET price = ?1 WHERE id = ?2", rusqlite::params![v, &id]).ok();
+    }
     if let Some(v) = body.get("category_id").and_then(|s| s.as_str()) { db.execute("UPDATE products SET category_id = ?1 WHERE id = ?2", rusqlite::params![v, &id]).ok(); }
     if let Some(v) = body.get("image_url").and_then(|s| s.as_str()) { db.execute("UPDATE products SET image_url = ?1 WHERE id = ?2", rusqlite::params![v, &id]).ok(); }
     if let Some(v) = body.get("image_path").and_then(|s| s.as_str()) { db.execute("UPDATE products SET image_path = ?1 WHERE id = ?2", rusqlite::params![v, &id]).ok(); }
-    if let Some(v) = body.get("iva_percentage").and_then(|s| s.as_f64()) { db.execute("UPDATE products SET iva_percentage = ?1 WHERE id = ?2", rusqlite::params![v, &id]).ok(); }
+    if let Some(v) = body.get("iva_percentage").and_then(|s| s.as_f64()) {
+        if v < 0.0 {
+            return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: "El porcentaje de IVA no puede ser negativo".into() })));
+        }
+        db.execute("UPDATE products SET iva_percentage = ?1 WHERE id = ?2", rusqlite::params![v, &id]).ok();
+    }
 
     let product = db.query_row("SELECT p.id, p.code, p.name, p.description, p.price, p.category_id, c.name, p.image_url, p.image_path, p.iva_percentage, p.active FROM products p LEFT JOIN categories c ON p.category_id = c.id WHERE p.id = ?1",
         [&id], |row|         Ok(Product { id: row.get(0)?, code: row.get(1)?, name: row.get(2)?, description: row.get(3)?,
             price: row.get(4)?, category_id: row.get(5)?, category_name: row.get(6)?,
             image_url: row.get(7)?, image_path: row.get(8)?, iva_percentage: row.get(9)?, active: row.get(10)? }),
     ).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Producto no encontrado".into() })))?;
+
+    log_audit(&db, Some(&user.user_id), "editar", "producto", Some(&id), None, Some(&body.to_string()));
 
     Ok(Json(json!({
         "id": product.id,
@@ -181,6 +196,7 @@ pub async fn delete_product(
     require_role(&user, &["gerente"])?;
     let db = state.db.conn.lock().unwrap();
     db.execute("UPDATE products SET active = 0 WHERE id = ?1", [&id]).map_err(|e| err(&e))?;
+    log_audit(&db, Some(&user.user_id), "eliminar", "producto", Some(&id), None, None);
     Ok(Json(json!({ "success": true })))
 }
 
@@ -234,6 +250,8 @@ pub async fn create_category(
         Ok(Category { id: row.get(0)?, name: row.get(1)?, description: row.get(2)?, active: row.get(3)? })
     }).map_err(|e| err(&e))?;
 
+    log_audit(&db, Some(&user.user_id), "crear", "categoria", Some(&id), None, Some(&body.to_string()));
+
     Ok(Json(json!(cat)))
 }
 
@@ -252,6 +270,8 @@ pub async fn update_category(
         Ok(Category { id: row.get(0)?, name: row.get(1)?, description: row.get(2)?, active: row.get(3)? })
     }).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Categoría no encontrada".into() })))?;
 
+    log_audit(&db, Some(&user.user_id), "editar", "categoria", Some(&id), None, Some(&body.to_string()));
+
     Ok(Json(json!(cat)))
 }
 
@@ -263,6 +283,7 @@ pub async fn delete_category(
     require_role(&user, &["gerente"])?;
     let db = state.db.conn.lock().unwrap();
     db.execute("UPDATE categories SET active = 0 WHERE id = ?1", [&id]).map_err(|e| err(&e))?;
+    log_audit(&db, Some(&user.user_id), "eliminar", "categoria", Some(&id), None, None);
     Ok(Json(json!({ "success": true })))
 }
 

@@ -4,13 +4,13 @@ const STATIC_ASSETS = [
   '/',
   '/login',
   '/cajero',
+  '/cajero/invoices',
   '/cocina',
   '/tables',
-  '/sales',
   '/gerente',
   '/dashboard/caja',
-  '/inventory',
   '/reports',
+  '/recibo',
   '/manifest.json',
 ]
 

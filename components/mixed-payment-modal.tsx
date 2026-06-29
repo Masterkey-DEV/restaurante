@@ -43,7 +43,7 @@ export default function MixedPaymentModal({ open, onClose, total, onConfirm, pro
   const [splits, setSplits] = useState<SplitRow[]>([defaultSplit(total)])
   const [error, setError] = useState("")
 
-  const splitTotal = splits.reduce((s, sp) => s + (Number(sp.amount) || 0), 0)
+  const splitTotal = splits.reduce((s, sp) => s + Math.max(0, Number(sp.amount) || 0), 0)
   const cambio = splitTotal > total ? splitTotal - total : 0
   const remaining = total - splitTotal
 
@@ -139,7 +139,13 @@ export default function MixedPaymentModal({ open, onClose, total, onConfirm, pro
                       </option>
                     ))}
                   </select>
-                  <input type="number" value={sp.amount} onChange={(e) => updateSplit(sp.id, "amount", e.target.value)}
+                  <input type="number" value={sp.amount}
+                    onChange={(e) => {
+                      const val = e.target.value
+                      if (val.startsWith("-")) return
+                      updateSplit(sp.id, "amount", val)
+                    }}
+                    onKeyDown={(e) => { if (e.key === "-") e.preventDefault() }}
                     placeholder="Monto" min={0}
                     className="w-28 h-8 px-2 text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/50 text-right" />
                   <button onClick={() => removeSplit(sp.id)} disabled={splits.length <= 1}

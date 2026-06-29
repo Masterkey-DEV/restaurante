@@ -53,7 +53,7 @@ export function MergeTablesModal({ open, onOpenChange, onSuccess }: MergeTablesM
       setSelected(new Set())
       onSuccess?.()
       const numbers = res.table_numbers as number[]
-      router.push(`/sales?table=${numbers[0]}&merged=${numbers.join(',')}&order=${res.order_id}`)
+      router.push(`/cajero?table=${numbers[0]}&merged=${numbers.join(',')}&order=${res.order_id}`)
     } catch (e: any) {
       toast.error(e.message || "Error al unir mesas")
     } finally {

@@ -3,15 +3,24 @@
 import { useEffect, useRef, useCallback } from "react"
 import { useState } from "react"
 import {
-  Clock, User, UtensilsCrossed, Package, Play, Check, Loader2, AlertCircle, Radio,
+  Clock, User, UtensilsCrossed, Package, Play, Check, Loader2, AlertCircle, Radio, Printer,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
-import { useKitchen } from "@/hooks/use-kitchen"
+import { useKitchen, type KitchenOrder } from "@/hooks/use-kitchen"
 import type { OrderStatus } from "@/lib/types"
 import { createRealtime } from "@/lib/realtime"
 import { getNetworkState } from "@/lib/network"
+import { apiOffline as api } from "@/lib/api-offline"
+import { printKitchenOrder } from "@/components/thermal-ticket"
+import PrinterSelectModal from "@/components/printer-select-modal"
+import {
+  isTauri,
+  getKitchenPrinter,
+  printKitchenOrderNative,
+  buildKitchenPrintPayload,
+} from "@/lib/tauri-print"
 
 export default function CocinaPage() {
   const { orders, loading, error, acceptOrder, markReady, updateItemStatus, refetch } = useKitchen()
@@ -19,7 +28,26 @@ export default function CocinaPage() {
   const [actionLoading, setActionLoading] = useState<string | null>(null)
   const [itemLoading, setItemLoading] = useState<string | null>(null)
   const [realtimeStatus, setRealtimeStatus] = useState<"connected" | "disconnected" | "connecting">("disconnected")
+  const [config, setConfig] = useState<{ business_name: string; nit: string; address: string; phone: string } | null>(null)
+  const [kitchenModalOpen, setKitchenModalOpen] = useState(false)
+  const [pendingPrintOrder, setPendingPrintOrder] = useState<KitchenOrder | null>(null)
   const realtimeRef = useRef<any>(null)
+
+  useEffect(() => {
+    let mounted = true
+    api.getConfig()
+      .then((cfg) => {
+        if (!mounted) return
+        setConfig({
+          business_name: cfg.business_name || "Restaurante",
+          nit: cfg.nit || "",
+          address: cfg.address || "",
+          phone: cfg.phone || "",
+        })
+      })
+      .catch(() => {})
+    return () => { mounted = false }
+  }, [])
 
   useEffect(() => {
     let mounted = true
@@ -100,6 +128,34 @@ export default function CocinaPage() {
     try { await updateItemStatus(itemId, next) }
     catch (e: any) { toast.error(e.message || "Error al actualizar ítem") }
     finally { setItemLoading(null) }
+  }
+
+  const doPrintOrder = async (order: KitchenOrder) => {
+    try {
+      if (isTauri()) {
+        const kitchenPrinter = await getKitchenPrinter()
+        if (!kitchenPrinter) {
+          setPendingPrintOrder(order)
+          setKitchenModalOpen(true)
+          return
+        }
+        const payload = buildKitchenPrintPayload(order, config || undefined)
+        await printKitchenOrderNative(payload)
+        return
+      }
+
+      printKitchenOrder({
+        tableNumber: order.tableLabel,
+        items: order.items.map((i) => ({ name: i.name || "Producto", quantity: i.quantity, notes: i.notes })),
+        notes: order.notes,
+        businessName: config?.business_name,
+        nit: config?.nit,
+        address: config?.address,
+        phone: config?.phone,
+      })
+    } catch (e: any) {
+      toast.error(e.message || "Error al imprimir comanda")
+    }
   }
 
   const getStatusColor = (status: OrderStatus) => {
@@ -198,6 +254,14 @@ export default function CocinaPage() {
                       <span>{order.waiter}</span>
                     </div>
                   </div>
+                  <button
+                    onClick={() => doPrintOrder(order)}
+                    className="flex items-center gap-1 px-3 py-1.5 bg-primary/10 text-primary rounded-lg text-xs font-semibold hover:bg-primary/20 transition-colors"
+                    title="Imprimir comanda"
+                  >
+                    <Printer className="h-3.5 w-3.5" />
+                    Imprimir
+                  </button>
                 </div>
                 {order.notes && (
                   <div className="mt-2 px-3 py-2 bg-muted/50 rounded-lg text-xs text-muted-foreground border border-border/50">
@@ -246,6 +310,22 @@ export default function CocinaPage() {
           ))
         )}
       </div>
+      <PrinterSelectModal
+        open={kitchenModalOpen}
+        onClose={() => {
+          setKitchenModalOpen(false)
+          setPendingPrintOrder(null)
+        }}
+        onSelected={() => {
+          setKitchenModalOpen(false)
+          if (pendingPrintOrder) {
+            const order = pendingPrintOrder
+            setPendingPrintOrder(null)
+            doPrintOrder(order)
+          }
+        }}
+        printerKey="kitchen"
+      />
     </div>
   )
 }

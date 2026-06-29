@@ -10,9 +10,9 @@ export function useProducts() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
-  const fetch = useCallback(async () => {
+  const fetch = useCallback(async (opts?: { silent?: boolean }) => {
     try {
-      setLoading(true)
+      if (!opts?.silent) setLoading(true)
       const [prodRes, catRes] = await Promise.all([
         apiOffline.getProducts({ active: true }),
         apiOffline.getCategories(),
@@ -26,7 +26,11 @@ export function useProducts() {
     }
   }, [])
 
-  useEffect(() => { fetch() }, [fetch])
+  useEffect(() => {
+    fetch()
+    const interval = setInterval(() => fetch({ silent: true }), 10000)
+    return () => clearInterval(interval)
+  }, [fetch])
 
   return { products, categories, loading, error, refetch: fetch }
 }

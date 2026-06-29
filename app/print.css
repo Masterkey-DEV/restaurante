@@ -3,10 +3,11 @@
 @media print {
   @page {
     margin: 0;
-    size: 80mm auto;
+    size: 80mm 297mm;
   }
 
   html {
+    width: 80mm;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
     forced-color-adjust: none;
@@ -28,12 +29,21 @@
     position: absolute;
     top: 0;
     left: 0;
-    width: 80mm;
+    width: 72mm;
+    margin: 0 auto;
+    padding: 3mm 4mm;
     font-family: 'Courier New', 'Lucida Console', monospace;
-    font-size: 11px;
-    line-height: 1.4;
+    font-size: 9pt;
+    line-height: 1.45;
     color: #000;
     background: #fff;
+    box-sizing: border-box;
+  }
+
+  .print-ticket-wrapper img,
+  .print-ticket-wrapper canvas {
+    image-rendering: pixelated;
+    -ms-interpolation-mode: nearest-neighbor;
   }
 
   /* Remove browser print artifacts */

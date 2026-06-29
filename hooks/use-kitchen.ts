@@ -13,6 +13,7 @@ export interface KitchenOrder {
   type: 'mesa' | 'para_llevar'
   waiter: string
   time: string
+  createdAt: string
   status: OrderStatus
   notes?: string
   items: {
@@ -49,6 +50,7 @@ export function useKitchen() {
       if (!mounted.current) return
       const merged = [...queue, ...readyOrders].map((o) => ({
         ...o,
+        createdAt: o.time,
         time: formatElapsed(o.time),
       }))
       setOrders(merged)

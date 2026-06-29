@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import { apiOffline } from '@/lib/api-offline'
+import type { CashierReport } from '@/lib/types'
 
 interface SalesReport {
   orders: any[]
@@ -9,8 +10,9 @@ interface SalesReport {
   count: number
 }
 
-export function useReports() {
+export function useReports(from?: string, to?: string) {
   const [sales, setSales] = useState<SalesReport | null>(null)
+  const [cashierReport, setCashierReport] = useState<CashierReport | null>(null)
   const [topProducts, setTopProducts] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -18,28 +20,29 @@ export function useReports() {
   const fetch = useCallback(async () => {
     try {
       setLoading(true)
-      const today = new Date()
-      today.setHours(0, 0, 0, 0)
-      const from = today.toISOString()
-      const to = new Date().toISOString()
+      setError(null)
+      const fromIso = from || new Date(new Date().setHours(0, 0, 0, 0)).toISOString()
+      const toIso = to || new Date().toISOString()
 
-      const [salesData, topData] = await Promise.all([
-        apiOffline.getSalesReport(from, to),
-        apiOffline.getTopProducts(from, to),
+      const [salesData, topData, cashierData] = await Promise.all([
+        apiOffline.getSalesReport(fromIso, toIso),
+        apiOffline.getTopProducts(fromIso, toIso),
+        apiOffline.getSalesByCashier(fromIso, toIso),
       ])
       setSales(salesData)
+      setCashierReport(cashierData)
       setTopProducts(topData.top || [])
     } catch (e: any) {
       setError(e.message)
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [from, to])
 
   useEffect(() => { fetch() }, [fetch])
 
   const formatCurrency = (value: number) =>
     new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(value)
 
-  return { sales, topProducts, loading, error, refetch: fetch, formatCurrency }
+  return { sales, cashierReport, topProducts, loading, error, refetch: fetch, formatCurrency }
 }

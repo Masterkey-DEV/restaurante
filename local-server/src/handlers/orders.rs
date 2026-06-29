@@ -8,6 +8,7 @@ use crate::db::Database;
 use crate::AppState;
 use crate::ws::{broadcast_kitchen, broadcast_event};
 use super::notifications;
+use super::audit::log_audit;
 
 #[derive(Deserialize)]
 pub struct OrderQuery {
@@ -203,12 +204,20 @@ pub async fn create_order(
 
     // Insert items and calculate real totals
     if let Some(items) = &req.items {
+        // IVA temporarily disabled until DIAN integration
+        let include_iva: bool = false;
         let product_ids: Vec<String> = items.iter().map(|i| i.product_id.clone()).collect();
         let iva_map = get_iva_map(&db, &product_ids);
 
         let mut real_subtotal = 0.0;
         let mut real_iva = 0.0;
         for item in items {
+            if item.quantity <= 0 {
+                return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: "La cantidad debe ser mayor a cero".into() })));
+            }
+            if item.unit_price < 0.0 {
+                return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: "El precio unitario no puede ser negativo".into() })));
+            }
             let iid = Database::generate_id();
             db.execute(
                 "INSERT INTO order_items (id, order_id, product_id, quantity, unit_price, discount, notes, status, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,'pendiente',?8)",
@@ -216,10 +225,12 @@ pub async fn create_order(
             ).ok();
             let item_sub = item.quantity as f64 * item.unit_price - item.discount.unwrap_or(0.0);
             real_subtotal += item_sub;
-            let pct = iva_map.get(&item.product_id).copied().unwrap_or(0.0);
+            let pct = if include_iva { iva_map.get(&item.product_id).copied().unwrap_or(0.0) } else { 0.0 };
             real_iva += item_sub * (pct / 100.0);
         }
-        let real_total = real_subtotal + real_iva - discount;
+        let real_subtotal = round_money(real_subtotal);
+        let real_iva = round_money(real_iva);
+        let real_total = round_money(real_subtotal + real_iva - discount);
         db.execute("UPDATE orders SET subtotal = ?1, iva = ?2, total = ?3 WHERE id = ?4",
             rusqlite::params![real_subtotal, real_iva, real_total, order_id]).map_err(|e| err(&e))?;
     }
@@ -352,6 +363,12 @@ pub async fn add_items_to_order(
 
     let now = Database::now();
     for item in &req.items {
+        if item.quantity <= 0 {
+            return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: "La cantidad debe ser mayor a cero".into() })));
+        }
+        if item.unit_price < 0.0 {
+            return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: "El precio unitario no puede ser negativo".into() })));
+        }
         let iid = Database::generate_id();
         db.execute(
             "INSERT INTO order_items (id, order_id, product_id, quantity, unit_price, discount, notes, status, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,'pendiente',?8)",
@@ -359,7 +376,8 @@ pub async fn add_items_to_order(
         ).map_err(|e| err(&e))?;
     }
 
-    // Recalculate totals with per-product IVA
+    // Recalculate totals (IVA temporarily disabled until DIAN integration)
+    let include_iva: bool = false;
     let mut is = db.prepare("SELECT oi.product_id, oi.quantity, oi.unit_price, oi.discount FROM order_items oi WHERE oi.order_id = ?1").map_err(|e| err(&e))?;
     let items_data: Vec<(String, i32, f64, f64)> = is.query_map([&order_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
 
@@ -371,10 +389,12 @@ pub async fn add_items_to_order(
     for (pid, qty, price, disc) in &items_data {
         let item_sub = *qty as f64 * price - disc;
         subtotal += item_sub;
-        let pct = iva_map.get(pid).copied().unwrap_or(0.0);
+        let pct = if include_iva { iva_map.get(pid).copied().unwrap_or(0.0) } else { 0.0 };
         iva += item_sub * (pct / 100.0);
     }
-    let total = subtotal + iva;
+    let subtotal = round_money(subtotal);
+    let iva = round_money(iva);
+    let total = round_money(subtotal + iva);
 
     db.execute("UPDATE orders SET subtotal = ?1, iva = ?2, total = ?3 WHERE id = ?4", rusqlite::params![subtotal, iva, total, order_id]).map_err(|e| err(&e))?;
 
@@ -412,6 +432,9 @@ pub async fn update_order_status(
     let db = state.db.conn.lock().unwrap();
     db.execute("UPDATE orders SET status = ?1, notes = COALESCE(?2, notes) WHERE id = ?3", rusqlite::params![req.status, req.notes, id]).map_err(|e| err(&e))?;
 
+    let new_values = json!({ "status": req.status, "notes": req.notes });
+    log_audit(&db, Some(&user.user_id), "cambiar_estado", "orden", Some(&id), None, Some(&new_values.to_string()));
+
     let order = db.query_row("SELECT o.id, o.user_id, o.status, o.subtotal, o.discount, o.iva, o.total, o.notes, o.created_at FROM orders o WHERE o.id = ?1",
         [&id], |row| Ok(Order {
             id: row.get(0)?, user_id: row.get(1)?, status: row.get(2)?, subtotal: row.get(3)?,
@@ -428,6 +451,10 @@ pub async fn update_order_status(
 // ── Helpers ──
 
 
+
+fn round_money(v: f64) -> f64 {
+    v.round()
+}
 
 fn get_iva_map(db: &rusqlite::Connection, product_ids: &[String]) -> std::collections::HashMap<String, f64> {
     let mut map = std::collections::HashMap::new();
@@ -477,17 +504,18 @@ fn create_auto_invoice(
     let exists: bool = db.query_row("SELECT COUNT(*) > 0 FROM invoices WHERE order_id = ?1", [order_id], |r| r.get(0)).unwrap_or(false);
     if exists { return; }
 
-    let order_total: f64 = db.query_row("SELECT total FROM orders WHERE id = ?1", [order_id], |r| r.get(0)).unwrap_or(0.0);
+    let (order_subtotal, order_iva, order_total): (f64, f64, f64) = db.query_row(
+        "SELECT subtotal, iva, total FROM orders WHERE id = ?1",
+        [order_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+    ).unwrap_or((0.0, 0.0, 0.0));
     let invoice_id = Database::generate_id();
     let invoice_num = format!("INV-{}", chrono::Utc::now().timestamp_millis());
-
-    let subtotal = order_total / 1.19;
-    let iva_total = order_total - subtotal;
 
     db.execute(
         "INSERT INTO invoices (id, order_id, invoice_number, customer_name, customer_document_type, customer_document_number, customer_email, customer_phone, customer_address, subtotal, iva, iva_total, total, status, created_at) \
          VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,'emitida',?14)",
-        rusqlite::params![invoice_id, order_id, invoice_num, customer_name, customer_document_type, customer_document_number, customer_email, customer_phone, customer_address, subtotal, iva_total, iva_total, order_total, now],
+        rusqlite::params![invoice_id, order_id, invoice_num, customer_name, customer_document_type, customer_document_number, customer_email, customer_phone, customer_address, order_subtotal, order_iva, order_iva, order_total, now],
     ).ok();
 
     // Create invoice items

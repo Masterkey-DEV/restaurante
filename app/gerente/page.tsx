@@ -9,7 +9,7 @@ import {
   Receipt, ArrowDownToLine, ArrowUpFromLine,
 } from "lucide-react"
 import { apiOffline as api, getActiveApiUrl } from "@/lib/api-offline"
-import { cn } from "@/lib/utils"
+import { cn, resolveImageUrl } from "@/lib/utils"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -388,6 +388,8 @@ function ProductosPanel() {
   const [editing, setEditing] = useState<Product | null>(null)
   const [saving, setSaving] = useState(false)
   const [form, setForm] = useState({ name: "", price: "", code: "", category_id: "", description: "", image_url: "", image_path: "", iva_percentage: "19" })
+  const [sinIva, setSinIva] = useState(false)
+  const [configIva, setConfigIva] = useState(19)
   const [uploadingImage, setUploadingImage] = useState(false)
 
   // Category management state
@@ -399,14 +401,19 @@ function ProductosPanel() {
   const loadCategories = () => api.getCategories().then((c) => setCategories(c.data)).catch(() => {})
 
   useEffect(() => {
-    Promise.all([api.getProducts(), api.getCategories()])
-      .then(([p, c]) => { setProducts(p.data); setCategories(c.data) })
+    Promise.all([api.getProducts(), api.getCategories(), api.getConfig().catch(() => null)])
+      .then(([p, c, cfg]) => {
+        setProducts(p.data)
+        setCategories(c.data)
+        if (cfg?.iva_percentage) setConfigIva(cfg.iva_percentage)
+      })
       .catch(() => {}).finally(() => setLoading(false))
   }, [])
 
   const openCreate = () => {
     setEditing(null)
-    setForm({ name: "", price: "", code: `P-${Date.now()}`, category_id: categories[0]?.id || "", description: "", image_url: "", image_path: "", iva_percentage: "19" })
+    setForm({ name: "", price: "", code: `P-${Date.now()}`, category_id: categories[0]?.id || "", description: "", image_url: "", image_path: "", iva_percentage: String(configIva) })
+    setSinIva(false)
     setOpen(true)
   }
 
@@ -415,8 +422,9 @@ function ProductosPanel() {
     setForm({
       name: p.name, price: String(p.price), code: p.code, category_id: p.category_id,
       description: p.description || "", image_url: p.image_url || "", image_path: p.image_path || "",
-      iva_percentage: String(p.iva_percentage || 19),
+      iva_percentage: String(p.iva_percentage ?? configIva),
     })
+    setSinIva((p.iva_percentage ?? configIva) === 0)
     setOpen(true)
   }
 
@@ -445,15 +453,20 @@ function ProductosPanel() {
 
   const handleSave = async () => {
     if (!form.name.trim() || !form.price) return
+    const price = Number(form.price)
+    if (isNaN(price) || price < 0) {
+      toast.error("El precio no puede ser negativo")
+      return
+    }
     setSaving(true)
     try {
       const payload: Record<string, any> = {
-        name: form.name, price: Number(form.price), code: form.code,
+        name: form.name, price, code: form.code,
         category_id: form.category_id || null,
         description: form.description || null,
         image_url: form.image_url || null,
         image_path: form.image_path || null,
-        iva_percentage: Number(form.iva_percentage),
+        iva_percentage: 0,
       }
       if (editing) {
         const updated = await api.updateProduct(editing.id, payload)
@@ -532,19 +545,17 @@ function ProductosPanel() {
             <th className="text-left p-3 text-sm font-medium text-muted-foreground">Nombre</th>
             <th className="text-left p-3 text-sm font-medium text-muted-foreground">Categoría</th>
             <th className="text-right p-3 text-sm font-medium text-muted-foreground">Precio</th>
-            <th className="text-center p-3 text-sm font-medium text-muted-foreground">IVA</th>
             <th className="text-center p-3 text-sm font-medium text-muted-foreground">Acción</th>
           </tr></thead>
           <tbody>
             {filtered.length === 0 ? (
-              <tr><td colSpan={6} className="p-8 text-center text-muted-foreground">Sin productos</td></tr>
+              <tr><td colSpan={5} className="p-8 text-center text-muted-foreground">Sin productos</td></tr>
             ) : filtered.map((p) => (
               <tr key={p.id} className="border-b last:border-0">
                 <td className="p-3 text-sm text-muted-foreground">{p.code}</td>
                 <td className="p-3 font-medium">{p.name}</td>
                 <td className="p-3 text-sm text-muted-foreground">{p.categories?.name || "—"}</td>
                 <td className="p-3 text-right font-medium">${Number(p.price).toLocaleString("es-CO")}</td>
-                <td className="p-3 text-center text-sm">{p.iva_percentage || 19}%</td>
                 <td className="p-3 text-center space-x-1">
                   <Button variant="ghost" size="icon" onClick={() => openEdit(p)}><Pencil className="h-4 w-4" /></Button>
                   <Button variant="ghost" size="icon" onClick={() => handleDelete(p.id)} className="text-destructive"><Trash2 className="h-4 w-4" /></Button>
@@ -571,14 +582,9 @@ function ProductosPanel() {
                 <Input value={form.code} onChange={(e) => setForm((f) => ({ ...f, code: e.target.value }))} />
               </Label>
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <Label className="space-y-1 text-sm"><span>Precio *</span>
-                <Input type="number" value={form.price} onChange={(e) => setForm((f) => ({ ...f, price: e.target.value }))} />
-              </Label>
-              <Label className="space-y-1 text-sm"><span>IVA %</span>
-                <Input type="number" value={form.iva_percentage} onChange={(e) => setForm((f) => ({ ...f, iva_percentage: e.target.value }))} />
-              </Label>
-            </div>
+            <Label className="space-y-1 text-sm"><span>Precio *</span>
+              <Input type="number" min={0} value={form.price} onChange={(e) => setForm((f) => ({ ...f, price: e.target.value }))} />
+            </Label>
             <Label className="space-y-1 text-sm"><span>Categoría</span>
               <select value={form.category_id} onChange={(e) => setForm((f) => ({ ...f, category_id: e.target.value }))}
                 className="w-full h-9 px-2 rounded-lg border border-border bg-background text-sm focus:outline-none focus:ring-1 focus:ring-primary/50">
@@ -592,7 +598,7 @@ function ProductosPanel() {
             <Label className="space-y-1 text-sm"><span>Imagen del producto</span>
               <div className="flex items-center gap-2">
                 {(form.image_url || form.image_path) && (
-                  <img src={form.image_url || form.image_path} alt="preview" className="h-10 w-10 rounded object-cover border" />
+                  <img src={resolveImageUrl(form.image_url || form.image_path)} alt="preview" className="h-10 w-10 rounded object-cover border" />
                 )}
                 <Input type="file" accept="image/*" onChange={handleImageUpload} disabled={uploadingImage} />
               </div>
@@ -1255,7 +1261,7 @@ function ConfigPanel() {
   const [saving, setSaving] = useState(false)
   const [saveMsg, setSaveMsg] = useState<{ type: "success" | "error"; text: string } | null>(null)
   const [form, setForm] = useState<RestaurantConfig>({
-    business_name: "", nit: "", address: "", phone: "", iva_percentage: 19, suggested_tip: 10,
+    business_name: "", nit: "", address: "", phone: "", iva_percentage: 0, include_iva: false, suggested_tip: 10,
     invoice_prefix: "INV",
   })
 
@@ -1270,7 +1276,9 @@ function ConfigPanel() {
     setSaving(true)
     setSaveMsg(null)
     try {
-      const saved = await api.updateConfig(form)
+      // IVA temporarily disabled until DIAN integration
+      const payload = { ...form, include_iva: false, iva_percentage: 0 }
+      const saved = await api.updateConfig(payload)
       setConfig(saved)
       setSaveMsg({ type: "success", text: "Configuración guardada exitosamente" })
       setTimeout(() => setSaveMsg(null), 3000)
@@ -1302,13 +1310,10 @@ function ConfigPanel() {
             <Label className="space-y-1 text-sm"><span>Teléfono</span>
               <Input value={form.phone} onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))} />
             </Label>
-            <Label className="space-y-1 text-sm"><span>IVA %</span>
-              <Input type="number" value={form.iva_percentage} onChange={(e) => setForm((f) => ({ ...f, iva_percentage: Number(e.target.value) }))} />
+            <Label className="space-y-1 text-sm"><span>Propina sugerida %</span>
+              <Input type="number" value={form.suggested_tip} onChange={(e) => setForm((f) => ({ ...f, suggested_tip: Number(e.target.value) }))} />
             </Label>
           </div>
-          <Label className="space-y-1 text-sm"><span>Propina sugerida %</span>
-            <Input type="number" value={form.suggested_tip} onChange={(e) => setForm((f) => ({ ...f, suggested_tip: Number(e.target.value) }))} />
-          </Label>
           <Label className="space-y-1 text-sm"><span>Prefijo de Factura</span>
             <Input value={form.invoice_prefix} onChange={(e) => setForm((f) => ({ ...f, invoice_prefix: e.target.value }))} />
           </Label>
@@ -1614,6 +1619,7 @@ function CajaHistorico() {
 
 function AuditLogViewer() {
   const [logs, setLogs] = useState<any[]>([])
+  const [usersMap, setUsersMap] = useState<Record<string, string>>({})
   const [loading, setLoading] = useState(true)
   const [page, setPage] = useState(1)
   const [total, setTotal] = useState(0)
@@ -1631,9 +1637,33 @@ function AuditLogViewer() {
       .catch(() => {}).finally(() => setLoading(false))
   }
 
-  useEffect(() => { fetch() }, [])
+  useEffect(() => {
+    fetch()
+    api.getUsers().then((users) => {
+      const map: Record<string, string> = {}
+      for (const u of users) map[u.id] = u.name
+      setUsersMap(map)
+    }).catch(() => {})
+  }, [])
 
   const entities = Array.from(new Set(logs.map((l) => l.entity)))
+
+  const formatValue = (value: any) => {
+    if (!value) return "—"
+    try {
+      const parsed = typeof value === "string" ? JSON.parse(value) : value
+      return JSON.stringify(parsed, null, 2)
+    } catch {
+      return String(value).slice(0, 200)
+    }
+  }
+
+  const actionVariant = (action: string) => {
+    if (action === "crear" || action === "abrir") return "default"
+    if (action === "editar" || action === "movimiento" || action === "cambiar_estado") return "secondary"
+    if (action === "pago") return "outline"
+    return "destructive"
+  }
 
   return (
     <Card>
@@ -1664,27 +1694,23 @@ function AuditLogViewer() {
                   <th className="text-left p-2 text-xs font-medium text-muted-foreground">Usuario</th>
                   <th className="text-left p-2 text-xs font-medium text-muted-foreground">Entidad</th>
                   <th className="text-center p-2 text-xs font-medium text-muted-foreground">Acción</th>
-                  <th className="text-left p-2 text-xs font-medium text-muted-foreground">Valor Anterior</th>
                   <th className="text-left p-2 text-xs font-medium text-muted-foreground">Valor Nuevo</th>
                 </tr></thead>
                 <tbody>
                   {logs.map((log) => (
-                    <tr key={log.id} className="border-b last:border-0 text-xs">
+                    <tr key={log.id} className="border-b last:border-0 text-xs align-top">
                       <td className="p-2 text-muted-foreground whitespace-nowrap">
                         {new Date(log.created_at).toLocaleString("es-CO")}
                       </td>
-                      <td className="p-2 font-medium">{log.user_id?.slice(0, 8) || "—"}</td>
-                      <td className="p-2">{log.entity}</td>
+                      <td className="p-2 font-medium">{log.user_id ? (usersMap[log.user_id] || log.user_id.slice(0, 8)) : "—"}</td>
+                      <td className="p-2">{log.entity}{log.entity_id ? <span className="block text-[10px] text-muted-foreground">{String(log.entity_id).slice(0, 8)}</span> : null}</td>
                       <td className="p-2 text-center">
-                        <Badge variant={log.action === "crear" ? "default" : log.action === "editar" ? "secondary" : "destructive"} className="text-xs">
+                        <Badge variant={actionVariant(log.action)} className="text-xs">
                           {log.action}
                         </Badge>
                       </td>
-                      <td className="p-2 max-w-[200px] truncate text-muted-foreground">
-                        {log.old_values ? JSON.stringify(log.old_values).slice(0, 60) : "—"}
-                      </td>
-                      <td className="p-2 max-w-[200px] truncate text-muted-foreground">
-                        {log.new_values ? JSON.stringify(log.new_values).slice(0, 60) : "—"}
+                      <td className="p-2 max-w-[280px]">
+                        <pre className="text-[10px] text-muted-foreground whitespace-pre-wrap break-words font-mono bg-muted/40 p-1.5 rounded max-h-24 overflow-auto">{formatValue(log.new_values)}</pre>
                       </td>
                     </tr>
                   ))}

@@ -121,6 +121,7 @@ export interface RestaurantConfig {
   address: string
   phone: string
   iva_percentage: number
+  include_iva: boolean
   suggested_tip: number
   invoice_prefix: string
 }
@@ -322,6 +323,19 @@ export interface SalesReport {
   orders: Order[]
   total: number
   count: number
+}
+
+export interface CashierReportItem {
+  user_id: string
+  name: string
+  total: number
+  count: number
+}
+
+export interface CashierReport {
+  cashiers: CashierReportItem[]
+  from: string
+  to: string
 }
 
 export interface Notification {

@@ -7,7 +7,11 @@ __v0_jsx-dev-runtime.ts
 .vercel/
 
 # Environment variables
+.env
 .env*.local
+
+# Agent / AI config with secrets
+opencode.json
 
 # Common ignores
 node_modules

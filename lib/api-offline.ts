@@ -6,7 +6,7 @@ import { addToQueue } from './sync'
 import type {
   Product, Category, Table, InventoryItem, RecipeIngredient, Supplier,
   RestaurantConfig, Order, Payment, Invoice, AppUser, CashRegister,
-  DashboardData, SalesReport, ApiListResponse, AuthResponse, UserProfile,
+  DashboardData, SalesReport, CashierReport, ApiListResponse, AuthResponse, UserProfile,
 } from '@/lib/types'
 
 function generateLocalId(): string {
@@ -431,7 +431,7 @@ export const apiOffline = {
   },
   getSalesByCashier: (from?: string, to?: string) => {
     const sp = new URLSearchParams(); if (from) sp.set('from', from); if (to) sp.set('to', to)
-    return apiFetch<any>(`/reports/by-cashier?${sp}`)
+    return apiFetch<CashierReport>(`/reports/by-cashier?${sp}`)
   },
   getTopProducts: async (from?: string, to?: string) => {
     const sp = new URLSearchParams(); if (from) sp.set('from', from); if (to) sp.set('to', to)
@@ -478,7 +478,7 @@ export const apiOffline = {
     }
     const db = getDB(); const cached = await db.config.get('default')
     if (cached) return cached
-    return { business_name: 'Restaurante', nit: '', address: '', phone: '', iva_percentage: 19, suggested_tip: 10, invoice_prefix: 'FAC' }
+    return { business_name: 'Restaurante', nit: '', address: '', phone: '', iva_percentage: 19, include_iva: true, suggested_tip: 10, invoice_prefix: 'FAC' }
   },
   updateConfig: (data: Partial<RestaurantConfig>) => apiFetch<RestaurantConfig>('/config', { method: 'PUT', body: JSON.stringify(data) }),
 

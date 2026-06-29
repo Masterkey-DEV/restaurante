@@ -1,8 +1,9 @@
 "use client"
 
-import { forwardRef, useImperativeHandle, useRef, useEffect, useState } from "react"
+import { forwardRef, useImperativeHandle, useEffect, useState } from "react"
 import { apiOffline as api } from "@/lib/api-offline"
 import { formatCOP, PAYMENT_LABELS, FORMATO_NUMERO } from "@/lib/format"
+import { buildTicketHTML, type TicketData } from "@/components/thermal-ticket"
 import type { RestaurantConfig } from "@/lib/types"
 import type { Invoice } from "@/lib/types"
 
@@ -26,7 +27,18 @@ interface ReceiptData {
     customer_document_type?: string
     customer_document_number?: string
     customer_email?: string
+    cufe?: string
+    qr_code?: string
     iva_total?: number
+    impoconsumo_total?: number
+    impuesto_bolsas_total?: number
+    total_neto?: number
+    total_lineas?: number
+    track_id?: string
+    resolucion_dian?: string
+    fecha_resolucion?: string
+    rango_desde?: string
+    rango_hasta?: string
   }
   order?: {
     table_number?: number | null
@@ -38,7 +50,7 @@ interface ReceiptData {
 }
 
 export interface ReceiptHandle {
-  print: () => void
+  print: (paperSize?: "58mm" | "80mm") => void
 }
 
 function Separador() {
@@ -56,7 +68,6 @@ function fmtDate(d: string) {
 }
 
 const Receipt = forwardRef<ReceiptHandle, ReceiptData>(function Receipt(props, ref) {
-  const contentRef = useRef<HTMLDivElement>(null)
   const [config, setConfig] = useState<ReceiptData["config"] | null>(null)
   const inv = props.invoice
 
@@ -65,47 +76,26 @@ const Receipt = forwardRef<ReceiptHandle, ReceiptData>(function Receipt(props, r
   }, [])
 
   useImperativeHandle(ref, () => ({
-    print: () => {
+    print: (paperSize?: "58mm" | "80mm") => {
       const w = window.open("", "_blank")
       if (!w) return
-      const html = `
-        <!DOCTYPE html>
-        <html>
-        <head>
-          <title>Factura - ${inv.invoice_number}</title>
-          <style>
-            @page { margin: 0; size: 80mm auto; }
-            body { font-family: 'Courier New', monospace; font-size: 11px; margin: 0; padding: 8px; color: #000; }
-            table { width: 100%; border-collapse: collapse; font-size: 11px; }
-            th, td { padding: 3px 0; text-align: left; }
-            .text-right { text-align: right; }
-            .text-center { text-align: center; }
-            .border-t { border-top: 1px dashed #999; }
-            .border-b { border-bottom: 1px dashed #999; }
-            .border-double-t { border-top: 3px double #999; }
-            .font-bold { font-weight: bold; }
-            .text-lg { font-size: 14px; }
-            .text-sm { font-size: 9px; }
-            .mt-1 { margin-top: 4px; }
-            .mb-1 { margin-bottom: 4px; }
-            .mt-2 { margin-top: 8px; }
-            .mb-2 { margin-bottom: 8px; }
-            .py-1 { padding-top: 3px; padding-bottom: 3px; }
-            .truncate { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 120px; }
-            .break-all { word-break: break-all; }
-            .text-green { color: #166534; }
-            .text-muted { color: #666; }
-            @media print { body { -webkit-print-color-adjust: exact; } }
-          </style>
-        </head>
-        <body>
-          ${contentRef.current?.innerHTML || ""}
-          <script>window.print(); window.close();</script>
-        </body>
-        </html>
-      `
+      const ticketData: TicketData = {
+        invoice: inv,
+        order: props.order,
+        payments: props.payments,
+        change: props.change,
+        config: props.config,
+      }
+      const html = buildTicketHTML(ticketData, paperSize || "80mm")
       w.document.write(html)
       w.document.close()
+      w.onload = () => {
+        w.focus()
+        setTimeout(() => {
+          w.print()
+          setTimeout(() => w.close(), 500)
+        }, 300)
+      }
     },
   }))
 
@@ -115,14 +105,17 @@ const Receipt = forwardRef<ReceiptHandle, ReceiptData>(function Receipt(props, r
   const displayPhone = config?.phone || props.config?.phone || ""
 
   const total = inv.total ?? 0
+  const ivaTotal = inv.iva_total ?? 0
 
   return (
-    <div ref={contentRef} className="font-mono text-xs leading-relaxed max-w-[80mm] mx-auto bg-white text-black p-3">
+    <div className="font-mono text-xs leading-relaxed max-w-[80mm] mx-auto bg-white text-black p-3">
       <div className="text-center mb-2">
         <p className="text-lg font-bold">{displayName}</p>
         <p>NIT: {displayNit}</p>
-        <p className="text-[10px] font-semibold mt-0.5">{IVA_LEYENDA}</p>
-        <p className="text-[10px]">{IVA_LEYENDA2}</p>
+        {ivaTotal > 0 && <>
+          <p className="text-[10px] font-semibold mt-0.5">{IVA_LEYENDA}</p>
+          <p className="text-[10px]">{IVA_LEYENDA2}</p>
+        </>}
         {displayAddress && <p>{displayAddress}</p>}
         {displayPhone && <p>Tel: {displayPhone}</p>}
         <Separador />
@@ -150,7 +143,7 @@ const Receipt = forwardRef<ReceiptHandle, ReceiptData>(function Receipt(props, r
         <tbody>
           {(inv.invoice_items || []).map((item, idx) => (
             <tr key={item.id || idx}>
-              <td className="truncate align-top">{item.description || ""}</td>
+              <td className="align-top break-words">{item.description || ""}</td>
               <td className="text-center align-top">{FORMATO_NUMERO.format(item.quantity)} x {formatCOP(item.unit_price)}</td>
               <td className="text-right align-top">{formatCOP(item.subtotal)}</td>
             </tr>

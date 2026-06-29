@@ -1,39 +1,72 @@
 "use client"
 
-import { DollarSign, ShoppingCart, Users, Loader2, AlertCircle, RefreshCw } from "lucide-react"
+import { useEffect, useMemo, useState } from "react"
+import { DollarSign, ShoppingCart, Users, Loader2, AlertCircle, RefreshCw, Printer, Calendar } from "lucide-react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
+import { cn } from "@/lib/utils"
 import { useReports } from "@/hooks/use-reports"
+import { useAuth } from "@/components/auth-provider"
+import { printReport } from "@/components/report-print"
+import { apiOffline as api } from "@/lib/api-offline"
+import type { RestaurantConfig } from "@/lib/types"
+import { useRouter } from "next/navigation"
+
+function toDateInputValue(date: Date) {
+  return date.toISOString().slice(0, 10)
+}
+
+function startOfDay(date: Date) {
+  const d = new Date(date)
+  d.setHours(0, 0, 0, 0)
+  return d.toISOString()
+}
+
+function endOfDay(date: Date) {
+  const d = new Date(date)
+  d.setHours(23, 59, 59, 999)
+  return d.toISOString()
+}
 
 export default function ReportsPage() {
-  const { sales, topProducts, loading, error, refetch, formatCurrency } = useReports()
+  const router = useRouter()
+  const { user, loading: authLoading } = useAuth()
+  const [date, setDate] = useState<string>(toDateInputValue(new Date()))
+  const [config, setConfig] = useState<Partial<RestaurantConfig> | null>(null)
 
-  if (loading) {
+  const from = useMemo(() => startOfDay(new Date(date)), [date])
+  const to = useMemo(() => endOfDay(new Date(date)), [date])
+  const { sales, cashierReport, topProducts, loading, error, refetch, formatCurrency } = useReports(from, to)
+
+  useEffect(() => {
+    if (!authLoading && user?.role !== "gerente") {
+      router.replace("/cajero")
+    }
+  }, [user, authLoading, router])
+
+  useEffect(() => {
+    api.getConfig().then((c) => setConfig(c)).catch(() => {})
+  }, [])
+
+  if (authLoading || user?.role !== "gerente") {
     return (
-      <div className="p-6 space-y-6">
-        <h1 className="text-2xl font-bold">Reportes del Día</h1>
-        <div className="flex items-center justify-center py-20 text-muted-foreground text-sm gap-2">
-          <Loader2 className="h-4 w-4 animate-spin" />
-          Cargando reportes...
-        </div>
+      <div className="flex h-[calc(100vh-4rem)] items-center justify-center text-muted-foreground text-sm gap-2">
+        <Loader2 className="h-4 w-4 animate-spin" /> Cargando...
       </div>
     )
   }
 
-  if (error) {
-    return (
-      <div className="p-6 space-y-6">
-        <h1 className="text-2xl font-bold">Reportes del Día</h1>
-        <div className="flex items-center gap-2 px-4 py-3 bg-destructive/10 border border-destructive/20 rounded-lg text-destructive text-sm">
-          <AlertCircle className="h-4 w-4 shrink-0" />
-          {error}
-        </div>
-        <Button variant="outline" size="sm" onClick={refetch}>
-          <RefreshCw className="h-4 w-4 mr-1" /> Reintentar
-        </Button>
-      </div>
-    )
+  const handlePrint = () => {
+    if (!sales || !cashierReport) return
+    printReport({
+      from,
+      to,
+      total: sales.total,
+      count: sales.count,
+      cashiers: cashierReport.cashiers || [],
+      topProducts: topProducts.map((p: any) => ({ name: p.name || p[1]?.name, quantity: p.quantity || p[1]?.quantity })),
+      config: config || undefined,
+    })
   }
 
   const todayTotal = sales ? formatCurrency(sales.total) : "$0"
@@ -41,14 +74,35 @@ export default function ReportsPage() {
 
   return (
     <div className="p-6 space-y-6">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Reportes del Día</h1>
-        <Button variant="outline" size="sm" onClick={refetch}>
-          <RefreshCw className="h-4 w-4 mr-1" /> Actualizar
-        </Button>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <h1 className="text-2xl font-bold">Reportes de Ventas</h1>
+        <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2">
+            <Calendar className="h-4 w-4 text-muted-foreground" />
+            <input
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              className="h-9 px-2 rounded-lg border border-border bg-background text-sm focus:outline-none focus:ring-1 focus:ring-primary/50"
+            />
+          </div>
+          <Button variant="outline" size="sm" onClick={refetch} disabled={loading}>
+            <RefreshCw className={cn("h-4 w-4 mr-1", loading && "animate-spin")} /> Actualizar
+          </Button>
+          <Button size="sm" onClick={handlePrint} disabled={!sales || !cashierReport || loading}>
+            <Printer className="h-4 w-4 mr-1" /> Imprimir
+          </Button>
+        </div>
       </div>
 
-      <div className="grid grid-cols-4 gap-4">
+      {error && (
+        <div className="flex items-center gap-2 px-4 py-3 bg-destructive/10 border border-destructive/20 rounded-lg text-destructive text-sm">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          {error}
+        </div>
+      )}
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">Ventas del Día</CardTitle>
@@ -81,39 +135,32 @@ export default function ReportsPage() {
 
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">Productos Distintos</CardTitle>
-            <ShoppingCart className="h-4 w-4 text-muted-foreground" />
+            <CardTitle className="text-sm font-medium text-muted-foreground">Cajeros Activos</CardTitle>
+            <Users className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{topProducts.length}</div>
+            <div className="text-2xl font-bold">{cashierReport?.cashiers.length || 0}</div>
           </CardContent>
         </Card>
       </div>
 
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <Card>
           <CardHeader>
-            <CardTitle>Órdenes Recientes</CardTitle>
+            <CardTitle>Ventas por Cajero</CardTitle>
           </CardHeader>
           <CardContent>
-            {!sales || sales.orders.length === 0 ? (
-              <p className="text-sm text-muted-foreground text-center py-8">No hay órdenes hoy</p>
+            {!cashierReport || cashierReport.cashiers.length === 0 ? (
+              <p className="text-sm text-muted-foreground text-center py-8">No hay ventas por cajero en esta fecha</p>
             ) : (
-              <div className="space-y-4">
-                {sales.orders.slice(0, 5).map((order: any) => (
-                  <div key={order.id} className="flex items-center justify-between border-b pb-4 last:border-0 last:pb-0">
-                    <div className="flex items-center gap-4">
-                      <span className="font-bold text-primary">#{order.id.slice(0, 6).toUpperCase()}</span>
-                      <span className="text-muted-foreground">{order.tables?.table_number ? `Mesa ${order.tables.table_number}` : "Para llevar"}</span>
+              <div className="space-y-3">
+                {cashierReport.cashiers.map((c) => (
+                  <div key={c.user_id} className="flex items-center justify-between border-b pb-3 last:border-0 last:pb-0">
+                    <div>
+                      <p className="font-medium">{c.name}</p>
+                      <p className="text-xs text-muted-foreground">{c.count} órdenes</p>
                     </div>
-                    <div className="flex items-center gap-4">
-                      <span className="font-medium">{formatCurrency(Number(order.total))}</span>
-                      <span className={cn("text-sm px-2 py-1 rounded",
-                        order.status === "EN_PREPARACION" || order.status === "EN_COLA_COCINA"
-                          ? "bg-orange-100 text-orange-600" : "bg-green-100 text-green-600")}>
-                        {formatStatus(order.status)}
-                      </span>
-                    </div>
+                    <span className="font-bold">{formatCurrency(c.total)}</span>
                   </div>
                 ))}
               </div>
@@ -127,23 +174,56 @@ export default function ReportsPage() {
           </CardHeader>
           <CardContent>
             {topProducts.length === 0 ? (
-              <p className="text-sm text-muted-foreground text-center py-8">Sin ventas hoy</p>
+              <p className="text-sm text-muted-foreground text-center py-8">Sin ventas en esta fecha</p>
             ) : (
-              <div className="space-y-4">
-                {topProducts.slice(0, 5).map(([id, prod]: any, i: number) => (
-                  <div key={id} className="flex items-center justify-between border-b pb-3 last:border-0 last:pb-0">
-                    <div className="flex items-center gap-3">
-                      <span className="w-6 h-6 rounded-full bg-primary/10 text-primary flex items-center justify-center text-xs font-bold">{i + 1}</span>
-                      <span className="font-medium">{prod.name || id}</span>
+              <div className="space-y-3">
+                {topProducts.slice(0, 5).map((entry: any, i: number) => {
+                  const prod = Array.isArray(entry) ? entry[1] : entry
+                  return (
+                    <div key={prod.id || i} className="flex items-center justify-between border-b pb-3 last:border-0 last:pb-0">
+                      <div className="flex items-center gap-3">
+                        <span className="w-6 h-6 rounded-full bg-primary/10 text-primary flex items-center justify-center text-xs font-bold">{i + 1}</span>
+                        <span className="font-medium">{prod.name}</span>
+                      </div>
+                      <span className="font-semibold">{prod.quantity} vendidos</span>
                     </div>
-                    <span className="font-semibold">{prod.quantity} vendidos</span>
-                  </div>
-                ))}
+                  )
+                })}
               </div>
             )}
           </CardContent>
         </Card>
       </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Órdenes Recientes</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {!sales || sales.orders.length === 0 ? (
+            <p className="text-sm text-muted-foreground text-center py-8">No hay órdenes en esta fecha</p>
+          ) : (
+            <div className="space-y-4">
+              {sales.orders.slice(0, 10).map((order: any) => (
+                <div key={order.id} className="flex items-center justify-between border-b pb-4 last:border-0 last:pb-0">
+                  <div className="flex items-center gap-4">
+                    <span className="font-bold text-primary">#{order.id.slice(0, 6).toUpperCase()}</span>
+                    <span className="text-muted-foreground">{order.tables?.table_number ? `Mesa ${order.tables.table_number}` : "Para llevar"}</span>
+                  </div>
+                  <div className="flex items-center gap-4">
+                    <span className="font-medium">{formatCurrency(Number(order.total))}</span>
+                    <span className={cn("text-sm px-2 py-1 rounded",
+                      order.status === "EN_PREPARACION" || order.status === "EN_COLA_COCINA"
+                        ? "bg-orange-100 text-orange-600" : "bg-green-100 text-green-600")}>
+                      {formatStatus(order.status)}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
     </div>
   )
 }

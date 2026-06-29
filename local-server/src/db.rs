@@ -286,6 +286,7 @@ impl Database {
                 address TEXT NOT NULL DEFAULT '',
                 phone TEXT NOT NULL DEFAULT '',
                 iva_percentage REAL NOT NULL DEFAULT 19,
+                include_iva INTEGER NOT NULL DEFAULT 0,
                 suggested_tip REAL NOT NULL DEFAULT 10,
                 invoice_prefix TEXT NOT NULL DEFAULT 'FAC'
             );
@@ -310,6 +311,10 @@ impl Database {
 
             INSERT OR IGNORE INTO config (id) VALUES ('default');
         ")?;
+        // Migration for existing databases that don't have include_iva yet
+        let _ = conn.execute("ALTER TABLE config ADD COLUMN include_iva INTEGER NOT NULL DEFAULT 0", []);
+        // Temporarily disable IVA for all existing databases
+        let _ = conn.execute("UPDATE config SET include_iva = 0", []);
         drop(conn);
         self.seed_if_empty()?;
         Ok(())

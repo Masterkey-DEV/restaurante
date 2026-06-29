@@ -10,6 +10,13 @@ import type { Invoice } from "@/lib/types"
 import Receipt from "@/components/receipt"
 import type { ReceiptHandle } from "@/components/receipt"
 import { useThermalPrint } from "@/hooks/use-thermal-print"
+import PrinterSelectModal from "@/components/printer-select-modal"
+import {
+  isTauri,
+  getDefaultPrinter,
+  printInvoiceNative,
+  buildPrintPayload,
+} from "@/lib/tauri-print"
 import type { Order } from "@/lib/types"
 
 interface InvoiceItem {
@@ -44,6 +51,7 @@ function ReciboContent() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
   const [printed, setPrinted] = useState(false)
+  const [printerModalOpen, setPrinterModalOpen] = useState(false)
   const receiptRef = useRef<ReceiptHandle>(null)
   const { printInvoice } = useThermalPrint()
   const router = useRouter()
@@ -109,14 +117,40 @@ function ReciboContent() {
     }
   }, [invoice, router])
 
-  const handlePrint = useCallback(async () => {
+  const doPrint = useCallback(async () => {
     if (!invoice) return
+
+    if (isTauri()) {
+      try {
+        const defaultPrinter = await getDefaultPrinter()
+        if (!defaultPrinter) {
+          setPrinterModalOpen(true)
+          return
+        }
+        const payload = buildPrintPayload({
+          invoice,
+          order: order || undefined,
+          payments,
+          change,
+          config: config || undefined,
+        })
+        await printInvoiceNative(payload)
+      } catch (e: any) {
+        toast.error(e.message || "Error al imprimir")
+      }
+      return
+    }
+
     if (receiptRef.current) {
       receiptRef.current.print()
     } else {
       await printInvoice(id, change)
     }
-  }, [invoice, id, change, printInvoice])
+  }, [invoice, id, change, printInvoice, order, payments, config])
+
+  const handlePrint = useCallback(() => {
+    doPrint()
+  }, [doPrint])
 
   if (loading) {
     return (
@@ -165,6 +199,14 @@ function ReciboContent() {
         payments={payments}
         change={change}
         config={config || undefined}
+      />
+      <PrinterSelectModal
+        open={printerModalOpen}
+        onClose={() => setPrinterModalOpen(false)}
+        onSelected={() => {
+          setPrinterModalOpen(false)
+          doPrint()
+        }}
       />
     </div>
   )

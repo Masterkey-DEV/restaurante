@@ -7,6 +7,7 @@ use crate::models::*;
 use crate::db::Database;
 use crate::AppState;
 use crate::ws::{broadcast_register, broadcast_event};
+use crate::handlers::audit::log_audit;
 
 #[derive(Deserialize)]
 pub struct HistoryQuery {
@@ -192,6 +193,9 @@ pub async fn open_register(
         rusqlite::params![id, user.user_id, req.initial_amount, now, req.observations],
     ).map_err(|e| err(&e))?;
 
+    let new_values = json!({ "initial_amount": req.initial_amount, "observations": req.observations });
+    log_audit(&db, Some(&user.user_id), "abrir", "caja", Some(&id), None, Some(&new_values.to_string()));
+
     broadcast_register(&state, &id);
     broadcast_event(&state, "data_changed", "");
 
@@ -240,6 +244,9 @@ pub async fn close_register(
         "UPDATE cash_registers SET status = 'cerrada', closed_at = ?1, counted_cash = ?2, difference = ?3, observations = ?4 WHERE id = ?5",
         rusqlite::params![now, req.counted_cash, diff, req.observations, id],
     ).map_err(|e| err(&e))?;
+
+    let new_values = json!({ "counted_cash": req.counted_cash, "difference": diff, "observations": req.observations });
+    log_audit(&db, Some(&user.user_id), "cerrar", "caja", Some(&id), None, Some(&new_values.to_string()));
 
     broadcast_register(&state, &id);
     broadcast_event(&state, "data_changed", "");

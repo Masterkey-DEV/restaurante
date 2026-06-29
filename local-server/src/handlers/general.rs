@@ -9,6 +9,8 @@ use crate::auth::{AuthUser, require_role};
 use crate::models::*;
 use crate::db::Database;
 use crate::AppState;
+use crate::ws::broadcast_event;
+use crate::handlers::audit::log_audit;
 
 static START_TIME: OnceLock<Instant> = OnceLock::new();
 
@@ -29,14 +31,14 @@ pub async fn get_config(
 ) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
     let db = state.db.conn.lock().unwrap();
     let config = db.query_row(
-        "SELECT id, business_name, nit, address, phone, iva_percentage, suggested_tip, invoice_prefix FROM config LIMIT 1",
+        "SELECT id, business_name, nit, address, phone, iva_percentage, include_iva, suggested_tip, invoice_prefix FROM config LIMIT 1",
         [], |row| Ok(RestaurantConfig {
             id: row.get(0)?, business_name: row.get(1)?, nit: row.get(2)?, address: row.get(3)?,
-            phone: row.get(4)?, iva_percentage: row.get(5)?, suggested_tip: row.get(6)?, invoice_prefix: row.get(7)?,
+            phone: row.get(4)?, iva_percentage: row.get(5)?, include_iva: row.get::<_, i32>(6)? != 0, suggested_tip: row.get(7)?, invoice_prefix: row.get(8)?,
         }),
     ).unwrap_or(RestaurantConfig {
         id: "default".into(), business_name: "Restaurante".into(), nit: "".into(),
-        address: "".into(), phone: "".into(), iva_percentage: 19.0, suggested_tip: 10.0, invoice_prefix: "FAC".into(),
+        address: "".into(), phone: "".into(), iva_percentage: 19.0, include_iva: true, suggested_tip: 10.0, invoice_prefix: "FAC".into(),
     });
     Ok(Json(json!(config)))
 }
@@ -53,14 +55,27 @@ pub async fn update_config(
     if let Some(ref v) = req.address { db.execute("UPDATE config SET address = ?1", [v.as_str()]).ok(); }
     if let Some(ref v) = req.phone { db.execute("UPDATE config SET phone = ?1", [v.as_str()]).ok(); }
     if let Some(v) = req.iva_percentage { db.execute("UPDATE config SET iva_percentage = ?1", [v]).ok(); }
+    if let Some(v) = req.include_iva { db.execute("UPDATE config SET include_iva = ?1", [if v { 1 } else { 0 }]).ok(); }
     if let Some(v) = req.suggested_tip { db.execute("UPDATE config SET suggested_tip = ?1", [v]).ok(); }
     if let Some(ref v) = req.invoice_prefix { db.execute("UPDATE config SET invoice_prefix = ?1", [v.as_str()]).ok(); }
 
-    let config = db.query_row("SELECT id, business_name, nit, address, phone, iva_percentage, suggested_tip, invoice_prefix FROM config LIMIT 1",
+    let config = db.query_row("SELECT id, business_name, nit, address, phone, iva_percentage, include_iva, suggested_tip, invoice_prefix FROM config LIMIT 1",
         [], |row| Ok(RestaurantConfig { id: row.get(0)?, business_name: row.get(1)?, nit: row.get(2)?, address: row.get(3)?,
-            phone: row.get(4)?, iva_percentage: row.get(5)?, suggested_tip: row.get(6)?, invoice_prefix: row.get(7)? }),
+            phone: row.get(4)?, iva_percentage: row.get(5)?, include_iva: row.get::<_, i32>(6)? != 0, suggested_tip: row.get(7)?, invoice_prefix: row.get(8)? }),
     ).unwrap_or(RestaurantConfig { id: "default".into(), business_name: "Restaurante".into(), nit: "".into(),
-        address: "".into(), phone: "".into(), iva_percentage: 19.0, suggested_tip: 10.0, invoice_prefix: "FAC".into() });
+        address: "".into(), phone: "".into(), iva_percentage: 19.0, include_iva: false, suggested_tip: 10.0, invoice_prefix: "FAC".into() });
+    let new_values = json!({
+        "business_name": req.business_name,
+        "nit": req.nit,
+        "address": req.address,
+        "phone": req.phone,
+        "iva_percentage": req.iva_percentage,
+        "include_iva": req.include_iva,
+        "suggested_tip": req.suggested_tip,
+        "invoice_prefix": req.invoice_prefix,
+    });
+    log_audit(&db, Some(&user.user_id), "editar", "configuracion", Some("default"), None, Some(&new_values.to_string()));
+    broadcast_event(&state, "data_changed", "");
     Ok(Json(json!(config)))
 }
 
@@ -80,11 +95,22 @@ pub async fn get_dashboard(
     let total_t: i64 = db.query_row("SELECT COUNT(*) FROM tables", [], |r| r.get(0)).unwrap_or(0);
 
     let mut ls = db.prepare("SELECT i.id, i.product_id, i.stock_current, i.stock_minimum, i.cost, i.unit_of_measure, i.supplier_id, p.name, p.code, s.name FROM inventory i LEFT JOIN products p ON i.product_id = p.id LEFT JOIN suppliers s ON i.supplier_id = s.id WHERE i.stock_current <= i.stock_minimum LIMIT 10").map_err(|e| err(&e))?;
-    let low_stock: Vec<InventoryItem> = ls.query_map([], |row| Ok(InventoryItem {
-        id: row.get(0)?, product_id: row.get(1)?, stock_current: row.get(2)?, stock_minimum: row.get(3)?,
-        cost: row.get(4)?, unit_of_measure: row.get(5)?, supplier_id: row.get(6)?,
-        product_name: row.get(7)?, product_code: row.get(8)?, supplier_name: row.get(9)?,
-    })).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
+    let low_stock: Vec<serde_json::Value> = ls.query_map([], |row| {
+        let product_name: Option<String> = row.get(7)?;
+        let product_code: Option<String> = row.get(8)?;
+        let supplier_name: Option<String> = row.get(9)?;
+        Ok(json!({
+            "id": row.get::<_, String>(0)?,
+            "product_id": row.get::<_, String>(1)?,
+            "stock_current": row.get::<_, f64>(2)?,
+            "stock_minimum": row.get::<_, f64>(3)?,
+            "cost": row.get::<_, f64>(4)?,
+            "unit_of_measure": row.get::<_, String>(5)?,
+            "supplier_id": row.get::<_, Option<String>>(6)?,
+            "products": product_name.map(|name| json!({ "name": name, "code": product_code.clone().unwrap_or_default() })),
+            "suppliers": supplier_name.map(|name| json!({ "name": name })),
+        }))
+    }).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
 
     let open_regs: i64 = db.query_row("SELECT COUNT(*) FROM cash_registers WHERE status = 'abierta'", [], |r| r.get(0)).unwrap_or(0);
     let day_ago = (chrono::Utc::now() - chrono::Duration::hours(24)).to_rfc3339();
@@ -117,11 +143,22 @@ pub async fn get_inventory(
         "SELECT i.id, i.product_id, i.stock_current, i.stock_minimum, i.cost, i.unit_of_measure, i.supplier_id, p.name, p.code, s.name \
          FROM inventory i LEFT JOIN products p ON i.product_id = p.id LEFT JOIN suppliers s ON i.supplier_id = s.id ORDER BY p.name"
     ).map_err(|e| err(&e))?;
-    let items: Vec<InventoryItem> = stmt.query_map([], |row| Ok(InventoryItem {
-        id: row.get(0)?, product_id: row.get(1)?, stock_current: row.get(2)?, stock_minimum: row.get(3)?,
-        cost: row.get(4)?, unit_of_measure: row.get(5)?, supplier_id: row.get(6)?,
-        product_name: row.get(7)?, product_code: row.get(8)?, supplier_name: row.get(9)?,
-    })).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
+    let items: Vec<serde_json::Value> = stmt.query_map([], |row| {
+        let product_name: Option<String> = row.get(7)?;
+        let product_code: Option<String> = row.get(8)?;
+        let supplier_name: Option<String> = row.get(9)?;
+        Ok(json!({
+            "id": row.get::<_, String>(0)?,
+            "product_id": row.get::<_, String>(1)?,
+            "stock_current": row.get::<_, f64>(2)?,
+            "stock_minimum": row.get::<_, f64>(3)?,
+            "cost": row.get::<_, f64>(4)?,
+            "unit_of_measure": row.get::<_, String>(5)?,
+            "supplier_id": row.get::<_, Option<String>>(6)?,
+            "products": product_name.map(|name| json!({ "name": name, "code": product_code.clone().unwrap_or_default() })),
+            "suppliers": supplier_name.map(|name| json!({ "name": name })),
+        }))
+    }).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
     Ok(Json(json!(items)))
 }
 
@@ -133,11 +170,22 @@ pub async fn get_low_stock(
         "SELECT i.id, i.product_id, i.stock_current, i.stock_minimum, i.cost, i.unit_of_measure, i.supplier_id, p.name, p.code, s.name \
          FROM inventory i LEFT JOIN products p ON i.product_id = p.id LEFT JOIN suppliers s ON i.supplier_id = s.id WHERE i.stock_current <= i.stock_minimum"
     ).map_err(|e| err(&e))?;
-    let items: Vec<InventoryItem> = stmt.query_map([], |row| Ok(InventoryItem {
-        id: row.get(0)?, product_id: row.get(1)?, stock_current: row.get(2)?, stock_minimum: row.get(3)?,
-        cost: row.get(4)?, unit_of_measure: row.get(5)?, supplier_id: row.get(6)?,
-        product_name: row.get(7)?, product_code: row.get(8)?, supplier_name: row.get(9)?,
-    })).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
+    let items: Vec<serde_json::Value> = stmt.query_map([], |row| {
+        let product_name: Option<String> = row.get(7)?;
+        let product_code: Option<String> = row.get(8)?;
+        let supplier_name: Option<String> = row.get(9)?;
+        Ok(json!({
+            "id": row.get::<_, String>(0)?,
+            "product_id": row.get::<_, String>(1)?,
+            "stock_current": row.get::<_, f64>(2)?,
+            "stock_minimum": row.get::<_, f64>(3)?,
+            "cost": row.get::<_, f64>(4)?,
+            "unit_of_measure": row.get::<_, String>(5)?,
+            "supplier_id": row.get::<_, Option<String>>(6)?,
+            "products": product_name.map(|name| json!({ "name": name, "code": product_code.clone().unwrap_or_default() })),
+            "suppliers": supplier_name.map(|name| json!({ "name": name })),
+        }))
+    }).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
     Ok(Json(json!(items)))
 }
 
@@ -156,12 +204,33 @@ pub async fn update_inventory(
     if let Some(ref v) = req.supplier_id { db.execute("UPDATE inventory SET supplier_id = ?1 WHERE id = ?2", [v.as_str(), &id]).ok(); }
 
     let item = db.query_row("SELECT i.id, i.product_id, i.stock_current, i.stock_minimum, i.cost, i.unit_of_measure, i.supplier_id, p.name, p.code, s.name FROM inventory i LEFT JOIN products p ON i.product_id = p.id LEFT JOIN suppliers s ON i.supplier_id = s.id WHERE i.id = ?1",
-        [&id], |row| Ok(InventoryItem {
-            id: row.get(0)?, product_id: row.get(1)?, stock_current: row.get(2)?, stock_minimum: row.get(3)?,
-            cost: row.get(4)?, unit_of_measure: row.get(5)?, supplier_id: row.get(6)?,
-            product_name: row.get(7)?, product_code: row.get(8)?, supplier_name: row.get(9)?,
-        }),
+        [&id], |row| {
+            let product_name: Option<String> = row.get(7)?;
+            let product_code: Option<String> = row.get(8)?;
+            let supplier_name: Option<String> = row.get(9)?;
+            Ok(json!({
+                "id": row.get::<_, String>(0)?,
+                "product_id": row.get::<_, String>(1)?,
+                "stock_current": row.get::<_, f64>(2)?,
+                "stock_minimum": row.get::<_, f64>(3)?,
+                "cost": row.get::<_, f64>(4)?,
+                "unit_of_measure": row.get::<_, String>(5)?,
+                "supplier_id": row.get::<_, Option<String>>(6)?,
+                "products": product_name.map(|name| json!({ "name": name, "code": product_code.clone().unwrap_or_default() })),
+                "suppliers": supplier_name.map(|name| json!({ "name": name })),
+            }))
+        },
     ).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Inventario no encontrado".into() })))?;
+
+    let new_values = json!({
+        "stock_current": req.stock_current,
+        "stock_minimum": req.stock_minimum,
+        "cost": req.cost,
+        "unit_of_measure": req.unit_of_measure,
+        "supplier_id": req.supplier_id,
+    });
+    log_audit(&db, Some(&user.user_id), "editar", "inventario", Some(&id), None, Some(&new_values.to_string()));
+
     Ok(Json(json!(item)))
 }
 
@@ -207,6 +276,9 @@ pub async fn create_inventory_movement(
         "INSERT INTO inventory_movements (id, inventory_id, product_id, type, quantity, stock_before, stock_after, user_id, observation, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
         rusqlite::params![id, inv_id, req.product_id, req.movement_type, req.quantity, before, after, user.user_id, req.observation, now],
     ).map_err(|e| err(&e))?;
+
+    let new_values = json!({ "product_id": req.product_id, "type": req.movement_type, "quantity": req.quantity, "stock_before": before, "stock_after": after, "observation": req.observation });
+    log_audit(&db, Some(&user.user_id), "movimiento", "inventario", Some(&inv_id), None, Some(&new_values.to_string()));
 
     Ok(Json(json!({ "id": id, "product_id": req.product_id, "type": req.movement_type, "quantity": req.quantity })))
 }
@@ -400,13 +472,19 @@ pub async fn get_reports_by_cashier(
     let to = q.to.unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
 
     let mut stmt = db.prepare(
-        "SELECT user_id, SUM(total), COUNT(*) FROM orders WHERE status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO') AND created_at >= ?1 AND created_at <= ?2 GROUP BY user_id"
+        "SELECT o.user_id, COALESCE(u.name, o.user_id), SUM(o.total), COUNT(*) \
+         FROM orders o LEFT JOIN users u ON o.user_id = u.id \
+         WHERE o.status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO') \
+         AND o.created_at >= ?1 AND o.created_at <= ?2 GROUP BY o.user_id"
     ).map_err(|e| err(&e))?;
-    let rows: Vec<(String, f64, i64)> = stmt.query_map(rusqlite::params![from, to], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
+    let rows: Vec<(String, String, f64, i64)> = stmt.query_map(rusqlite::params![from, to], |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+    }).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
 
-    let mut result = serde_json::Map::new();
-    for (uid, total, count) in &rows { result.insert(uid.clone(), json!({ "total": total, "count": count })); }
-    Ok(Json(json!(result)))
+    let cashiers: Vec<serde_json::Value> = rows.iter().map(|(user_id, name, total, count)| {
+        json!({ "user_id": user_id, "name": name, "total": total, "count": count })
+    }).collect();
+    Ok(Json(json!({ "cashiers": cashiers, "from": from, "to": to })))
 }
 
 pub async fn get_reports_top_products(
@@ -562,23 +640,25 @@ pub async fn create_invoice(
     let invoice_id = Database::generate_id();
     let invoice_num = format!("INV-{}", chrono::Utc::now().timestamp_millis());
 
-    let order_total: f64 = db.query_row("SELECT total FROM orders WHERE id = ?1", [&req.order_id], |r| r.get(0)).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Pedido no encontrado".into() })))?;
-    let subtotal = order_total / 1.19;
-    let iva_total = order_total - subtotal;
+    let (order_subtotal, order_iva, order_total): (f64, f64, f64) = db.query_row(
+        "SELECT subtotal, iva, total FROM orders WHERE id = ?1",
+        [&req.order_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+    ).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Pedido no encontrado".into() })))?;
 
     db.execute(
         "INSERT INTO invoices (id, order_id, invoice_number, customer_name, customer_document_type, customer_document_number, customer_email, customer_phone, customer_address, subtotal, iva, iva_total, total, status, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,'emitida',?14)",
-        rusqlite::params![invoice_id, req.order_id, invoice_num, req.customer_name, req.customer_document_type, req.customer_document_number, req.customer_email, req.customer_phone, req.customer_address, subtotal, iva_total, iva_total, order_total, now],
+        rusqlite::params![invoice_id, req.order_id, invoice_num, req.customer_name, req.customer_document_type, req.customer_document_number, req.customer_email, req.customer_phone, req.customer_address, order_subtotal, order_iva, order_iva, order_total, now],
     ).map_err(|e| err(&e))?;
 
-    // Create invoice items
-    let mut is = db.prepare("SELECT oi.product_id, oi.quantity, oi.unit_price, p.name, p.iva_percentage FROM order_items oi LEFT JOIN products p ON oi.product_id = p.id WHERE oi.order_id = ?1").map_err(|e| err(&e))?;
-    let items: Vec<(String, i32, f64, Option<String>, f64)> = is.query_map([&req.order_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
-    for (pid, qty, price, pname, iva_pct) in &items {
+    // Create invoice items (IVA temporarily disabled until DIAN integration)
+    let mut is = db.prepare("SELECT oi.product_id, oi.quantity, oi.unit_price, p.name FROM order_items oi LEFT JOIN products p ON oi.product_id = p.id WHERE oi.order_id = ?1").map_err(|e| err(&e))?;
+    let items: Vec<(String, i32, f64, Option<String>)> = is.query_map([&req.order_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
+    for (pid, qty, price, pname) in &items {
         let ii_id = Database::generate_id();
         let amt = *qty as f64 * price;
         db.execute("INSERT INTO invoice_items (id, invoice_id, product_id, description, quantity, unit_price, iva_percentage, iva_amount, subtotal) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-            rusqlite::params![ii_id, invoice_id, pid, pname.as_deref().unwrap_or("Producto"), qty, price, iva_pct, amt * (*iva_pct / 100.0), amt]).map_err(|e| err(&e))?;
+            rusqlite::params![ii_id, invoice_id, pid, pname.as_deref().unwrap_or("Producto"), qty, price, 0.0, 0.0, amt]).map_err(|e| err(&e))?;
     }
 
     db.execute("UPDATE invoices SET email_sent = 1, sent_at = ?1 WHERE id = ?2", [&now, &invoice_id]).ok();
@@ -660,6 +740,8 @@ pub async fn create_user(
 
     db.execute("INSERT INTO users (id, email, name, role, password_hash) VALUES (?1,?2,?3,?4,?5)",
         rusqlite::params![id, req.email, req.name, req.role, hash]).map_err(|e| err(&e))?;
+    let new_values = json!({ "email": req.email, "name": req.name, "role": req.role });
+    log_audit(&db, Some(&user.user_id), "crear", "usuario", Some(&id), None, Some(&new_values.to_string()));
     Ok(Json(json!({ "id": id, "email": req.email, "name": req.name, "role": req.role })))
 }
 
@@ -679,11 +761,19 @@ pub async fn update_user(
         db.execute("UPDATE users SET password_hash = ?1 WHERE id = ?2", rusqlite::params![hash.as_str(), id.as_str()]).map_err(|e| err(&e))?;
     }
 
-    let user = db.query_row("SELECT id, email, name, role, active FROM users WHERE id = ?1", [&id], |row| Ok(AppUser {
+    let new_values = json!({
+        "name": req.name,
+        "role": req.role,
+        "active": req.active,
+        "password_changed": req.password.is_some()
+    });
+    log_audit(&db, Some(&user.user_id), "editar", "usuario", Some(&id), None, Some(&new_values.to_string()));
+
+    let updated = db.query_row("SELECT id, email, name, role, active FROM users WHERE id = ?1", [&id], |row| Ok(AppUser {
         id: row.get(0)?, email: row.get(1)?, name: row.get(2)?, role: row.get(3)?, active: row.get(4)?, password_hash: None,
     })).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Usuario no encontrado".into() })))?;
 
-    Ok(Json(json!({ "id": user.id, "email": user.email, "name": user.name, "role": user.role, "active": user.active, "passwordChanged": req.password.is_some(), "success": true })))
+    Ok(Json(json!({ "id": updated.id, "email": updated.email, "name": updated.name, "role": updated.role, "active": updated.active, "passwordChanged": req.password.is_some(), "success": true })))
 }
 
 pub async fn delete_user(
@@ -694,6 +784,7 @@ pub async fn delete_user(
     require_role(&user, &["gerente"])?;
     let db = state.db.conn.lock().unwrap();
     db.execute("UPDATE users SET active = 0 WHERE id = ?1", [&id]).map_err(|e| err(&e))?;
+    log_audit(&db, Some(&user.user_id), "eliminar", "usuario", Some(&id), None, None);
     Ok(Json(json!({ "success": true })))
 }
 

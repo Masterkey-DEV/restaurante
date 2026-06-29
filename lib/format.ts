@@ -1,7 +1,5 @@
 export const CURRENCY = "COP"
 
-export const IVA_RATE = 0.19
-
 export function formatCOP(value: number) {
   return new Intl.NumberFormat("es-CO", { style: "currency", currency: CURRENCY, maximumFractionDigits: 0 }).format(value)
 }

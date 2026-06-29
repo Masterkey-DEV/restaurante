@@ -1,9 +1,9 @@
 /** @type {import('next').NextConfig} */
+const isTauriBuild = process.env.TAURI_BUILD === '1'
+
 const nextConfig = {
-  output: 'export',
-  typescript: {
-    ignoreBuildErrors: true,
-  },
+  output: isTauriBuild ? 'export' : 'standalone',
+  distDir: isTauriBuild ? 'out' : '.next',
   images: {
     unoptimized: true,
     remotePatterns: [],

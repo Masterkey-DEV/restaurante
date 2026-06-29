@@ -6,6 +6,7 @@ use crate::models::*;
 use crate::db::Database;
 use crate::AppState;
 use super::notifications;
+use super::audit::log_audit;
 use crate::ws::{self, broadcast_event};
 
 pub async fn get_order_payments(
@@ -30,6 +31,10 @@ pub async fn create_payment(
     let id = Database::generate_id();
     let now = Database::now();
 
+    if req.amount <= 0.0 {
+        return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: "El monto del pago debe ser mayor a cero".into() })));
+    }
+
     let order_total: f64 = db.query_row("SELECT total FROM orders WHERE id = ?1", [&req.order_id], |r| r.get(0)).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Pedido no encontrado".into() })))?;
     let paid_so_far: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM payments WHERE order_id = ?1", [&req.order_id], |r| r.get(0)).unwrap_or(0.0);
 
@@ -43,6 +48,9 @@ pub async fn create_payment(
         "INSERT INTO payments (id, order_id, type, amount, reference, user_id, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
         rusqlite::params![id, req.order_id, req.payment_type, req.amount, req.reference, user.user_id, now],
     ).map_err(|e| err(&e))?;
+
+    let new_values = json!({ "order_id": req.order_id, "type": req.payment_type, "amount": req.amount, "reference": req.reference });
+    log_audit(&db, Some(&user.user_id), "pago", "orden", Some(&req.order_id), None, Some(&new_values.to_string()));
 
     let new_paid = paid_so_far + req.amount;
     if new_paid >= order_total {
@@ -70,6 +78,13 @@ pub async fn create_mixed_payment(
 
     let order_total: f64 = db.query_row("SELECT total FROM orders WHERE id = ?1", [&req.order_id], |r| r.get(0)).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Pedido no encontrado".into() })))?;
     let paid_so_far: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM payments WHERE order_id = ?1", [&req.order_id], |r| r.get(0)).unwrap_or(0.0);
+    if req.splits.iter().any(|s| s.amount < 0.0) {
+        return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: "Los montos de pago no pueden ser negativos".into() })));
+    }
+    if req.splits.iter().all(|s| s.amount == 0.0) {
+        return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: "Debe ingresar al menos un pago".into() })));
+    }
+
     let split_total: f64 = req.splits.iter().map(|s| s.amount).sum();
     let new_paid = paid_so_far + split_total;
 
@@ -92,6 +107,9 @@ pub async fn create_mixed_payment(
     ).map_err(|e| err(&e))?;
     payments.push(Payment { id, order_id: req.order_id.clone(), payment_type: split.payment_type.clone(), amount: split.amount, reference: split.reference.clone(), user_id: user.user_id.clone(), created_at: now.clone() });
     }
+
+    let new_values = json!({ "order_id": req.order_id, "change": change, "splits": req.splits });
+    log_audit(&db, Some(&user.user_id), "pago", "orden", Some(&req.order_id), None, Some(&new_values.to_string()));
 
     if new_paid >= order_total {
         db.execute("UPDATE orders SET status = 'EN_COLA_COCINA' WHERE id = ?1", [&req.order_id]).ok();
@@ -151,26 +169,29 @@ fn create_invoice(
 ) {
     let exists: bool = db.query_row("SELECT COUNT(*) > 0 FROM invoices WHERE order_id = ?1", [order_id], |r| r.get(0)).unwrap_or(false);
     if exists { return; }
-
-    let order_total: f64 = db.query_row("SELECT total FROM orders WHERE id = ?1", [order_id], |r| r.get(0)).unwrap_or(0.0);
+    let (order_subtotal, order_iva, order_total): (f64, f64, f64) = db.query_row(
+        "SELECT subtotal, iva, total FROM orders WHERE id = ?1",
+        [order_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+    ).unwrap_or((0.0, 0.0, 0.0));
     let invoice_id = Database::generate_id();
     let invoice_num = format!("INV-{}", chrono::Utc::now().timestamp_millis());
-    let subtotal = order_total / 1.19;
-    let iva_total = order_total - subtotal;
 
     db.execute(
         "INSERT INTO invoices (id, order_id, invoice_number, customer_name, customer_document_type, customer_document_number, customer_email, customer_phone, customer_address, subtotal, iva, iva_total, total, status, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,'emitida',?14)",
-        rusqlite::params![invoice_id, order_id, invoice_num, cn, cdt, cdn, ce, cp, ca, subtotal, iva_total, iva_total, order_total, now],
+        rusqlite::params![invoice_id, order_id, invoice_num, cn, cdt, cdn, ce, cp, ca, order_subtotal, order_iva, order_iva, order_total, now],
     ).ok();
 
-    let mut is = db.prepare("SELECT oi.product_id, oi.quantity, oi.unit_price, p.name, p.iva_percentage FROM order_items oi LEFT JOIN products p ON oi.product_id = p.id WHERE oi.order_id = ?1").unwrap();
-    let items: Vec<(String, i32, f64, Option<String>, f64)> = is.query_map([order_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))).unwrap().filter_map(|r| r.ok()).collect();
-    for (pid, qty, price, pname, iva_pct) in &items {
+    let mut is = db.prepare("SELECT oi.product_id, oi.quantity, oi.unit_price, p.name FROM order_items oi LEFT JOIN products p ON oi.product_id = p.id WHERE oi.order_id = ?1").unwrap();
+    let items: Vec<(String, i32, f64, Option<String>)> = is.query_map([order_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))).unwrap().filter_map(|r| r.ok()).collect();
+    for (pid, qty, price, pname) in &items {
         let ii_id = Database::generate_id();
         let amt = *qty as f64 * price;
+        // IVA temporarily disabled until DIAN integration
+        let iva_pct: f64 = 0.0;
         db.execute(
             "INSERT INTO invoice_items (id, invoice_id, product_id, description, quantity, unit_price, iva_percentage, iva_amount, subtotal) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-            rusqlite::params![ii_id, invoice_id, pid, pname.as_deref().unwrap_or("Producto"), qty, price, iva_pct, amt * (*iva_pct / 100.0), amt],
+            rusqlite::params![ii_id, invoice_id, pid, pname.as_deref().unwrap_or("Producto"), qty, price, iva_pct, 0.0, amt],
         ).ok();
     }
 }

@@ -1,5 +1,4 @@
 import type { Metadata, Viewport } from 'next'
-import { Geist, Geist_Mono } from 'next/font/google'
 import { AuthProvider } from '@/components/auth-provider'
 import { Navbar } from '@/components/navbar'
 import { Toaster } from '@/components/ui/sonner'
@@ -8,9 +7,6 @@ import { ErrorBoundary } from '@/components/error-boundary'
 import { ServiceWorkerRegister } from '@/components/service-worker-register'
 import './globals.css'
 import './print.css'
-
-const _geist = Geist({ subsets: ["latin"] });
-const _geistMono = Geist_Mono({ subsets: ["latin"] });
 
 export const metadata: Metadata = {
   title: 'RestoPro - Sistema de Restaurante',
@@ -36,9 +32,6 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="es" className="bg-background">
-      <head>
-        <link rel="apple-touch-icon" href="/icon-192.png" />
-      </head>
       <body className="font-sans antialiased min-h-screen">
         <AuthProvider>
           <OfflineBanner />

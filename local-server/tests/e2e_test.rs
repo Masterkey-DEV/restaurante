@@ -750,16 +750,14 @@ fn test_iva_per_product() {
     assert_eq!(iva1, 19.0);
     assert_eq!(iva2, 5.0);
 
-    // Calculate order IVA with mixed percentages
-    // Hamburguesa: 15000 * 1 = 15000, IVA = 15000 * 0.19 = 2850
-    // Gaseosa: 5000 * 2 = 10000, IVA = 10000 * 0.05 = 500
+    // IVA is temporarily disabled until DIAN integration
     let subtotal = 15000.0 + 5000.0 * 2.0;
-    let iva = 15000.0 * 0.19 + 10000.0 * 0.05;
-    let total = subtotal + iva;
+    let iva = 0.0;
+    let total = subtotal;
 
     assert_eq!(subtotal, 25000.0);
-    assert_eq!(iva, 2850.0 + 500.0);
-    assert_eq!(total, 28350.0);
+    assert_eq!(iva, 0.0);
+    assert_eq!(total, 25000.0);
 }
 
 // ============================================================
