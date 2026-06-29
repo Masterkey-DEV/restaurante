@@ -5,10 +5,11 @@ import { Wifi, WifiOff, RefreshCw, Cloud, Server, AlertTriangle, X, List } from 
 import { useEffect, useState } from 'react'
 
 export function OfflineBanner() {
-  const { isOnline, mode, pendingCount, syncStatus, syncProgress, syncNow, checkConnection } = useOnlineStatus()
+  const { isOnline, mode, pendingCount, syncStatus, syncProgress, syncNow, checkConnection, clearPending } = useOnlineStatus()
   const [visible, setVisible] = useState(false)
   const [checking, setChecking] = useState(false)
   const [showDetails, setShowDetails] = useState(false)
+  const [clearing, setClearing] = useState(false)
 
   useEffect(() => {
     if (pendingCount > 0 || syncStatus === 'syncing') {
@@ -27,6 +28,12 @@ export function OfflineBanner() {
 
   const handleSyncNow = async () => {
     await syncNow()
+  }
+
+  const handleClear = async () => {
+    setClearing(true)
+    await clearPending()
+    setClearing(false)
   }
 
   if (!visible) return null
@@ -114,6 +121,13 @@ export function OfflineBanner() {
         >
           <RefreshCw className="h-3 w-3" />
           Sincronizar ahora
+        </button>
+        <button
+          onClick={handleClear}
+          disabled={clearing}
+          className="ml-2 bg-red-600/80 hover:bg-red-700 px-2.5 py-0.5 rounded text-xs font-medium disabled:opacity-50"
+        >
+          {clearing ? 'Limpiando...' : 'Limpiar'}
         </button>
         <button
           onClick={() => setVisible(false)}

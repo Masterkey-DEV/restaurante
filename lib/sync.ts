@@ -80,6 +80,17 @@ async function processQueueItem(item: SyncQueueItem): Promise<boolean> {
   }
 }
 
+export async function clearSyncQueue(): Promise<number> {
+  const db = getDB()
+  const items = await db.syncQueue.orderBy('id').toArray()
+  const count = items.length
+  for (const item of items) {
+    await db.syncQueue.delete(item.id!)
+  }
+  await updatePendingCount()
+  return count
+}
+
 export async function processSyncQueue(): Promise<{ success: number; failed: number }> {
   if (syncing) return { success: 0, failed: 0 }
   syncing = true

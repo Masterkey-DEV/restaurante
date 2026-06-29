@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import { getNetworkState, onNetworkChange, detectMode, type NetworkState, type ConnectionMode } from '@/lib/network'
-import { processSyncQueue, onSyncChange } from '@/lib/sync'
+import { processSyncQueue, onSyncChange, clearSyncQueue } from '@/lib/sync'
 
 export function useOnlineStatus() {
   const [state, setState] = useState<NetworkState>(getNetworkState())
@@ -46,6 +46,11 @@ export function useOnlineStatus() {
     setState(getNetworkState())
   }, [])
 
+  const clearPending = useCallback(async () => {
+    await clearSyncQueue()
+    setState((prev) => ({ ...prev, pendingSyncCount: 0 }))
+  }, [])
+
   return {
     isOnline: state.isOnline,
     mode: state.mode,
@@ -55,5 +60,6 @@ export function useOnlineStatus() {
     syncProgress,
     syncNow,
     checkConnection,
+    clearPending,
   }
 }
