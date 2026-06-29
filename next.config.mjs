@@ -8,7 +8,7 @@ const nextConfig = {
     unoptimized: true,
     remotePatterns: [],
   },
-  trailingSlash: true,
+  trailingSlash: false,
 }
 
 export default nextConfig
