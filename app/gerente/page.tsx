@@ -1809,6 +1809,14 @@ function isMoneyKey(key: string): boolean {
 
 function formatAuditValue(value: any): React.ReactNode {
   if (value === null || value === undefined) return <span className="text-muted-foreground">—</span>
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value)
+      return formatAuditValue(parsed)
+    } catch {
+      // Not a JSON string, fall through to plain string rendering.
+    }
+  }
   if (typeof value === "boolean") return value ? "Sí" : "No"
   if (typeof value === "number") return value.toLocaleString("es-CO")
   if (typeof value !== "object") return String(value)
