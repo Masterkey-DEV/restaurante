@@ -6,8 +6,8 @@ import { useAuth } from '@/components/auth-provider'
 import { UtensilsCrossed } from 'lucide-react'
 
 export default function LoginPage() {
-  const [email, setEmail] = useState('admin@restaurante.com')
-  const [password, setPassword] = useState('admin123')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const { login } = useAuth()
@@ -53,6 +53,7 @@ export default function LoginPage() {
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
+              placeholder="correo@restaurante.com"
               className="w-full h-10 px-3 rounded-lg border border-border bg-background text-sm focus:outline-none focus:ring-1 focus:ring-primary/50"
               required
             />
@@ -64,6 +65,7 @@ export default function LoginPage() {
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
+              placeholder="••••••••"
               className="w-full h-10 px-3 rounded-lg border border-border bg-background text-sm focus:outline-none focus:ring-1 focus:ring-primary/50"
               required
             />
@@ -76,13 +78,6 @@ export default function LoginPage() {
           >
             {loading ? 'Ingresando...' : 'Ingresar'}
           </button>
-
-          <div className="text-xs text-muted-foreground text-center space-y-1 pt-2 border-t border-border">
-            <p>Usuarios de prueba:</p>
-            <p>admin@restaurante.com / admin123 (Gerente)</p>
-            <p>cajero@restaurante.com / cajero123 (Cajero)</p>
-            <p>cocinero@restaurante.com / cocinero123 (Cocinero)</p>
-          </div>
         </form>
       </div>
     </div>

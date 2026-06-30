@@ -5,6 +5,7 @@ import { Toaster } from '@/components/ui/sonner'
 import { OfflineBanner } from '@/components/offline-banner'
 import { ErrorBoundary } from '@/components/error-boundary'
 import { ServiceWorkerRegister } from '@/components/service-worker-register'
+import { ThemeProvider } from '@/components/theme-provider'
 import './globals.css'
 import './print.css'
 
@@ -31,17 +32,19 @@ export default function RootLayout({
   children: React.ReactNode
 }>) {
   return (
-    <html lang="es" className="bg-background">
+    <html lang="es" className="bg-background" suppressHydrationWarning>
       <body className="font-sans antialiased min-h-screen">
-        <AuthProvider>
-          <OfflineBanner />
-          <ErrorBoundary>
-            <Navbar />
-            <main className="pt-2">{children}</main>
-          </ErrorBoundary>
-          <Toaster richColors position="top-right" />
-          <ServiceWorkerRegister />
-        </AuthProvider>
+        <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+          <AuthProvider>
+            <OfflineBanner />
+            <ErrorBoundary>
+              <Navbar />
+              <main className="pt-2">{children}</main>
+            </ErrorBoundary>
+            <Toaster richColors position="top-right" />
+            <ServiceWorkerRegister />
+          </AuthProvider>
+        </ThemeProvider>
       </body>
     </html>
   )
