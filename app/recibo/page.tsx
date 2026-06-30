@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState, useRef, useCallback, Suspense } from "react"
+import { useEffect, useState, useRef, useCallback, useMemo, Suspense } from "react"
 import { useSearchParams, useRouter } from "next/navigation"
 import { Loader2, Printer, ArrowLeft, XCircle } from "lucide-react"
 import Link from "next/link"
@@ -16,6 +16,8 @@ import {
   getDefaultPrinter,
   printInvoiceNative,
   buildPrintPayload,
+  buildTicketData,
+  fallbackBrowserPrint,
 } from "@/lib/tauri-print"
 import type { Order } from "@/lib/types"
 
@@ -117,26 +119,49 @@ function ReciboContent() {
     }
   }, [invoice, router])
 
+  const ticketData = useMemo(() => {
+    if (!invoice) return null
+    return buildTicketData({
+      invoice,
+      order: order || undefined,
+      payments,
+      change,
+      config: config || undefined,
+    })
+  }, [invoice, order, payments, change, config])
+
   const doPrint = useCallback(async () => {
-    if (!invoice) return
+    if (!invoice || !ticketData) return
 
     if (isTauri()) {
+      const defaultPrinter = await getDefaultPrinter()
+      if (!defaultPrinter) {
+        setPrinterModalOpen(true)
+        return
+      }
+      const payload = buildPrintPayload({
+        invoice,
+        order: order || undefined,
+        payments,
+        change,
+        config: config || undefined,
+      })
+      let printingToast: string | number | undefined
       try {
-        const defaultPrinter = await getDefaultPrinter()
-        if (!defaultPrinter) {
-          setPrinterModalOpen(true)
-          return
+        printingToast = toast.loading("Imprimiendo ticket...")
+        const result = await printInvoiceNative(payload)
+        if (result.success) {
+          toast.success(result.message || "Ticket impreso correctamente", { id: printingToast })
+        } else {
+          toast.warning(result.message || "La impresión no se completó", { id: printingToast })
+          fallbackBrowserPrint(ticketData)
         }
-        const payload = buildPrintPayload({
-          invoice,
-          order: order || undefined,
-          payments,
-          change,
-          config: config || undefined,
-        })
-        await printInvoiceNative(payload)
       } catch (e: any) {
-        toast.error(e.message || "Error al imprimir")
+        const msg = e.message || "Error al imprimir"
+        if (printingToast !== undefined) toast.dismiss(printingToast)
+        toast.error(msg)
+        // Fallback: abrir el ticket en una ventana del navegador para imprimir con cualquier impresora.
+        fallbackBrowserPrint(ticketData)
       }
       return
     }
@@ -146,7 +171,7 @@ function ReciboContent() {
     } else {
       await printInvoice(id, change)
     }
-  }, [invoice, id, change, printInvoice, order, payments, config])
+  }, [invoice, id, change, printInvoice, order, payments, config, ticketData])
 
   const handlePrint = useCallback(() => {
     doPrint()

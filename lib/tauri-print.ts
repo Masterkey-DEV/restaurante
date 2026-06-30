@@ -64,9 +64,14 @@ export async function setKitchenPrinter(name: string): Promise<void> {
   return getInvoke()("set_kitchen_printer", { name })
 }
 
-export async function printInvoiceNative(payload: PrintPayload): Promise<void> {
+export interface PrintResult {
+  success: boolean
+  message: string
+}
+
+export async function printInvoiceNative(payload: PrintPayload): Promise<PrintResult> {
   if (!isTauri()) throw new Error("No estás en la app de escritorio")
-  return getInvoke()("print_invoice", { payload })
+  return getInvoke()<PrintResult>("print_invoice", { payload })
 }
 
 export interface KitchenPrintPayload {
@@ -91,9 +96,14 @@ export interface KitchenOrderLike {
   items: { name?: string; quantity: number; notes?: string }[]
 }
 
-export async function printKitchenOrderNative(payload: KitchenPrintPayload): Promise<void> {
+export async function printKitchenOrderNative(payload: KitchenPrintPayload): Promise<PrintResult> {
   if (!isTauri()) throw new Error("No estás en la app de escritorio")
-  return getInvoke()("print_kitchen_order", { payload })
+  return getInvoke()<PrintResult>("print_kitchen_order", { payload })
+}
+
+export async function printTestPage(printerName?: string): Promise<PrintResult> {
+  if (!isTauri()) throw new Error("No estás en la app de escritorio")
+  return getInvoke()<PrintResult>("print_test_page", { printer_name: printerName })
 }
 
 export function buildKitchenPrintPayload(
@@ -119,18 +129,14 @@ export function buildKitchenPrintPayload(
   }
 }
 
-export function fallbackBrowserPrint(data: TicketData, autoClose = true) {
-  const w = openPrintWindow(data)
-  if (!w) return
-  if (autoClose) {
-    w.onload = () => {
-      w.focus()
-      setTimeout(() => {
-        w.print()
-        setTimeout(() => w.close(), 500)
-      }, 300)
-    }
-  }
+function sanitizeMoney(v: unknown): number {
+  const n = typeof v === "number" ? v : Number(v)
+  return Number.isFinite(n) ? n : 0
+}
+
+function sanitizeQty(v: unknown): number {
+  const n = typeof v === "number" ? v : Number(v)
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : 1
 }
 
 export function buildPrintPayload(
@@ -143,22 +149,70 @@ export function buildPrintPayload(
     nit: data.config?.nit || "",
     address: data.config?.address || "",
     phone: data.config?.phone || "",
-    invoice_number: inv.invoice_number,
-    created_at: inv.created_at,
+    invoice_number: inv.invoice_number || "",
+    created_at: inv.created_at || new Date().toISOString(),
     table_number: data.order?.table_number ?? null,
-    customer_name: inv.customer_name,
-    customer_document_number: inv.customer_document_number,
+    customer_name: inv.customer_name || undefined,
+    customer_document_number: inv.customer_document_number || undefined,
     items: (inv.invoice_items || []).map((item) => ({
-      description: item.description || "Producto",
-      quantity: item.quantity,
-      unit_price: item.unit_price,
-      subtotal: item.subtotal,
+      description: item.description?.trim() || "Producto",
+      quantity: sanitizeQty(item.quantity),
+      unit_price: sanitizeMoney(item.unit_price),
+      subtotal: sanitizeMoney(item.subtotal),
     })),
-    subtotal: inv.subtotal ?? inv.total ?? 0,
-    iva: inv.iva_total ?? 0,
-    total: inv.total ?? 0,
-    payments: data.payments || [],
-    change: data.change || 0,
+    subtotal: sanitizeMoney(inv.subtotal ?? inv.total ?? 0),
+    iva: sanitizeMoney(inv.iva_total ?? 0),
+    total: sanitizeMoney(inv.total ?? 0),
+    payments: (data.payments || [])
+      .filter((p) => p && typeof p.type === "string")
+      .map((p) => ({ type: p.type, amount: sanitizeMoney(p.amount) })),
+    change: sanitizeMoney(data.change),
     width_chars: widthChars,
   }
 }
+
+export function buildTicketData(
+  data: TicketData,
+  widthChars = 48
+): TicketData {
+  // Reutiliza la misma estructura para el fallback de navegador.
+  // Se sanitiza levemente para evitar nulls en el HTML.
+  const inv = data.invoice
+  return {
+    invoice: {
+      ...inv,
+      invoice_items: (inv.invoice_items || []).map((item) => ({
+        ...item,
+        description: item.description?.trim() || "Producto",
+        quantity: sanitizeQty(item.quantity),
+        unit_price: sanitizeMoney(item.unit_price),
+        subtotal: sanitizeMoney(item.subtotal),
+      })),
+      total: sanitizeMoney(inv.total ?? 0),
+      subtotal: sanitizeMoney(inv.subtotal ?? inv.total ?? 0),
+      iva_total: sanitizeMoney(inv.iva_total ?? 0),
+    },
+    order: data.order,
+    payments: (data.payments || [])
+      .filter((p) => p && typeof p.type === "string")
+      .map((p) => ({ type: p.type, amount: sanitizeMoney(p.amount) })),
+    change: sanitizeMoney(data.change),
+    config: data.config,
+  }
+}
+
+export function fallbackBrowserPrint(data: TicketData, autoClose = true) {
+  const w = openPrintWindow(buildTicketData(data))
+  if (!w) return
+  if (autoClose) {
+    w.onload = () => {
+      w.focus()
+      setTimeout(() => {
+        w.print()
+        setTimeout(() => w.close(), 500)
+      }, 300)
+    }
+  }
+}
+
+

@@ -6,7 +6,7 @@ import {
   Plus, Pencil, Trash2, Loader2, Search, AlertTriangle, DollarSign, ShoppingCart,
   TrendingUp, TrendingDown, Hash, CheckCircle2, XCircle, Clock, Eye, EyeOff, Ban, ChevronDown, ChevronUp,
   FileText, CreditCard, Calendar, BarChartHorizontal, PieChart, Activity, Layers,
-  Receipt, ArrowDownToLine, ArrowUpFromLine,
+  Receipt, ArrowDownToLine, ArrowUpFromLine, Printer,
 } from "lucide-react"
 import { apiOffline as api, getActiveApiUrl } from "@/lib/api-offline"
 import { cn, resolveImageUrl } from "@/lib/utils"
@@ -25,6 +25,12 @@ import type {
 } from "@/lib/types"
 import { createRealtime } from "@/lib/realtime"
 import { getNetworkState } from "@/lib/network"
+import PrinterSelectModal from "@/components/printer-select-modal"
+import {
+  isTauri,
+  getDefaultPrinter,
+  printTestPage,
+} from "@/lib/tauri-print"
 type Tab = "dashboard" | "productos" | "inventario" | "mesas" | "personal" | "config" | "recetas" | "reportes"
 
 const TABS: { key: Tab; label: string; icon: any }[] = [
@@ -1264,12 +1270,18 @@ function ConfigPanel() {
     business_name: "", nit: "", address: "", phone: "", iva_percentage: 0, include_iva: false, suggested_tip: 10,
     invoice_prefix: "INV",
   })
+  const [defaultPrinter, setDefaultPrinter] = useState<string | null>(null)
+  const [printerModalOpen, setPrinterModalOpen] = useState(false)
+  const [testingPrint, setTestingPrint] = useState(false)
 
   useEffect(() => {
     api.getConfig().then((data) => {
-      if (data) setForm({ ...form, ...data })
+      if (data) setForm((f) => ({ ...f, ...data }))
       setLoading(false)
     }).catch(() => setLoading(false))
+    if (isTauri()) {
+      getDefaultPrinter().then(setDefaultPrinter).catch(() => {})
+    }
   }, [])
 
   const handleSave = async () => {
@@ -1286,6 +1298,28 @@ function ConfigPanel() {
       setSaveMsg({ type: "error", text: e.message })
     }
     finally { setSaving(false) }
+  }
+
+  const handleTestPrint = async () => {
+    if (!isTauri()) {
+      toast.error("La impresión de prueba solo está disponible en la app de escritorio.")
+      return
+    }
+    setTestingPrint(true)
+    try {
+      const result = await printTestPage()
+      if (result.success) {
+        toast.success(result.message || "Ticket de prueba impreso")
+      } else {
+        toast.warning(result.message || "No se pudo imprimir la prueba")
+      }
+      const current = await getDefaultPrinter()
+      setDefaultPrinter(current)
+    } catch (e: any) {
+      toast.error(e.message || "Error al imprimir ticket de prueba")
+    } finally {
+      setTestingPrint(false)
+    }
   }
 
   if (loading) return <div className="flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin" /></div>
@@ -1320,9 +1354,37 @@ function ConfigPanel() {
         </CardContent>
       </Card>
 
+      <Card>
+        <CardHeader><CardTitle className="flex items-center gap-2"><Printer className="h-5 w-5" /> Impresora de Facturas</CardTitle></CardHeader>
+        <CardContent className="grid gap-4">
+          <p className="text-sm text-muted-foreground">
+            Impresora configurada: <span className="font-medium text-foreground">{defaultPrinter || "No configurada"}</span>
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={() => setPrinterModalOpen(true)}>
+              {defaultPrinter ? "Cambiar impresora" : "Seleccionar impresora"}
+            </Button>
+            <Button variant="secondary" onClick={handleTestPrint} disabled={testingPrint}>
+              {testingPrint ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Imprimiendo...</> : "Imprimir ticket de prueba"}
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+
       <Button onClick={handleSave} disabled={saving}>
         {saving ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Guardando...</> : "Guardar Configuración"}
       </Button>
+
+      <PrinterSelectModal
+        open={printerModalOpen}
+        onClose={() => setPrinterModalOpen(false)}
+        onSelected={async () => {
+          setPrinterModalOpen(false)
+          const current = await getDefaultPrinter()
+          setDefaultPrinter(current)
+        }}
+        printerKey="default"
+      />
     </div>
   )
 }
