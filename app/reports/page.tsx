@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react"
 import { DollarSign, ShoppingCart, Users, Loader2, AlertCircle, RefreshCw, Printer, Calendar } from "lucide-react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
-import { cn } from "@/lib/utils"
+import { cn, todayLocal, localDayRange } from "@/lib/utils"
 import { useReports } from "@/hooks/use-reports"
 import { useAuth } from "@/components/auth-provider"
 import { printReport } from "@/components/report-print"
@@ -12,30 +12,13 @@ import { apiOffline as api } from "@/lib/api-offline"
 import type { RestaurantConfig } from "@/lib/types"
 import { useRouter } from "next/navigation"
 
-function toDateInputValue(date: Date) {
-  return date.toISOString().slice(0, 10)
-}
-
-function startOfDay(date: Date) {
-  const d = new Date(date)
-  d.setHours(0, 0, 0, 0)
-  return d.toISOString()
-}
-
-function endOfDay(date: Date) {
-  const d = new Date(date)
-  d.setHours(23, 59, 59, 999)
-  return d.toISOString()
-}
-
 export default function ReportsPage() {
   const router = useRouter()
   const { user, loading: authLoading } = useAuth()
-  const [date, setDate] = useState<string>(toDateInputValue(new Date()))
+  const [date, setDate] = useState<string>(todayLocal())
   const [config, setConfig] = useState<Partial<RestaurantConfig> | null>(null)
 
-  const from = useMemo(() => startOfDay(new Date(date)), [date])
-  const to = useMemo(() => endOfDay(new Date(date)), [date])
+  const { from, to } = useMemo(() => localDayRange(date), [date])
   const { sales, cashierReport, topProducts, loading, error, refetch, formatCurrency } = useReports(from, to)
 
   useEffect(() => {

@@ -163,15 +163,6 @@ export interface AnalyticsDailySummary {
   cash_difference: number
 }
 
-export interface AnalyticsHourlySales {
-  id: string
-  hour: number
-  sales_date: string
-  total: number
-  order_count: number
-  avg_ticket: number
-}
-
 export interface DashboardTrend {
   current: number
   previous: number
@@ -204,7 +195,6 @@ export interface DashboardData {
     transfer: number
     other: number
   }
-  hourlySales?: AnalyticsHourlySales[]
   dailySummary?: AnalyticsDailySummary
   previousDailySummary?: AnalyticsDailySummary
   openRegisters?: number

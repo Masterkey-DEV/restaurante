@@ -85,12 +85,42 @@ pub async fn update_config(
 pub async fn get_dashboard(
     State(state): State<AppState>,
     _user: AuthUser,
+    Query(q): Query<ReportQuery>,
 ) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
     let db = state.db.conn.lock().unwrap();
-    let total_sales: f64 = db.query_row("SELECT COALESCE(SUM(total),0) FROM orders WHERE status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO')", [], |r| r.get(0)).unwrap_or(0.0);
-    let order_count: i64 = db.query_row("SELECT COUNT(*) FROM orders WHERE status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO')", [], |r| r.get(0)).unwrap_or(0);
-    let total_expenses: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM cash_register_movements WHERE type = 'egreso_manual'", [], |r| r.get(0)).unwrap_or(0.0);
-    let total_income: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM cash_register_movements WHERE type = 'ingreso_manual'", [], |r| r.get(0)).unwrap_or(0.0);
+    let from = q.from.unwrap_or_default();
+    let to = q.to.unwrap_or_default();
+    let has_range = !from.is_empty() && !to.is_empty();
+    const STATUS_FILTER: &str = "status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO')";
+
+    let (total_sales, order_count): (f64, i64) = if has_range {
+        db.query_row(
+            &format!("SELECT COALESCE(SUM(total),0), COUNT(*) FROM orders WHERE {} AND created_at >= ?1 AND created_at <= ?2", STATUS_FILTER),
+            [&from, &to],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        ).unwrap_or((0.0, 0))
+    } else {
+        db.query_row(
+            &format!("SELECT COALESCE(SUM(total),0), COUNT(*) FROM orders WHERE {}", STATUS_FILTER),
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        ).unwrap_or((0.0, 0))
+    };
+
+    let (total_expenses, total_income): (f64, f64) = if has_range {
+        db.query_row(
+            "SELECT COALESCE(SUM(CASE WHEN type = 'egreso_manual' THEN amount ELSE 0 END),0), COALESCE(SUM(CASE WHEN type = 'ingreso_manual' THEN amount ELSE 0 END),0) FROM cash_register_movements WHERE created_at >= ?1 AND created_at <= ?2",
+            [&from, &to],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        ).unwrap_or((0.0, 0.0))
+    } else {
+        db.query_row(
+            "SELECT COALESCE(SUM(CASE WHEN type = 'egreso_manual' THEN amount ELSE 0 END),0), COALESCE(SUM(CASE WHEN type = 'ingreso_manual' THEN amount ELSE 0 END),0) FROM cash_register_movements",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        ).unwrap_or((0.0, 0.0))
+    };
+
     let free: i64 = db.query_row("SELECT COUNT(*) FROM tables WHERE status = 'libre'", [], |r| r.get(0)).unwrap_or(0);
     let occupied: i64 = db.query_row("SELECT COUNT(*) FROM tables WHERE status IN ('ocupada','pendiente_pago')", [], |r| r.get(0)).unwrap_or(0);
     let total_t: i64 = db.query_row("SELECT COUNT(*) FROM tables", [], |r| r.get(0)).unwrap_or(0);
@@ -118,17 +148,26 @@ pub async fn get_dashboard(
     let stale_regs: i64 = db.query_row("SELECT COUNT(*) FROM cash_registers WHERE status = 'abierta' AND opened_at < ?1", [&day_ago], |r| r.get(0)).unwrap_or(0);
 
     // Payment breakdown
-    let cash: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM payments WHERE type = 'efectivo'", [], |r| r.get(0)).unwrap_or(0.0);
-    let card: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM payments WHERE type IN ('tarjeta_debito','tarjeta_credito')", [], |r| r.get(0)).unwrap_or(0.0);
-    let transfer: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM payments WHERE type = 'transferencia'", [], |r| r.get(0)).unwrap_or(0.0);
-    let other: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM payments WHERE type NOT IN ('efectivo','tarjeta_debito','tarjeta_credito','transferencia')", [], |r| r.get(0)).unwrap_or(0.0);
+    let (cash, card, transfer, other): (f64, f64, f64, f64) = if has_range {
+        db.query_row(
+            "SELECT COALESCE(SUM(CASE WHEN type = 'efectivo' THEN amount ELSE 0 END),0), COALESCE(SUM(CASE WHEN type IN ('tarjeta_debito','tarjeta_credito') THEN amount ELSE 0 END),0), COALESCE(SUM(CASE WHEN type = 'transferencia' THEN amount ELSE 0 END),0), COALESCE(SUM(CASE WHEN type NOT IN ('efectivo','tarjeta_debito','tarjeta_credito','transferencia') THEN amount ELSE 0 END),0) FROM payments WHERE created_at >= ?1 AND created_at <= ?2",
+            [&from, &to],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        ).unwrap_or((0.0, 0.0, 0.0, 0.0))
+    } else {
+        db.query_row(
+            "SELECT COALESCE(SUM(CASE WHEN type = 'efectivo' THEN amount ELSE 0 END),0), COALESCE(SUM(CASE WHEN type IN ('tarjeta_debito','tarjeta_credito') THEN amount ELSE 0 END),0), COALESCE(SUM(CASE WHEN type = 'transferencia' THEN amount ELSE 0 END),0), COALESCE(SUM(CASE WHEN type NOT IN ('efectivo','tarjeta_debito','tarjeta_credito','transferencia') THEN amount ELSE 0 END),0) FROM payments",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        ).unwrap_or((0.0, 0.0, 0.0, 0.0))
+    };
 
     let now = chrono::Utc::now().to_rfc3339();
     Ok(Json(json!({
         "totalSales": total_sales, "orderCount": order_count, "totalExpenses": total_expenses,
         "totalManualIncome": total_income, "freeTables": free, "occupiedTables": occupied,
         "totalTables": total_t, "lowStock": low_stock, "pendingInvoices": [],
-        "from": now, "to": now,
+        "from": if has_range { &from } else { &now }, "to": if has_range { &to } else { &now },
         "paymentBreakdown": { "cash": cash, "card": card, "transfer": transfer, "other": other },
         "openRegisters": open_regs, "openRegistersStale": stale_regs
     })))
@@ -500,7 +539,8 @@ pub async fn get_reports_top_products(
         "SELECT oi.product_id, p.name, SUM(oi.quantity) FROM order_items oi \
          JOIN products p ON oi.product_id = p.id \
          JOIN orders o ON o.id = oi.order_id \
-         WHERE o.created_at >= ?1 AND o.created_at <= ?2 \
+         WHERE o.status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO') \
+         AND o.created_at >= ?1 AND o.created_at <= ?2 \
          GROUP BY oi.product_id ORDER BY SUM(oi.quantity) DESC LIMIT 20"
     ).map_err(|e| err(&e))?;
     let rows: Vec<(String, String, i64)> = stmt.query_map(rusqlite::params![from, to], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();

@@ -2,7 +2,7 @@
 
 import { getDB, type SyncQueueItem } from './db'
 import { apiOffline } from './api-offline'
-import { setPendingSyncCount } from './network'
+import { getNetworkState, setPendingSyncCount } from './network'
 
 const MAX_RETRIES = 3
 const RETRY_DELAYS = [1000, 3000, 8000]
@@ -29,7 +29,11 @@ export async function addToQueue(item: Omit<SyncQueueItem, 'id' | 'retries' | 'c
     retries: 0,
     createdAt: new Date().toISOString(),
   })
-  updatePendingCount()
+  await updatePendingCount()
+  // Si ya estamos conectados al servidor local, intentar sincronizar inmediatamente.
+  if (getNetworkState().mode === 'local') {
+    processSyncQueue().catch(() => {})
+  }
 }
 
 export async function updatePendingCount() {
@@ -89,6 +93,25 @@ export async function clearSyncQueue(): Promise<number> {
   }
   await updatePendingCount()
   return count
+}
+
+export interface SyncQueueSummary {
+  total: number
+  byEntity: Record<string, number>
+  withErrors: number
+}
+
+export async function getSyncQueueSummary(): Promise<SyncQueueSummary> {
+  const db = getDB()
+  const items = await db.syncQueue.orderBy('id').toArray()
+  const byEntity: Record<string, number> = {}
+  let withErrors = 0
+  for (const item of items) {
+    const key = `${item.operation} ${item.entity}`
+    byEntity[key] = (byEntity[key] || 0) + 1
+    if (item.lastError || item.retries > 0) withErrors++
+  }
+  return { total: items.length, byEntity, withErrors }
 }
 
 export async function processSyncQueue(): Promise<{ success: number; failed: number }> {
