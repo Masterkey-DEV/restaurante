@@ -131,6 +131,7 @@ export default function CocinaPage() {
   }
 
   const doPrintOrder = async (order: KitchenOrder) => {
+    let printingToast: string | number | undefined
     try {
       if (isTauri()) {
         const kitchenPrinter = await getKitchenPrinter()
@@ -140,7 +141,13 @@ export default function CocinaPage() {
           return
         }
         const payload = buildKitchenPrintPayload(order, config || undefined)
-        await printKitchenOrderNative(payload)
+        printingToast = toast.loading("Imprimiendo comanda...")
+        const result = await printKitchenOrderNative(payload)
+        if (result.success) {
+          toast.success(result.message || "Comanda impresa correctamente", { id: printingToast })
+        } else {
+          toast.warning(result.message || "La impresión no se completó", { id: printingToast })
+        }
         return
       }
 
@@ -154,7 +161,21 @@ export default function CocinaPage() {
         phone: config?.phone,
       })
     } catch (e: any) {
-      toast.error(e.message || "Error al imprimir comanda")
+      const msg = e.message || "Error al imprimir comanda"
+      if (printingToast !== undefined) toast.dismiss(printingToast)
+      toast.error(msg)
+      // Fallback: imprimir comanda en ventana del navegador.
+      if (isTauri()) {
+        printKitchenOrder({
+          tableNumber: order.tableLabel,
+          items: order.items.map((i) => ({ name: i.name || "Producto", quantity: i.quantity, notes: i.notes })),
+          notes: order.notes,
+          businessName: config?.business_name,
+          nit: config?.nit,
+          address: config?.address,
+          phone: config?.phone,
+        })
+      }
     }
   }
 

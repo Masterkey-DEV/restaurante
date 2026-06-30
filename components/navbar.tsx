@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation"
 import { Calendar, Utensils, ChefHat, Package, BarChart3, LogOut, User, Settings, DollarSign, FileText } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { useAuth } from "@/components/auth-provider"
+import { ThemeToggle } from "@/components/theme-toggle"
 
 export function Navbar() {
   const pathname = usePathname()
@@ -70,7 +71,8 @@ export function Navbar() {
           )}
         </div>
 
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-3">
+          <ThemeToggle />
           {loading ? null : user ? (
             <>
               <div className="rounded-lg bg-primary px-4 py-2 text-sm">

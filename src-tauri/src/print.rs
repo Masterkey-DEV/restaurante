@@ -1,20 +1,35 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
 
+fn default_payment_type() -> String { "Efectivo".into() }
+
 #[derive(Deserialize, Clone, Debug)]
 pub struct PrintPayment {
+    #[serde(default = "default_payment_type")]
     pub r#type: String,
+    #[serde(default = "default_zero_f64")]
     pub amount: f64,
 }
 
+fn default_product() -> String { "Producto".into() }
+fn default_one() -> i32 { 1 }
+fn default_zero_f64() -> f64 { 0.0 }
+
 #[derive(Deserialize, Clone, Debug)]
 pub struct PrintItem {
+    #[serde(default = "default_product")]
     pub description: String,
+    #[serde(default = "default_one")]
     pub quantity: i32,
-    pub unit_price: f64,
+    #[serde(default = "default_zero_f64")]
     pub subtotal: f64,
 }
+
+fn default_empty_items() -> Vec<PrintItem> { vec![] }
+fn default_empty_kitchen_items() -> Vec<KitchenItem> { vec![] }
+fn default_empty_payments() -> Vec<PrintPayment> { vec![] }
+fn default_width() -> Option<u8> { Some(48) }
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct PrintPayload {
@@ -27,12 +42,19 @@ pub struct PrintPayload {
     pub table_number: Option<i32>,
     pub customer_name: Option<String>,
     pub customer_document_number: Option<String>,
+    #[serde(default = "default_empty_items")]
     pub items: Vec<PrintItem>,
+    #[serde(default = "default_zero_f64")]
     pub subtotal: f64,
+    #[serde(default = "default_zero_f64")]
     pub iva: f64,
+    #[serde(default = "default_zero_f64")]
     pub total: f64,
+    #[serde(default = "default_empty_payments")]
     pub payments: Vec<PrintPayment>,
+    #[serde(default = "default_zero_f64")]
     pub change: f64,
+    #[serde(default = "default_width")]
     pub width_chars: Option<u8>,
 }
 
@@ -90,6 +112,18 @@ pub fn save_kitchen(app: &AppHandle, name: &str) -> Result<(), String> {
     save_printer(app, "kitchen_printer", name)
 }
 
+#[derive(Serialize, Clone, Debug)]
+pub struct PrintResult {
+    pub success: bool,
+    pub message: String,
+}
+
+impl PrintResult {
+    fn ok(message: impl Into<String>) -> Self {
+        Self { success: true, message: message.into() }
+    }
+}
+
 #[cfg(windows)]
 pub fn list_printers() -> Result<Vec<String>, String> {
     use windows::Win32::Graphics::Printing::{EnumPrintersW, PRINTER_ENUM_LOCAL, PRINTER_INFO_2W};
@@ -98,7 +132,6 @@ pub fn list_printers() -> Result<Vec<String>, String> {
         let mut needed: u32 = 0;
         let mut returned: u32 = 0;
 
-        // First call to get buffer size
         let _ = EnumPrintersW(PRINTER_ENUM_LOCAL, None, 2, Some(&mut []), &mut needed, &mut returned);
 
         if needed == 0 {
@@ -151,14 +184,93 @@ pub fn list_printers() -> Result<Vec<String>, String> {
     Ok(vec![])
 }
 
+// --- Printer status helpers ---
+
 #[cfg(windows)]
-pub fn print_raw(printer_name: &str, data: &[u8]) -> Result<(), String> {
+fn status_message(status: u32) -> Option<String> {
+    const PRINTER_STATUS_ERROR: u32 = 0x00000002;
+    const PRINTER_STATUS_PAPER_JAM: u32 = 0x00000008;
+    const PRINTER_STATUS_PAPER_OUT: u32 = 0x00000010;
+    const PRINTER_STATUS_PAPER_PROBLEM: u32 = 0x00000040;
+    const PRINTER_STATUS_OFFLINE: u32 = 0x00000080;
+    const PRINTER_STATUS_DOOR_OPEN: u32 = 0x00400000;
+
+    if status & PRINTER_STATUS_PAPER_JAM != 0 {
+        return Some("La impresora tiene un atasco de papel.".into());
+    }
+    if status & PRINTER_STATUS_PAPER_OUT != 0 {
+        return Some("La impresora no tiene papel. Cargá papel térmico y reintentá.".into());
+    }
+    if status & PRINTER_STATUS_PAPER_PROBLEM != 0 {
+        return Some("La impresora reporta un problema con el papel.".into());
+    }
+    if status & PRINTER_STATUS_DOOR_OPEN != 0 {
+        return Some("La tapa de la impresora está abierta. Cerrala y reintentá.".into());
+    }
+    if status & PRINTER_STATUS_OFFLINE != 0 {
+        return Some("La impresora está apagada o desconectada.".into());
+    }
+    if status & PRINTER_STATUS_ERROR != 0 {
+        return Some("La impresora reporta un error general. Revisá el estado.".into());
+    }
+    None
+}
+
+#[cfg(windows)]
+fn check_printer_status(printer_name: &str) -> Result<Option<String>, String> {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Graphics::Printing::{ClosePrinter, GetPrinterW, OpenPrinterW, PRINTER_INFO_2W};
+    use windows::core::PCWSTR;
+
+    let name_wide: Vec<u16> = printer_name.encode_utf16().chain(std::iter::once(0)).collect();
+
+    unsafe {
+        let mut hprinter = HANDLE::default();
+        let opened = OpenPrinterW(PCWSTR::from_raw(name_wide.as_ptr()), &mut hprinter, None);
+        if opened.is_err() {
+            return Ok(Some(format!("No se pudo abrir la impresora '{}'. Verificá que esté encendida y conectada.", printer_name)));
+        }
+
+        let mut needed: u32 = 0;
+        let _ = GetPrinterW(hprinter, 2, Some(&mut []), &mut needed);
+
+        if needed == 0 {
+            let _ = ClosePrinter(hprinter);
+            return Ok(None);
+        }
+
+        let mut buffer: Vec<u8> = vec![0; needed as usize];
+        let res = GetPrinterW(hprinter, 2, Some(&mut buffer), &mut needed);
+        let _ = ClosePrinter(hprinter);
+
+        if res.is_err() {
+            return Ok(None);
+        }
+
+        let info = &*(buffer.as_ptr() as *const PRINTER_INFO_2W);
+        Ok(status_message(info.Status))
+    }
+}
+
+#[cfg(not(windows))]
+fn check_printer_status(_printer_name: &str) -> Result<Option<String>, String> {
+    Ok(None)
+}
+
+// --- Low level print ---
+
+#[cfg(windows)]
+pub fn print_raw(printer_name: &str, data: &[u8]) -> Result<PrintResult, String> {
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::Graphics::Printing::{
         ClosePrinter, EndDocPrinter, EndPagePrinter, OpenPrinterW, StartDocPrinterW,
         StartPagePrinter, WritePrinter, DOC_INFO_1W,
     };
     use windows::core::PCWSTR;
+
+    if let Some(warning) = check_printer_status(printer_name)? {
+        return Err(warning);
+    }
 
     let name_wide: Vec<u16> = printer_name.encode_utf16().chain(std::iter::once(0)).collect();
 
@@ -170,7 +282,8 @@ pub fn print_raw(printer_name: &str, data: &[u8]) -> Result<(), String> {
             None,
         );
         if opened.is_err() {
-            return Err(format!("No se pudo abrir la impresora {}", printer_name));
+            eprintln!("[print] ERROR: No se pudo abrir la impresora '{}'", printer_name);
+            return Err(format!("No se pudo abrir la impresora '{}'. Verificá que esté encendida y conectada por USB.", printer_name));
         }
 
         let mut doc_name: Vec<u16> = "Factura".encode_utf16().chain(std::iter::once(0)).collect();
@@ -185,14 +298,16 @@ pub fn print_raw(printer_name: &str, data: &[u8]) -> Result<(), String> {
         let job = StartDocPrinterW(hprinter, 1, &doc_info);
         if job == 0 {
             let _ = ClosePrinter(hprinter);
-            return Err("No se pudo iniciar el trabajo de impresión".into());
+            eprintln!("[print] ERROR: StartDocPrinterW falló para '{}'", printer_name);
+            return Err(format!("La impresora '{}' no respondió al iniciar el trabajo. Revisá que esté en línea.", printer_name));
         }
 
         let page_ok = StartPagePrinter(hprinter);
         if page_ok == false {
             let _ = EndDocPrinter(hprinter);
             let _ = ClosePrinter(hprinter);
-            return Err("No se pudo iniciar la página".into());
+            eprintln!("[print] ERROR: StartPagePrinter falló para '{}'", printer_name);
+            return Err(format!("La impresora '{}' no pudo iniciar la página. Revisá el estado de la impresora.", printer_name));
         }
 
         let mut written: u32 = 0;
@@ -207,31 +322,39 @@ pub fn print_raw(printer_name: &str, data: &[u8]) -> Result<(), String> {
             let _ = EndPagePrinter(hprinter);
             let _ = EndDocPrinter(hprinter);
             let _ = ClosePrinter(hprinter);
-            return Err("No se pudo escribir en la impresora".into());
+            eprintln!("[print] ERROR: WritePrinter falló para '{}'", printer_name);
+            return Err(format!("No se pudo enviar datos a '{}'. Posiblemente esté desconectada o apagada.", printer_name));
         }
+
+        eprintln!("[print] OK: {} bytes escritos en '{}'", written, printer_name);
 
         let _ = EndPagePrinter(hprinter);
         let _ = EndDocPrinter(hprinter);
         let _ = ClosePrinter(hprinter);
     }
 
-    Ok(())
+    Ok(PrintResult::ok("Ticket impreso correctamente"))
 }
 
 #[cfg(not(windows))]
-pub fn print_raw(_printer_name: &str, _data: &[u8]) -> Result<(), String> {
+pub fn print_raw(_printer_name: &str, _data: &[u8]) -> Result<PrintResult, String> {
     Err("Impresión nativa solo está disponible en Windows".into())
 }
 
-pub fn print_invoice(app: &AppHandle, payload: PrintPayload) -> Result<(), String> {
+pub fn print_invoice(app: &AppHandle, payload: PrintPayload) -> Result<PrintResult, String> {
     let printer = read_default(app)?.ok_or("No hay impresora configurada. Seleccioná una primero.")?;
+    eprintln!("[print] Impresora por defecto: {printer}");
+    eprintln!("[print] Payload recibido: {:?}", payload);
     let data = build_escpos(&payload);
+    eprintln!("[print] Bytes ESC/POS generados: {}", data.len());
     print_raw(&printer, &data)
 }
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct KitchenItem {
+    #[serde(default = "default_product")]
     pub name: String,
+    #[serde(default = "default_one")]
     pub quantity: i32,
     pub notes: Option<String>,
 }
@@ -246,13 +369,27 @@ pub struct KitchenPrintPayload {
     pub created_at: String,
     pub table_number: Option<String>,
     pub notes: Option<String>,
+    #[serde(default = "default_empty_kitchen_items")]
     pub items: Vec<KitchenItem>,
+    #[serde(default = "default_width")]
     pub width_chars: Option<u8>,
 }
 
-pub fn print_kitchen_order(app: &AppHandle, payload: KitchenPrintPayload) -> Result<(), String> {
+pub fn print_kitchen_order(app: &AppHandle, payload: KitchenPrintPayload) -> Result<PrintResult, String> {
     let printer = read_kitchen(app)?.ok_or("No hay impresora de cocina configurada.")?;
+    eprintln!("[print] Impresora de cocina: {printer}");
+    eprintln!("[print] Payload cocina: {:?}", payload);
     let data = build_escpos_kitchen(&payload);
+    eprintln!("[print] Bytes ESC/POS cocina generados: {}", data.len());
+    print_raw(&printer, &data)
+}
+
+pub fn print_test_page(app: &AppHandle, printer_name: Option<String>) -> Result<PrintResult, String> {
+    let printer = match printer_name {
+        Some(name) if !name.is_empty() => name,
+        _ => read_default(app)?.ok_or("No hay impresora configurada. Seleccioná una primero.")?,
+    };
+    let data = build_test_escpos(&printer);
     print_raw(&printer, &data)
 }
 
@@ -264,7 +401,7 @@ const ALIGN_LEFT: &[u8] = &[0x1B, 0x61, 0];
 const ALIGN_CENTER: &[u8] = &[0x1B, 0x61, 1];
 const BOLD_ON: &[u8] = &[0x1B, 0x45, 1];
 const BOLD_OFF: &[u8] = &[0x1B, 0x45, 0];
-const CUT: &[u8] = &[0x1D, 0x56, 0x00];
+const CUT: &[u8] = &[0x1D, 0x56, 0x01]; // partial cut
 const LF: u8 = 0x0A;
 
 fn push_text(buf: &mut Vec<u8>, text: &str) {
@@ -332,20 +469,44 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
     lines
 }
 
-fn two_cols(left: &str, right: &str, width: usize) -> String {
-    let right_len = right.chars().count();
-    let left_len = left.chars().count();
-    let spaces = if left_len + right_len >= width {
-        1
+fn pad_right(text: &str, width: usize) -> String {
+    let len = text.chars().count();
+    if len >= width {
+        text.to_string()
     } else {
-        width - left_len - right_len
-    };
-    format!("{}{}{}", left, " ".repeat(spaces), right)
+        format!("{}{}", text, " ".repeat(width - len))
+    }
+}
+
+fn pad_left(text: &str, width: usize) -> String {
+    let len = text.chars().count();
+    if len >= width {
+        text.to_string()
+    } else {
+        format!("{}{}", " ".repeat(width - len), text)
+    }
+}
+
+fn payment_label(t: &str) -> String {
+    match t.to_lowercase().as_str() {
+        "efectivo" => "Efectivo".into(),
+        "tarjeta" => "Tarjeta".into(),
+        "transferencia" => "Transferencia".into(),
+        "nequi" => "Nequi".into(),
+        "daviplata" => "Daviplata".into(),
+        "bancolombia" => "Bancolombia".into(),
+        "pse" => "PSE".into(),
+        _ => t.to_string(),
+    }
 }
 
 fn build_escpos(payload: &PrintPayload) -> Vec<u8> {
     let width = payload.width_chars.unwrap_or(48) as usize;
     let mut buf = Vec::new();
+
+    let val_width = 10;
+    let cant_width = 4;
+    let desc_width = width.saturating_sub(val_width + cant_width + 2);
 
     cmd(&mut buf, INIT);
     cmd(&mut buf, CP1252);
@@ -384,37 +545,75 @@ fn build_escpos(payload: &PrintPayload) -> Vec<u8> {
     line(&mut buf, &format!("NIT/CC: {}", payload.customer_document_number.as_deref().unwrap_or("222222222")));
     line(&mut buf, &"=".repeat(width));
 
+    // Items header
+    let header = format!(
+        "{} {} {}",
+        pad_right("Producto", desc_width),
+        pad_right("Cant", cant_width),
+        pad_left("Valor", val_width)
+    );
+    cmd(&mut buf, BOLD_ON);
+    line(&mut buf, &header);
+    cmd(&mut buf, BOLD_OFF);
+
     // Items
     for item in &payload.items {
-        for desc_line in wrap(&item.description, width) {
-            line(&mut buf, &desc_line);
+        let qty_col = pad_right(&format!("{} x", item.quantity), cant_width);
+        let val_col = pad_left(&fmt_money(item.subtotal), val_width);
+
+        let wrapped = wrap(&item.description, desc_width);
+        for (idx, desc_line) in wrapped.iter().enumerate() {
+            if idx == 0 {
+                line(&mut buf, &format!("{} {} {}", pad_right(desc_line, desc_width), qty_col, val_col));
+            } else {
+                line(&mut buf, &pad_right(desc_line, desc_width));
+            }
         }
-        let qty_line = format!("{} x {}", item.quantity, fmt_money(item.unit_price));
-        line(&mut buf, &two_cols(&qty_line, &fmt_money(item.subtotal), width));
-        line(&mut buf, "");
     }
 
     line(&mut buf, &"=".repeat(width));
 
     // Totals
-    line(&mut buf, &two_cols("Subtotal", &fmt_money(payload.subtotal), width));
+    line(&mut buf, &format!(
+        "{} {}",
+        pad_right("Subtotal", width - val_width - 1),
+        pad_left(&fmt_money(payload.subtotal), val_width)
+    ));
     if payload.iva > 0.0 {
-        line(&mut buf, &two_cols("IVA", &fmt_money(payload.iva), width));
+        line(&mut buf, &format!(
+            "{} {}",
+            pad_right("IVA", width - val_width - 1),
+            pad_left(&fmt_money(payload.iva), val_width)
+        ));
     }
     cmd(&mut buf, BOLD_ON);
-    line(&mut buf, &two_cols("TOTAL", &fmt_money(payload.total), width));
+    line(&mut buf, &format!(
+        "{} {}",
+        pad_right("TOTAL", width - val_width - 1),
+        pad_left(&fmt_money(payload.total), val_width)
+    ));
     cmd(&mut buf, BOLD_OFF);
 
     // Payments
     if !payload.payments.is_empty() {
         line(&mut buf, &"-".repeat(width));
+        cmd(&mut buf, ALIGN_CENTER);
         line(&mut buf, "MEDIOS DE PAGO");
+        cmd(&mut buf, ALIGN_LEFT);
         for p in &payload.payments {
-            line(&mut buf, &two_cols(&p.r#type, &fmt_money(p.amount), width));
+            let label = payment_label(&p.r#type);
+            let label_width = width - val_width - 1;
+            let label_col = pad_right(&label, label_width);
+            let val_col = pad_left(&fmt_money(p.amount), val_width);
+            line(&mut buf, &format!("{} {}", label_col, val_col));
         }
         if payload.change > 0.0 {
             cmd(&mut buf, BOLD_ON);
-            line(&mut buf, &two_cols("Cambio", &fmt_money(payload.change), width));
+            line(&mut buf, &format!(
+                "{} {}",
+                pad_right("Cambio", width - val_width - 1),
+                pad_left(&fmt_money(payload.change), val_width)
+            ));
             cmd(&mut buf, BOLD_OFF);
         }
     }
@@ -422,7 +621,8 @@ fn build_escpos(payload: &PrintPayload) -> Vec<u8> {
     line(&mut buf, &"=".repeat(width));
     cmd(&mut buf, ALIGN_CENTER);
     line(&mut buf, "Gracias por su compra");
-    line(&mut buf, "");
+    // feed extra lines before cut to avoid cutting text
+    cmd(&mut buf, &[0x1B, 0x64, 3]); // ESC d n -> feed n lines
     cmd(&mut buf, CUT);
 
     buf
@@ -499,7 +699,37 @@ fn build_escpos_kitchen(payload: &KitchenPrintPayload) -> Vec<u8> {
     line(&mut buf, &"=".repeat(width));
     cmd(&mut buf, ALIGN_CENTER);
     line(&mut buf, "Gracias");
+    cmd(&mut buf, &[0x1B, 0x64, 3]);
+    cmd(&mut buf, CUT);
+
+    buf
+}
+
+fn build_test_escpos(printer_name: &str) -> Vec<u8> {
+    let width = 48;
+    let mut buf = Vec::new();
+
+    cmd(&mut buf, INIT);
+    cmd(&mut buf, CP1252);
+
+    cmd(&mut buf, ALIGN_CENTER);
+    cmd(&mut buf, BOLD_ON);
+    line(&mut buf, "RestoPro - Ticket de prueba");
+    cmd(&mut buf, BOLD_OFF);
     line(&mut buf, "");
+    cmd(&mut buf, ALIGN_LEFT);
+    line(&mut buf, &format!("Impresora: {}", printer_name));
+    line(&mut buf, &format!("Fecha: {}", chrono::Local::now().format("%d/%m/%Y %H:%M")));
+    line(&mut buf, &"-".repeat(width));
+    line(&mut buf, "Producto                        Cant Valor");
+    line(&mut buf, "Hamburguesa                     1 x  $15.000");
+    line(&mut buf, "Gaseosa                         2 x  $10.000");
+    line(&mut buf, &"-".repeat(width));
+    line(&mut buf, &format!("{} {}", pad_right("TOTAL", width - 10 - 1), pad_left("$25.000", 10)));
+    line(&mut buf, &"=".repeat(width));
+    cmd(&mut buf, ALIGN_CENTER);
+    line(&mut buf, "Impresion OK");
+    cmd(&mut buf, &[0x1B, 0x64, 3]);
     cmd(&mut buf, CUT);
 
     buf

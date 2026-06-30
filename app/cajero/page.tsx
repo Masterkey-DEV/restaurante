@@ -35,7 +35,7 @@ interface ItemOrden {
 function ProductCard({ product, onAdd }: { product: ProductoDisplay; onAdd: () => void }) {
   return (
     <div className="group relative bg-card rounded-xl overflow-hidden border border-border hover:border-primary/50 hover:shadow-md transition-all duration-200">
-      <div className="h-28 bg-muted relative">
+      <div className="aspect-[4/3] bg-muted relative">
         {product.image ? (
           <Image src={product.image} alt={product.name} fill className="object-cover group-hover:scale-105 transition-transform duration-300" />
         ) : (

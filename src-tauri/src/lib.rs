@@ -29,13 +29,18 @@ fn set_kitchen_printer(app: tauri::AppHandle, name: String) -> Result<(), String
 }
 
 #[tauri::command]
-fn print_invoice(app: tauri::AppHandle, payload: print::PrintPayload) -> Result<(), String> {
+fn print_invoice(app: tauri::AppHandle, payload: print::PrintPayload) -> Result<print::PrintResult, String> {
     print::print_invoice(&app, payload)
 }
 
 #[tauri::command]
-fn print_kitchen_order(app: tauri::AppHandle, payload: print::KitchenPrintPayload) -> Result<(), String> {
+fn print_kitchen_order(app: tauri::AppHandle, payload: print::KitchenPrintPayload) -> Result<print::PrintResult, String> {
     print::print_kitchen_order(&app, payload)
+}
+
+#[tauri::command]
+fn print_test_page(app: tauri::AppHandle, printer_name: Option<String>) -> Result<print::PrintResult, String> {
+    print::print_test_page(&app, printer_name)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -48,7 +53,8 @@ pub fn run() {
             get_kitchen_printer,
             set_kitchen_printer,
             print_invoice,
-            print_kitchen_order
+            print_kitchen_order,
+            print_test_page
         ])
         .setup(|_app| {
             // Spawn the local Rust server (Axum + SQLite) in the background.

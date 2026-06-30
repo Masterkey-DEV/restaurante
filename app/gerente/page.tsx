@@ -6,7 +6,7 @@ import {
   Plus, Pencil, Trash2, Loader2, Search, AlertTriangle, DollarSign, ShoppingCart,
   TrendingUp, TrendingDown, Hash, CheckCircle2, XCircle, Clock, Eye, EyeOff, Ban, ChevronDown, ChevronUp,
   FileText, CreditCard, Calendar, BarChartHorizontal, PieChart, Activity, Layers,
-  Receipt, ArrowDownToLine, ArrowUpFromLine,
+  Receipt, ArrowDownToLine, ArrowUpFromLine, Printer,
 } from "lucide-react"
 import { apiOffline as api, getActiveApiUrl } from "@/lib/api-offline"
 import { cn, resolveImageUrl } from "@/lib/utils"
@@ -25,6 +25,12 @@ import type {
 } from "@/lib/types"
 import { createRealtime } from "@/lib/realtime"
 import { getNetworkState } from "@/lib/network"
+import PrinterSelectModal from "@/components/printer-select-modal"
+import {
+  isTauri,
+  getDefaultPrinter,
+  printTestPage,
+} from "@/lib/tauri-print"
 type Tab = "dashboard" | "productos" | "inventario" | "mesas" | "personal" | "config" | "recetas" | "reportes"
 
 const TABS: { key: Tab; label: string; icon: any }[] = [
@@ -598,7 +604,7 @@ function ProductosPanel() {
             <Label className="space-y-1 text-sm"><span>Imagen del producto</span>
               <div className="flex items-center gap-2">
                 {(form.image_url || form.image_path) && (
-                  <img src={resolveImageUrl(form.image_url || form.image_path)} alt="preview" className="h-10 w-10 rounded object-cover border" />
+                  <img src={resolveImageUrl(form.image_url || form.image_path)} alt="preview" className="h-16 w-24 rounded object-cover border aspect-[4/3]" />
                 )}
                 <Input type="file" accept="image/*" onChange={handleImageUpload} disabled={uploadingImage} />
               </div>
@@ -1264,12 +1270,18 @@ function ConfigPanel() {
     business_name: "", nit: "", address: "", phone: "", iva_percentage: 0, include_iva: false, suggested_tip: 10,
     invoice_prefix: "INV",
   })
+  const [defaultPrinter, setDefaultPrinter] = useState<string | null>(null)
+  const [printerModalOpen, setPrinterModalOpen] = useState(false)
+  const [testingPrint, setTestingPrint] = useState(false)
 
   useEffect(() => {
     api.getConfig().then((data) => {
-      if (data) setForm({ ...form, ...data })
+      if (data) setForm((f) => ({ ...f, ...data }))
       setLoading(false)
     }).catch(() => setLoading(false))
+    if (isTauri()) {
+      getDefaultPrinter().then(setDefaultPrinter).catch(() => {})
+    }
   }, [])
 
   const handleSave = async () => {
@@ -1286,6 +1298,28 @@ function ConfigPanel() {
       setSaveMsg({ type: "error", text: e.message })
     }
     finally { setSaving(false) }
+  }
+
+  const handleTestPrint = async () => {
+    if (!isTauri()) {
+      toast.error("La impresión de prueba solo está disponible en la app de escritorio.")
+      return
+    }
+    setTestingPrint(true)
+    try {
+      const result = await printTestPage()
+      if (result.success) {
+        toast.success(result.message || "Ticket de prueba impreso")
+      } else {
+        toast.warning(result.message || "No se pudo imprimir la prueba")
+      }
+      const current = await getDefaultPrinter()
+      setDefaultPrinter(current)
+    } catch (e: any) {
+      toast.error(e.message || "Error al imprimir ticket de prueba")
+    } finally {
+      setTestingPrint(false)
+    }
   }
 
   if (loading) return <div className="flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin" /></div>
@@ -1320,9 +1354,37 @@ function ConfigPanel() {
         </CardContent>
       </Card>
 
+      <Card>
+        <CardHeader><CardTitle className="flex items-center gap-2"><Printer className="h-5 w-5" /> Impresora de Facturas</CardTitle></CardHeader>
+        <CardContent className="grid gap-4">
+          <p className="text-sm text-muted-foreground">
+            Impresora configurada: <span className="font-medium text-foreground">{defaultPrinter || "No configurada"}</span>
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={() => setPrinterModalOpen(true)}>
+              {defaultPrinter ? "Cambiar impresora" : "Seleccionar impresora"}
+            </Button>
+            <Button variant="secondary" onClick={handleTestPrint} disabled={testingPrint}>
+              {testingPrint ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Imprimiendo...</> : "Imprimir ticket de prueba"}
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+
       <Button onClick={handleSave} disabled={saving}>
         {saving ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Guardando...</> : "Guardar Configuración"}
       </Button>
+
+      <PrinterSelectModal
+        open={printerModalOpen}
+        onClose={() => setPrinterModalOpen(false)}
+        onSelected={async () => {
+          setPrinterModalOpen(false)
+          const current = await getDefaultPrinter()
+          setDefaultPrinter(current)
+        }}
+        printerKey="default"
+      />
     </div>
   )
 }
@@ -1615,7 +1677,7 @@ function CajaHistorico() {
         )}
       </CardContent>
     </Card>
-  )
+)
 }
 
 function CreditNotesViewer() {
@@ -1685,6 +1747,105 @@ function CreditNotesViewer() {
   )
 }
 
+const ENTITY_LABELS: Record<string, string> = {
+  producto: "Producto",
+  categoria: "Categoría",
+  usuario: "Usuario",
+  configuracion: "Configuración",
+  inventario: "Inventario",
+  orden: "Pedido",
+  caja: "Caja",
+  pago: "Pago",
+}
+
+const ACTION_LABELS: Record<string, string> = {
+  crear: "Crear",
+  editar: "Editar",
+  eliminar: "Eliminar",
+  abrir: "Abrir caja",
+  cerrar: "Cerrar caja",
+  movimiento: "Movimiento",
+  pago: "Registrar pago",
+  cambiar_estado: "Cambiar estado",
+  anular: "Anular recibo",
+}
+
+function formatAuditKey(key: string): string {
+  const labels: Record<string, string> = {
+    amount: "Monto",
+    reference: "Referencia",
+    change: "Cambio",
+    order_id: "Pedido",
+    splits: "Pagos",
+    type: "Tipo",
+    status: "Estado",
+    notes: "Notas",
+    initial_amount: "Monto inicial",
+    counted_cash: "Efectivo contado",
+    difference: "Diferencia",
+    observations: "Observaciones",
+    stock_before: "Stock anterior",
+    stock_after: "Stock nuevo",
+    quantity: "Cantidad",
+    product_id: "Producto",
+    name: "Nombre",
+    email: "Correo",
+    role: "Rol",
+    price: "Precio",
+    description: "Descripción",
+    category_id: "Categoría",
+    active: "Activo",
+    business_name: "Negocio",
+    nit: "NIT",
+    address: "Dirección",
+    phone: "Teléfono",
+  }
+  return labels[key] || key.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase())
+}
+
+function isMoneyKey(key: string): boolean {
+  return /amount|change|price|total|subtotal|difference|counted_cash|initial_amount|cost/i.test(key)
+}
+
+function formatAuditValue(value: any): React.ReactNode {
+  if (value === null || value === undefined) return <span className="text-muted-foreground">—</span>
+  if (typeof value === "boolean") return value ? "Sí" : "No"
+  if (typeof value === "number") return value.toLocaleString("es-CO")
+  if (typeof value !== "object") return String(value)
+
+  if (Array.isArray(value)) {
+    if (value.length === 0) return <span className="text-muted-foreground">—</span>
+    return (
+      <ul className="space-y-1">
+        {value.map((item, idx) => (
+          <li key={idx} className="bg-muted/40 rounded p-1.5">{formatAuditValue(item)}</li>
+        ))}
+      </ul>
+    )
+  }
+
+  const entries = Object.entries(value).filter(([_, v]) => v !== null && v !== undefined && v !== "")
+  if (entries.length === 0) return <span className="text-muted-foreground">—</span>
+
+  return (
+    <div className="space-y-1">
+      {entries.map(([k, v]) => {
+        const val = isMoneyKey(k) && typeof v === "number"
+          ? formatCurrency(v)
+          : typeof v === "object"
+            ? formatAuditValue(v)
+            : String(v)
+        return (
+          <div key={k} className="flex flex-wrap gap-1 text-xs">
+            <span className="font-medium text-muted-foreground min-w-[90px]">{formatAuditKey(k)}:</span>
+            <span className="text-foreground break-all">{val}</span>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 function AuditLogViewer() {
   const [logs, setLogs] = useState<any[]>([])
   const [usersMap, setUsersMap] = useState<Record<string, string>>({})
@@ -1695,9 +1856,11 @@ function AuditLogViewer() {
   const [dateFrom, setDateFrom] = useState("")
   const [dateTo, setDateTo] = useState("")
 
+  const pageSize = 20
+
   const fetch = (p = page) => {
     setLoading(true)
-    api.getAuditLogs(p, 30, {
+    api.getAuditLogs(p, pageSize, {
       entity: entityFilter || undefined,
       from: dateFrom ? new Date(dateFrom).toISOString() : undefined,
       to: dateTo ? new Date(dateTo + "T23:59:59").toISOString() : undefined,
@@ -1714,17 +1877,7 @@ function AuditLogViewer() {
     }).catch(() => {})
   }, [])
 
-  const entities = Array.from(new Set(logs.map((l) => l.entity)))
-
-  const formatValue = (value: any) => {
-    if (!value) return "—"
-    try {
-      const parsed = typeof value === "string" ? JSON.parse(value) : value
-      return JSON.stringify(parsed, null, 2)
-    } catch {
-      return String(value).slice(0, 200)
-    }
-  }
+  const allEntities = Array.from(new Set(logs.map((l) => l.entity))).sort()
 
   const actionVariant = (action: string) => {
     if (action === "crear" || action === "abrir") return "default"
@@ -1734,52 +1887,74 @@ function AuditLogViewer() {
     return "destructive"
   }
 
+  const totalPages = Math.ceil(total / pageSize) || 1
+
   return (
     <Card>
-      <CardHeader className="flex flex-row items-center justify-between flex-wrap gap-2">
-        <CardTitle>Log de Auditoría</CardTitle>
-        <div className="flex items-center gap-2">
-          <select value={entityFilter} onChange={(e) => setEntityFilter(e.target.value)}
-            className="h-8 text-xs px-2 rounded border border-border bg-background">
-            <option value="">Todas las entidades</option>
-            {entities.map((e) => <option key={e} value={e}>{e}</option>)}
-          </select>
-          <Input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="w-32 text-xs h-8" />
-          <Input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="w-32 text-xs h-8" />
-          <Button variant="outline" size="sm" onClick={() => fetch(1)}><Search className="h-3 w-3 mr-1" />Buscar</Button>
+      <CardHeader className="flex flex-col gap-4">
+        <div className="flex flex-row items-center justify-between flex-wrap gap-2">
+          <CardTitle className="flex items-center gap-2">
+            <Activity className="h-5 w-5 text-primary" />
+            Log de Auditoría
+          </CardTitle>
+          <div className="flex items-center gap-2 flex-wrap">
+            <select value={entityFilter} onChange={(e) => setEntityFilter(e.target.value)}
+              className="h-9 text-sm px-3 rounded-lg border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/50">
+              <option value="">Todas las entidades</option>
+              {allEntities.map((e) => <option key={e} value={e}>{ENTITY_LABELS[e] || e}</option>)}
+            </select>
+            <div className="flex items-center gap-1">
+              <Input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="w-36 text-sm h-9" />
+              <span className="text-muted-foreground text-sm">-</span>
+              <Input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="w-36 text-sm h-9" />
+            </div>
+            <Button variant="outline" size="sm" onClick={() => fetch(1)} className="h-9"><Search className="h-4 w-4 mr-1" />Buscar</Button>
+            <Button variant="ghost" size="sm" onClick={() => { setEntityFilter(""); setDateFrom(""); setDateTo(""); setTimeout(() => fetch(1), 0) }} className="h-9">Limpiar</Button>
+          </div>
         </div>
       </CardHeader>
       <CardContent>
         {loading ? (
-          <div className="flex justify-center py-6"><Loader2 className="h-5 w-5 animate-spin" /></div>
+          <div className="flex justify-center py-10"><Loader2 className="h-6 w-6 animate-spin text-primary" /></div>
         ) : logs.length === 0 ? (
-          <p className="text-center text-muted-foreground py-6">Sin registros de auditoría</p>
+          <div className="text-center py-10 text-muted-foreground">
+            <Activity className="h-10 w-10 mx-auto mb-3 opacity-30" />
+            <p className="text-sm">Sin registros de auditoría</p>
+          </div>
         ) : (
           <>
-            <div className="bg-card rounded-lg border overflow-hidden">
-              <table className="w-full">
-                <thead><tr className="border-b">
-                  <th className="text-left p-2 text-xs font-medium text-muted-foreground">Fecha/Hora</th>
-                  <th className="text-left p-2 text-xs font-medium text-muted-foreground">Usuario</th>
-                  <th className="text-left p-2 text-xs font-medium text-muted-foreground">Entidad</th>
-                  <th className="text-center p-2 text-xs font-medium text-muted-foreground">Acción</th>
-                  <th className="text-left p-2 text-xs font-medium text-muted-foreground">Valor Nuevo</th>
-                </tr></thead>
+            <div className="rounded-xl border overflow-hidden">
+              <table className="w-full text-sm">
+                <thead className="bg-muted/60">
+                  <tr>
+                    <th className="text-left p-3 font-semibold text-muted-foreground w-44">Fecha/Hora</th>
+                    <th className="text-left p-3 font-semibold text-muted-foreground w-40">Usuario</th>
+                    <th className="text-left p-3 font-semibold text-muted-foreground w-36">Entidad</th>
+                    <th className="text-center p-3 font-semibold text-muted-foreground w-32">Acción</th>
+                    <th className="text-left p-3 font-semibold text-muted-foreground">Detalle</th>
+                  </tr>
+                </thead>
                 <tbody>
-                  {logs.map((log) => (
-                    <tr key={log.id} className="border-b last:border-0 text-xs align-top">
-                      <td className="p-2 text-muted-foreground whitespace-nowrap">
-                        {new Date(log.created_at).toLocaleString("es-CO")}
+                  {logs.map((log, idx) => (
+                    <tr key={log.id} className={cn("border-b last:border-0 align-top hover:bg-muted/30 transition-colors", idx % 2 === 1 ? "bg-muted/20" : "bg-card")}>
+                      <td className="p-3 text-muted-foreground whitespace-nowrap text-xs">
+                        {new Date(log.created_at).toLocaleString("es-CO", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })}
                       </td>
-                      <td className="p-2 font-medium">{log.user_id ? (usersMap[log.user_id] || log.user_id.slice(0, 8)) : "—"}</td>
-                      <td className="p-2">{log.entity}{log.entity_id ? <span className="block text-[10px] text-muted-foreground">{String(log.entity_id).slice(0, 8)}</span> : null}</td>
-                      <td className="p-2 text-center">
-                        <Badge variant={actionVariant(log.action)} className="text-xs">
-                          {log.action}
+                      <td className="p-3 font-medium">
+                        {log.user_id ? (usersMap[log.user_id] || "Usuario desconocido") : "—"}
+                        {log.user_id && <span className="block text-[10px] text-muted-foreground font-normal">{log.user_id.slice(0, 8)}</span>}
+                      </td>
+                      <td className="p-3">
+                        <span className="font-medium">{ENTITY_LABELS[log.entity] || log.entity}</span>
+                        {log.entity_id && <span className="block text-[10px] text-muted-foreground">ID: {String(log.entity_id).slice(0, 8)}</span>}
+                      </td>
+                      <td className="p-3 text-center">
+                        <Badge variant={actionVariant(log.action)} className="text-xs whitespace-nowrap">
+                          {ACTION_LABELS[log.action] || log.action}
                         </Badge>
                       </td>
-                      <td className="p-2 max-w-[280px]">
-                        <pre className="text-[10px] text-muted-foreground whitespace-pre-wrap break-words font-mono bg-muted/40 p-1.5 rounded max-h-24 overflow-auto">{formatValue(log.new_values)}</pre>
+                      <td className="p-3 min-w-[260px]">
+                        {formatAuditValue(log.new_values)}
                       </td>
                     </tr>
                   ))}
@@ -1787,11 +1962,11 @@ function AuditLogViewer() {
               </table>
             </div>
             <div className="flex items-center justify-between mt-4">
-              <span className="text-sm text-muted-foreground">{total} registros</span>
-              <div className="flex gap-2">
+              <span className="text-sm text-muted-foreground">{total} registro{total !== 1 ? "s" : ""} · Página {page} de {totalPages}</span>
+              <div className="flex items-center gap-2">
                 <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => fetch(page - 1)}>Anterior</Button>
-                <span className="text-sm text-muted-foreground self-center">Pág {page}</span>
-                <Button variant="outline" size="sm" disabled={page * 30 >= total} onClick={() => fetch(page + 1)}>Siguiente</Button>
+                <span className="text-sm font-medium px-2 min-w-[3rem] text-center">{page}</span>
+                <Button variant="outline" size="sm" disabled={page >= totalPages} onClick={() => fetch(page + 1)}>Siguiente</Button>
               </div>
             </div>
           </>

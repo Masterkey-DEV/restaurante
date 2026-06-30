@@ -1,5 +1,6 @@
 use axum::{extract::{State, Multipart}, Json};
 use serde_json::json;
+use std::io::Cursor;
 use std::path::PathBuf;
 
 use crate::auth::{AuthUser, require_role};
@@ -8,6 +9,8 @@ use crate::AppState;
 
 const ALLOWED_MIME: [&str; 3] = ["image/jpeg", "image/png", "image/webp"];
 const MAX_SIZE: usize = 5 * 1024 * 1024; // 5MB
+const TARGET_WIDTH: u32 = 600;
+const TARGET_HEIGHT: u32 = 450; // 4:3 aspect ratio
 
 pub async fn upload_product_image(
     State(_state): State<AppState>,
@@ -52,15 +55,15 @@ pub async fn upload_product_image(
             })));
         }
 
-        let ext = match content_type.as_str() {
-            "image/png" => "png",
-            "image/webp" => "webp",
-            _ => "jpg",
-        };
-        let filename = format!("{}.{}.{}", uuid::Uuid::new_v4(), chrono::Utc::now().timestamp_millis(), ext);
+        let processed = process_image(&data).map_err(|e| (
+            axum::http::StatusCode::BAD_REQUEST,
+            Json(ErrorResponse { error: format!("Error procesando imagen: {}", e) }),
+        ))?;
+
+        let filename = format!("{}.{}.jpg", uuid::Uuid::new_v4(), chrono::Utc::now().timestamp_millis());
         let file_path = base_path.join(&filename);
 
-        tokio::fs::write(&file_path, &data).await.map_err(|e| (
+        tokio::fs::write(&file_path, &processed).await.map_err(|e| (
             axum::http::StatusCode::INTERNAL_SERVER_ERROR,
             Json(ErrorResponse { error: format!("Error guardando archivo: {}", e) }),
         ))?;
@@ -75,4 +78,33 @@ pub async fn upload_product_image(
 
     let public_url = format!("/uploads/{}", filename);
     Ok(Json(json!({ "success": true, "filename": filename, "url": public_url })))
+}
+
+fn process_image(data: &[u8]) -> Result<Vec<u8>, String> {
+    let img = image::load_from_memory(data).map_err(|e| format!("No se pudo decodificar la imagen: {}", e))?;
+
+    let (orig_width, orig_height) = (img.width() as f64, img.height() as f64);
+
+    // Resize so the image fully covers the target dimensions (object-cover behavior).
+    let scale = f64::max(
+        TARGET_WIDTH as f64 / orig_width,
+        TARGET_HEIGHT as f64 / orig_height,
+    );
+
+    let resized_width = ((orig_width * scale).round() as u32).max(TARGET_WIDTH);
+    let resized_height = ((orig_height * scale).round() as u32).max(TARGET_HEIGHT);
+
+    let resized = img.resize(resized_width, resized_height, image::imageops::FilterType::Lanczos3);
+
+    // Crop from the center to exact target size.
+    let crop_x = (resized.width() - TARGET_WIDTH) / 2;
+    let crop_y = (resized.height() - TARGET_HEIGHT) / 2;
+    let cropped = resized.crop_imm(crop_x, crop_y, TARGET_WIDTH, TARGET_HEIGHT);
+
+    let rgb = cropped.to_rgb8();
+    let mut output = Cursor::new(Vec::new());
+    rgb.write_to(&mut output, image::ImageFormat::Jpeg)
+        .map_err(|e| format!("No se pudo codificar la imagen: {}", e))?;
+
+    Ok(output.into_inner())
 }
