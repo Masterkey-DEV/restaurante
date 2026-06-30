@@ -1333,6 +1333,7 @@ function ConfigPanel() {
 function ReportesPanel() {
   return (
     <div className="space-y-6">
+      <CreditNotesViewer />
       <CajaHistorico />
       <AuditLogViewer />
     </div>
@@ -1617,6 +1618,73 @@ function CajaHistorico() {
   )
 }
 
+function CreditNotesViewer() {
+  const [notes, setNotes] = useState<any[]>([])
+  const [loading, setLoading] = useState(true)
+  const [usersMap, setUsersMap] = useState<Record<string, string>>({})
+
+  const fetch = () => {
+    setLoading(true)
+    api.getCreditNotes()
+      .then((res) => setNotes(res.data))
+      .catch(() => {})
+      .finally(() => setLoading(false))
+  }
+
+  useEffect(() => {
+    fetch()
+    api.getUsers().then((users) => {
+      const map: Record<string, string> = {}
+      for (const u of users) map[u.id] = u.name
+      setUsersMap(map)
+    }).catch(() => {})
+  }, [])
+
+  return (
+    <Card>
+      <CardHeader className="flex flex-row items-center justify-between flex-wrap gap-2">
+        <CardTitle className="flex items-center gap-2">
+          <Receipt className="h-5 w-5" />
+          Notas de Crédito / Recibos Anulados
+        </CardTitle>
+        <Button variant="outline" size="sm" onClick={fetch}><Search className="h-3 w-3 mr-1" />Actualizar</Button>
+      </CardHeader>
+      <CardContent>
+        {loading ? (
+          <div className="flex justify-center py-6"><Loader2 className="h-5 w-5 animate-spin" /></div>
+        ) : notes.length === 0 ? (
+          <p className="text-center text-muted-foreground py-6">Sin notas de crédito registradas</p>
+        ) : (
+          <div className="bg-card rounded-lg border overflow-hidden">
+            <table className="w-full">
+              <thead><tr className="border-b">
+                <th className="text-left p-2 text-xs font-medium text-muted-foreground">Fecha/Hora</th>
+                <th className="text-left p-2 text-xs font-medium text-muted-foreground">Nota de Crédito</th>
+                <th className="text-left p-2 text-xs font-medium text-muted-foreground">Factura Anulada</th>
+                <th className="text-left p-2 text-xs font-medium text-muted-foreground">Motivo</th>
+                <th className="text-left p-2 text-xs font-medium text-muted-foreground">Monto</th>
+                <th className="text-left p-2 text-xs font-medium text-muted-foreground">Usuario</th>
+              </tr></thead>
+              <tbody>
+                {notes.map((note) => (
+                  <tr key={note.id} className="border-b last:border-0 text-xs align-top">
+                    <td className="p-2 text-muted-foreground whitespace-nowrap">{new Date(note.created_at).toLocaleString("es-CO")}</td>
+                    <td className="p-2 font-medium">{note.credit_note_number}</td>
+                    <td className="p-2">{note.invoice_number || note.invoice_id.slice(0, 8)}</td>
+                    <td className="p-2">{note.reason || "—"}</td>
+                    <td className="p-2 text-red-600 font-medium">{formatCurrency(Number(note.total))}</td>
+                    <td className="p-2">{note.user_id ? (usersMap[note.user_id] || note.user_id.slice(0, 8)) : "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
 function AuditLogViewer() {
   const [logs, setLogs] = useState<any[]>([])
   const [usersMap, setUsersMap] = useState<Record<string, string>>({})
@@ -1662,6 +1730,7 @@ function AuditLogViewer() {
     if (action === "crear" || action === "abrir") return "default"
     if (action === "editar" || action === "movimiento" || action === "cambiar_estado") return "secondary"
     if (action === "pago") return "outline"
+    if (action === "anular") return "destructive"
     return "destructive"
   }
 

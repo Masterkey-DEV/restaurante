@@ -322,7 +322,7 @@ pub async fn auto_close(
     Ok(Json(json!({ "closed": closed, "message": format!("{} caja(s) cerrada(s) automáticamente", closed.len()) })))
 }
 
-fn recalc_single(db: &rusqlite::Connection, reg_id: &str) {
+pub fn recalc_single(db: &rusqlite::Connection, reg_id: &str) {
     let reg = db.query_row(
         "SELECT initial_amount, opened_at FROM cash_registers WHERE id = ?1",
         [reg_id], |r| Ok((r.get::<_, f64>(0)?, r.get::<_, String>(1)?)),

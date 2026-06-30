@@ -89,8 +89,9 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/cash-register", get(cash_register::get_all_registers))
 
         // Invoices
-        .route("/api/invoices/credit-note", post(general::create_credit_note))
-        .route("/api/invoices/resend-email/:id", post(general::resend_invoice_email))
+    .route("/api/invoices/credit-note", post(general::create_credit_note))
+    .route("/api/invoices/credit-notes", get(general::get_credit_notes))
+    .route("/api/invoices/resend-email/:id", post(general::resend_invoice_email))
         .route("/api/invoices/:id", get(general::get_invoice_by_id))
         .route("/api/invoices", get(general::get_invoices).post(general::create_invoice))
 

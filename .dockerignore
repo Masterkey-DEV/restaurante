@@ -12,3 +12,7 @@ src-tauri/target
 *.log
 npm-debug.log*
 docker-compose.override.yml
+local-server/target
+src-tauri/target
+uploads
+restopro.db

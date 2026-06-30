@@ -384,6 +384,7 @@ export const apiOffline = {
   getInvoice: (id: string) => apiFetch<Invoice>(`/invoices/${id}`),
   createInvoice: (data: Partial<Invoice>) => apiFetch<Invoice>('/invoices', { method: 'POST', body: JSON.stringify(data) }),
   createCreditNote: (data: any) => apiFetch<any>('/invoices/credit-note', { method: 'POST', body: JSON.stringify(data) }),
+  getCreditNotes: () => apiFetch<{ data: any[] }>('/invoices/credit-notes'),
   resendInvoiceEmail: (id: string) => apiFetch<{ message: string }>(`/invoices/resend-email/${id}`, { method: 'POST' }),
 
   // ── Inventory ───────────────────────────────────────

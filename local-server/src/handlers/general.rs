@@ -9,8 +9,9 @@ use crate::auth::{AuthUser, require_role};
 use crate::models::*;
 use crate::db::Database;
 use crate::AppState;
-use crate::ws::broadcast_event;
+use crate::ws::{broadcast_event, broadcast_register};
 use crate::handlers::audit::log_audit;
+use crate::handlers::cash_register::recalc_single;
 
 static START_TIME: OnceLock<Instant> = OnceLock::new();
 
@@ -686,17 +687,102 @@ pub async fn create_credit_note(
     let now = Database::now();
     let note_num = format!("NC-{}", chrono::Utc::now().timestamp_millis());
 
+    // Require an open cash register so the expense can be reflected.
+    let reg_id: String = db.query_row(
+        "SELECT id FROM cash_registers WHERE status = 'abierta' ORDER BY opened_at DESC LIMIT 1",
+        [],
+        |r| r.get(0),
+    ).unwrap_or_default();
+    if reg_id.is_empty() {
+        return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: "No hay caja abierta para registrar el egreso de la anulación".into() })));
+    }
+
+    // Fetch invoice number for audit/description.
+    let invoice_number: String = db.query_row(
+        "SELECT invoice_number FROM invoices WHERE id = ?1",
+        [&req.invoice_id],
+        |r| r.get(0),
+    ).unwrap_or_else(|_| req.invoice_id.clone());
+
     db.execute(
         "INSERT INTO credit_notes (id, invoice_id, credit_note_number, reason, total, user_id, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
         rusqlite::params![id, req.invoice_id, note_num, req.reason, req.total, user.user_id, now],
     ).map_err(|e| err(&e))?;
 
-    db.execute("UPDATE invoices SET status = 'anulada' WHERE id = ?1", [&req.invoice_id]).ok();
+    db.execute("UPDATE invoices SET status = 'anulada' WHERE id = ?1", [&req.invoice_id]).map_err(|e| err(&e))?;
+
+    // Reflect the void as an expense in the cash register.
+    let movement_id = Database::generate_id();
+    let description = format!(
+        "Anulación {} ({}): {}",
+        note_num,
+        invoice_number,
+        req.reason.as_deref().unwrap_or("sin motivo")
+    );
+    db.execute(
+        "INSERT INTO cash_register_movements (id, cash_register_id, user_id, type, amount, description, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        rusqlite::params![movement_id, reg_id, user.user_id, "egreso_manual", req.total, description, now],
+    ).map_err(|e| err(&e))?;
+
+    recalc_single(&db, &reg_id);
+
+    // Audit log for administrators.
+    let old_values = json!({ "status": "emitida", "invoice_number": invoice_number });
+    let new_values = json!({
+        "status": "anulada",
+        "credit_note_id": id,
+        "credit_note_number": note_num,
+        "reason": req.reason,
+        "total": req.total,
+        "cash_register_id": reg_id,
+        "cash_movement_id": movement_id
+    });
+    log_audit(
+        &db,
+        Some(&user.user_id),
+        "anular",
+        "factura",
+        Some(&req.invoice_id),
+        Some(&old_values.to_string()),
+        Some(&new_values.to_string()),
+    );
+
+    broadcast_register(&state, &reg_id);
+    broadcast_event(&state, "data_changed", "");
 
     let cn = db.query_row("SELECT id, invoice_id, credit_note_number, reason, total, user_id, created_at FROM credit_notes WHERE id = ?1", [&id], |row| Ok(CreditNote {
         id: row.get(0)?, invoice_id: row.get(1)?, credit_note_number: row.get(2)?, reason: row.get(3)?, total: row.get(4)?, user_id: row.get(5)?, created_at: row.get(6)?,
     })).map_err(|e| err(&e))?;
     Ok(Json(json!(cn)))
+}
+
+pub async fn get_credit_notes(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    require_role(&user, &["gerente", "cajero"])?;
+    let db = state.db.conn.lock().unwrap();
+    let mut stmt = db.prepare(
+        "SELECT cn.id, cn.invoice_id, cn.credit_note_number, cn.reason, cn.total, cn.user_id, cn.created_at, u.name as user_name, i.invoice_number \
+         FROM credit_notes cn \
+         LEFT JOIN users u ON u.id = cn.user_id \
+         LEFT JOIN invoices i ON i.id = cn.invoice_id \
+         ORDER BY cn.created_at DESC LIMIT 100"
+    ).map_err(|e| err(&e))?;
+    let notes: Vec<serde_json::Value> = stmt.query_map([], |row| {
+        Ok(json!({
+            "id": row.get::<_, String>(0)?,
+            "invoice_id": row.get::<_, String>(1)?,
+            "credit_note_number": row.get::<_, String>(2)?,
+            "reason": row.get::<_, Option<String>>(3)?,
+            "total": row.get::<_, f64>(4)?,
+            "user_id": row.get::<_, String>(5)?,
+            "created_at": row.get::<_, String>(6)?,
+            "user_name": row.get::<_, Option<String>>(7)?,
+            "invoice_number": row.get::<_, Option<String>>(8)?
+        }))
+    }).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
+    Ok(Json(json!({ "data": notes })))
 }
 
 pub async fn resend_invoice_email(
