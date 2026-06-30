@@ -24,4 +24,5 @@ chrono = { version = "0.4", features = ["serde"] }
 bcrypt = "0.15"
 jsonwebtoken = "9"
 async-trait = "0.1"
+image = "0.25"
 
