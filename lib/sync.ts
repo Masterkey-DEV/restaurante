@@ -4,7 +4,7 @@ import { getDB, type SyncQueueItem } from './db'
 import { apiOffline } from './api-offline'
 import { getNetworkState, setPendingSyncCount } from './network'
 
-const MAX_RETRIES = 3
+export const MAX_RETRIES = 3
 const RETRY_DELAYS = [1000, 3000, 8000]
 
 type SyncStatus = 'idle' | 'syncing' | 'error'
@@ -112,6 +112,21 @@ export async function getSyncQueueSummary(): Promise<SyncQueueSummary> {
     if (item.lastError || item.retries > 0) withErrors++
   }
   return { total: items.length, byEntity, withErrors }
+}
+
+export async function getFailedSyncItems(): Promise<SyncQueueItem[]> {
+  const db = getDB()
+  return db.syncQueue.filter((i) => i.retries >= MAX_RETRIES || !!i.lastError).toArray()
+}
+
+export async function clearFailedSyncItems(): Promise<number> {
+  const db = getDB()
+  const items = await getFailedSyncItems()
+  for (const item of items) {
+    await db.syncQueue.delete(item.id!)
+  }
+  await updatePendingCount()
+  return items.length
 }
 
 export async function processSyncQueue(): Promise<{ success: number; failed: number }> {
