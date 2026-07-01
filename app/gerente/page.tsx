@@ -656,16 +656,29 @@ function ProductosPanel() {
 // ============================================================
 function InventarioPanel() {
   const [items, setItems] = useState<any[]>([])
+  const [products, setProducts] = useState<Product[]>([])
+  const [suppliers, setSuppliers] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState("")
   const [open, setOpen] = useState(false)
+  const [createOpen, setCreateOpen] = useState(false)
   const [editing, setEditing] = useState<any>(null)
   const [saving, setSaving] = useState(false)
   const [form, setForm] = useState({ stock_current: "", stock_minimum: "", cost: "", unit_of_measure: "" })
+  const [createForm, setCreateForm] = useState({ product_id: "", stock_current: "0", stock_minimum: "0", cost: "0", unit_of_measure: "unidad", supplier_id: "" })
 
-  useEffect(() => {
-    api.getInventory().then(setItems).catch(() => {}).finally(() => setLoading(false))
-  }, [])
+  const loadData = async () => {
+    setLoading(true)
+    try {
+      const [inv, prods, sups] = await Promise.all([api.getInventory(), api.getProducts(), api.getSuppliers()])
+      setItems(inv)
+      setProducts(prods.data || [])
+      setSuppliers(sups || [])
+    } catch (_) {}
+    finally { setLoading(false) }
+  }
+
+  useEffect(() => { loadData() }, [])
 
   const openEdit = (item: any) => {
     setEditing(item)
@@ -690,6 +703,38 @@ function InventarioPanel() {
     finally { setSaving(false) }
   }
 
+  const openCreate = () => {
+    const available = products.filter((p) => !items.some((i) => i.product_id === p.id))
+    setCreateForm({
+      product_id: available[0]?.id || "",
+      stock_current: "0",
+      stock_minimum: "0",
+      cost: "0",
+      unit_of_measure: "unidad",
+      supplier_id: "",
+    })
+    setCreateOpen(true)
+  }
+
+  const handleCreate = async () => {
+    if (!createForm.product_id) return
+    setSaving(true)
+    try {
+      const created = await api.createInventory({
+        product_id: createForm.product_id,
+        stock_current: Number(createForm.stock_current),
+        stock_minimum: Number(createForm.stock_minimum),
+        cost: Number(createForm.cost),
+        unit_of_measure: createForm.unit_of_measure || "unidad",
+        supplier_id: createForm.supplier_id || undefined,
+      })
+      setItems((prev) => [...prev, created])
+      setCreateOpen(false)
+      toast.success("Producto agregado al inventario")
+    } catch (e: any) { toast.error(e.message || "Error") }
+    finally { setSaving(false) }
+  }
+
   const filtered = items.filter((i) =>
     (i.products?.name || "").toLowerCase().includes(search.toLowerCase())
   )
@@ -700,7 +745,10 @@ function InventarioPanel() {
     <div>
       <div className="flex items-center justify-between mb-4">
         <Input placeholder="Buscar en inventario..." value={search} onChange={(e) => setSearch(e.target.value)} className="max-w-xs" />
-        <span className="text-sm text-muted-foreground">{items.length} insumos</span>
+        <div className="flex items-center gap-3">
+          <span className="text-sm text-muted-foreground">{items.length} insumos</span>
+          <Button size="sm" onClick={openCreate}><Plus className="h-4 w-4 mr-1" />Agregar a inventario</Button>
+        </div>
       </div>
       <div className="bg-card rounded-lg border overflow-hidden">
         <table className="w-full">
@@ -760,6 +808,60 @@ function InventarioPanel() {
             <DialogClose asChild><Button variant="outline">Cancelar</Button></DialogClose>
             <Button onClick={handleSave} disabled={saving}>
               {saving ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Guardando...</> : "Guardar cambios"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Agregar producto a inventario</DialogTitle>
+            <DialogDescription>Selecciona un producto que aún no tenga control de stock.</DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-3 mt-2">
+            <Label className="space-y-1 text-sm"><span>Producto</span>
+              <Select value={createForm.product_id} onValueChange={(v) => setCreateForm((f) => ({ ...f, product_id: v }))}>
+                <SelectTrigger>
+                  <SelectValue placeholder="Seleccionar producto" />
+                </SelectTrigger>
+                <SelectContent>
+                  {products.filter((p) => !items.some((i) => i.product_id === p.id)).map((p) => (
+                    <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Label>
+            <Label className="space-y-1 text-sm"><span>Stock actual</span>
+              <Input type="number" value={createForm.stock_current} onChange={(e) => setCreateForm((f) => ({ ...f, stock_current: e.target.value }))} />
+            </Label>
+            <Label className="space-y-1 text-sm"><span>Stock mínimo</span>
+              <Input type="number" value={createForm.stock_minimum} onChange={(e) => setCreateForm((f) => ({ ...f, stock_minimum: e.target.value }))} />
+            </Label>
+            <Label className="space-y-1 text-sm"><span>Costo</span>
+              <Input type="number" value={createForm.cost} onChange={(e) => setCreateForm((f) => ({ ...f, cost: e.target.value }))} />
+            </Label>
+            <Label className="space-y-1 text-sm"><span>Unidad de medida</span>
+              <Input value={createForm.unit_of_measure} onChange={(e) => setCreateForm((f) => ({ ...f, unit_of_measure: e.target.value }))} />
+            </Label>
+            <Label className="space-y-1 text-sm"><span>Proveedor (opcional)</span>
+              <Select value={createForm.supplier_id} onValueChange={(v) => setCreateForm((f) => ({ ...f, supplier_id: v }))}>
+                <SelectTrigger>
+                  <SelectValue placeholder="Seleccionar proveedor" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="">Ninguno</SelectItem>
+                  {suppliers.map((s) => (
+                    <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Label>
+          </div>
+          <DialogFooter>
+            <DialogClose asChild><Button variant="outline">Cancelar</Button></DialogClose>
+            <Button onClick={handleCreate} disabled={saving || !createForm.product_id}>
+              {saving ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Guardando...</> : "Agregar"}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -25,7 +25,7 @@ export function getActiveApiUrl(): string {
   return getActiveApiUrlFromNetwork()
 }
 
-async function apiFetch<T = unknown>(
+export async function apiFetch<T = unknown>(
   path: string,
   options: RequestInit = {}
 ): Promise<T> {
@@ -402,6 +402,7 @@ export const apiOffline = {
     }
     return await getDB().inventory.filter(i => i.stock_current <= i.stock_minimum).toArray()
   },
+  createInventory: (data: Partial<InventoryItem>) => apiFetch<InventoryItem>('/inventory', { method: 'POST', body: JSON.stringify(data) }),
   updateInventory: (id: string, data: Partial<InventoryItem>) => apiFetch<InventoryItem>(`/inventory/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   createMovement: (data: any) => apiFetch<any>('/inventory/movement', { method: 'POST', body: JSON.stringify(data) }),
   getMovements: (page = 1) => apiFetch<ApiListResponse<any>>(`/inventory/movements?page=${page}`),
