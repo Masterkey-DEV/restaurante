@@ -3,6 +3,8 @@
 import { createContext, useContext, useEffect, useState, useCallback } from 'react'
 import { apiOffline } from '@/lib/api-offline'
 import { getDB } from '@/lib/db'
+import { getNetworkState } from '@/lib/network'
+import { processSyncQueue } from '@/lib/sync'
 
 interface User {
   id: string
@@ -53,6 +55,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setLoading(false)
     }
   }, [])
+
+  // Al iniciar sesión o restaurar sesión, intentar vaciar la cola offline si estamos conectados.
+  useEffect(() => {
+    if (!loading && user && getNetworkState().mode === 'local') {
+      processSyncQueue().catch(() => {})
+    }
+  }, [loading, user])
 
   const login = useCallback(async (email: string, password: string) => {
     const res = await apiOffline.login(email, password)

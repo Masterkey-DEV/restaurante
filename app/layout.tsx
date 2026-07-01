@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from 'next'
 import { AuthProvider } from '@/components/auth-provider'
 import { Navbar } from '@/components/navbar'
 import { Toaster } from '@/components/ui/sonner'
-import { OfflineBanner } from '@/components/offline-banner'
+import { ConnectionNotifier } from '@/components/connection-notifier'
 import { ErrorBoundary } from '@/components/error-boundary'
 import { ServiceWorkerRegister } from '@/components/service-worker-register'
 import { ThemeProvider } from '@/components/theme-provider'
@@ -36,7 +36,7 @@ export default function RootLayout({
       <body className="font-sans antialiased min-h-screen">
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
           <AuthProvider>
-            <OfflineBanner />
+            <ConnectionNotifier />
             <ErrorBoundary>
               <Navbar />
               <main className="pt-2">{children}</main>
