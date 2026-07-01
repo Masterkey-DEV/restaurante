@@ -346,9 +346,8 @@ pub fn print_invoice(app: &AppHandle, payload: PrintPayload) -> Result<PrintResu
     let printer = read_default(app)?.ok_or("No hay impresora configurada. Seleccioná una primero.")?;
     eprintln!("[print] Impresora por defecto: {printer}");
     eprintln!("[print] Payload recibido: {:?}", payload);
-    let logo = load_resource_image(app, "logo.png");
     let whatsapp = load_resource_image(app, "whatsapp-icon.png");
-    let data = build_escpos(&payload, logo.as_ref(), whatsapp.as_ref());
+    let data = build_escpos(&payload, whatsapp.as_ref());
     eprintln!("[print] Bytes ESC/POS generados: {}", data.len());
     print_raw(&printer, &data)
 }
@@ -575,7 +574,7 @@ fn payment_label(t: &str) -> String {
     }
 }
 
-fn build_escpos(payload: &PrintPayload, logo: Option<&DynamicImage>, whatsapp: Option<&DynamicImage>) -> Vec<u8> {
+fn build_escpos(payload: &PrintPayload, whatsapp: Option<&DynamicImage>) -> Vec<u8> {
     let width = payload.width_chars.unwrap_or(48) as usize;
     let mut buf = Vec::new();
 
@@ -585,12 +584,6 @@ fn build_escpos(payload: &PrintPayload, logo: Option<&DynamicImage>, whatsapp: O
 
     cmd(&mut buf, INIT);
     cmd(&mut buf, CP1252);
-
-    // Logo al inicio (opcional)
-    if let Some(img) = logo {
-        append_image(&mut buf, img, 384);
-        cmd(&mut buf, &[0x1B, 0x64, 2]); // feed 2 lines
-    }
 
     // Header
     cmd(&mut buf, ALIGN_CENTER);
@@ -708,7 +701,7 @@ fn build_escpos(payload: &PrintPayload, logo: Option<&DynamicImage>, whatsapp: O
         append_image(&mut buf, img, 48);
     }
     cmd(&mut buf, BOLD_ON);
-    line(&mut buf, "WhatsApp 320 7850354");
+    line(&mut buf, "320 7850354");
     cmd(&mut buf, BOLD_OFF);
 
     // feed extra lines before cut to avoid cutting text

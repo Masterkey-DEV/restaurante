@@ -229,7 +229,7 @@ function buildTicketHTML(data: TicketData, paperSize: PaperSize = "80mm"): strin
     height: 0;
     padding-bottom: 70%;
     background: url('/logo-watermark.png') center/contain no-repeat;
-    opacity: 0.10;
+    opacity: 0.05;
     filter: grayscale(100%);
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
@@ -312,7 +312,7 @@ ${qrHTML}
   \u00a1Gracias por su compra!
 </div>
 <div class="whatsapp">
-  ${WHATSAPP_ICON_SVG} WhatsApp 320 7850354
+  ${WHATSAPP_ICON_SVG} 320 7850354
 </div>
 
 </body>
