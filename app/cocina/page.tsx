@@ -22,6 +22,25 @@ import {
   buildKitchenPrintPayload,
 } from "@/lib/tauri-print"
 
+function ElapsedTimer({ createdAt }: { createdAt: string }) {
+  const start = new Date(createdAt).getTime() || Date.now()
+  const [elapsed, setElapsed] = useState(() => Date.now() - start)
+
+  useEffect(() => {
+    const timer = setInterval(() => setElapsed(Date.now() - start), 1000)
+    return () => clearInterval(timer)
+  }, [start])
+
+  const totalSeconds = Math.max(0, Math.floor(elapsed / 1000))
+  const h = Math.floor(totalSeconds / 3600)
+  const m = Math.floor((totalSeconds % 3600) / 60)
+  const s = totalSeconds % 60
+  const color = totalSeconds < 300 ? "text-green-600" : totalSeconds < 600 ? "text-amber-500" : "text-red-600"
+  const text = h > 0 ? `${h} h ${m} min ${s} s` : `${m} min ${s} s`
+
+  return <span className={cn("font-mono text-sm font-semibold", color)}>{text}</span>
+}
+
 export default function CocinaPage() {
   const { orders, loading, error, acceptOrder, markReady, updateItemStatus, refetch } = useKitchen()
   const [selectedTab, setSelectedTab] = useState<OrderStatus | "all">("all")
@@ -275,14 +294,17 @@ export default function CocinaPage() {
                       <span>{order.waiter}</span>
                     </div>
                   </div>
-                  <button
-                    onClick={() => doPrintOrder(order)}
-                    className="flex items-center gap-1 px-3 py-1.5 bg-primary/10 text-primary rounded-lg text-xs font-semibold hover:bg-primary/20 transition-colors"
-                    title="Imprimir comanda"
-                  >
-                    <Printer className="h-3.5 w-3.5" />
-                    Imprimir
-                  </button>
+                  <div className="flex flex-col items-end gap-1">
+                    <ElapsedTimer createdAt={order.createdAt} />
+                    <button
+                      onClick={() => doPrintOrder(order)}
+                      className="flex items-center gap-1 px-3 py-1.5 bg-primary/10 text-primary rounded-lg text-xs font-semibold hover:bg-primary/20 transition-colors"
+                      title="Imprimir comanda"
+                    >
+                      <Printer className="h-3.5 w-3.5" />
+                      Imprimir
+                    </button>
+                  </div>
                 </div>
                 {order.notes && (
                   <div className="mt-2 px-3 py-2 bg-muted/50 rounded-lg text-xs text-muted-foreground border border-border/50">
