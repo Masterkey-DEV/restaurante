@@ -23,11 +23,11 @@ import {
 } from "@/lib/tauri-print"
 
 export default function CocinaPage() {
-  const { orders, loading, error, acceptOrder, markReady, updateItemStatus, refetch } = useKitchen()
+  const [realtimeStatus, setRealtimeStatus] = useState<"connected" | "disconnected" | "connecting">("disconnected")
+  const { orders, loading, error, acceptOrder, markReady, updateItemStatus, refetch } = useKitchen({ poll: realtimeStatus !== 'connected' })
   const [selectedTab, setSelectedTab] = useState<OrderStatus | "all">("all")
   const [actionLoading, setActionLoading] = useState<string | null>(null)
   const [itemLoading, setItemLoading] = useState<string | null>(null)
-  const [realtimeStatus, setRealtimeStatus] = useState<"connected" | "disconnected" | "connecting">("disconnected")
   const [config, setConfig] = useState<{ business_name: string; nit: string; address: string; phone: string } | null>(null)
   const [kitchenModalOpen, setKitchenModalOpen] = useState(false)
   const [pendingPrintOrder, setPendingPrintOrder] = useState<KitchenOrder | null>(null)

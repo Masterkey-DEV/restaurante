@@ -22,6 +22,8 @@ interface AuthContextType {
   logout: () => void
 }
 
+const AUTH_USER_KEY = 'restopro_user'
+
 const AuthContext = createContext<AuthContextType>({
   user: null,
   loading: true,
@@ -59,9 +61,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const token = localStorage.getItem('accessToken')
+    // Optimistic: show cached user immediately to avoid navbar layout shift
+    const cachedUser = localStorage.getItem(AUTH_USER_KEY)
+    if (cachedUser) {
+      try { setUser(JSON.parse(cachedUser)) } catch {}
+    }
+
     if (token) {
       apiOffline.me()
-        .then(setUser)
+        .then((u) => {
+          setUser(u)
+          localStorage.setItem(AUTH_USER_KEY, JSON.stringify(u))
+        })
         .catch(async () => {
           try {
             const db = getDB()
@@ -69,15 +80,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             if (cached) {
               setUser(cached.user as any)
               localStorage.setItem('accessToken', cached.token)
+              localStorage.setItem(AUTH_USER_KEY, JSON.stringify(cached.user))
             } else {
               localStorage.removeItem('accessToken')
+              localStorage.removeItem(AUTH_USER_KEY)
+              setUser(null)
             }
           } catch {
             localStorage.removeItem('accessToken')
+            localStorage.removeItem(AUTH_USER_KEY)
+            setUser(null)
           }
         })
         .finally(() => setLoading(false))
     } else {
+      localStorage.removeItem(AUTH_USER_KEY)
+      setUser(null)
       setLoading(false)
     }
   }, [])
@@ -92,6 +110,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const login = useCallback(async (email: string, password: string) => {
     const res = await apiOffline.login(email, password)
     localStorage.setItem('accessToken', res.accessToken)
+    localStorage.setItem(AUTH_USER_KEY, JSON.stringify(res.user))
     setUser(res.user)
     // Tras iniciar sesión, intentar sincronizar y mostrar diálogo si quedan fallidos.
     setTimeout(() => runLoginSync(), 0)
@@ -100,6 +119,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const logout = useCallback(() => {
     localStorage.removeItem('accessToken')
+    localStorage.removeItem(AUTH_USER_KEY)
     setUser(null)
     setSyncDialogOpen(false)
     setFailedItems([])

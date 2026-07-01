@@ -33,15 +33,15 @@ function formatElapsed(createdAt: string): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
 }
 
-export function useKitchen() {
+export function useKitchen(opts?: { poll?: boolean }) {
   const [orders, setOrders] = useState<KitchenOrder[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const mounted = useRef(true)
 
-  const fetch = useCallback(async (opts?: { silent?: boolean }) => {
+  const fetch = useCallback(async (fetchOpts?: { silent?: boolean }) => {
     try {
-      if (!opts?.silent) setLoading(true)
+      if (!fetchOpts?.silent) setLoading(true)
       setError(null)
       const [queue, readyOrders] = await Promise.all([
         api.getKitchenQueue() as Promise<KitchenOrder[]>,
@@ -64,12 +64,13 @@ export function useKitchen() {
   useEffect(() => {
     mounted.current = true
     fetch()
-    const interval = setInterval(() => fetch({ silent: true }), 10000)
+    const shouldPoll = opts?.poll !== false
+    const interval = shouldPoll ? setInterval(() => fetch({ silent: true }), 10000) : null
     return () => {
       mounted.current = false
-      clearInterval(interval)
+      if (interval) clearInterval(interval)
     }
-  }, [fetch])
+  }, [fetch, opts?.poll])
 
   const acceptOrder = useCallback(async (id: string) => {
     await api.acceptOrder(id)
@@ -94,8 +95,6 @@ export function useKitchen() {
             ? { ...item, status, completed: status === 'listo' || status === 'entregado' || status === 'cancelado' }
             : item
         )
-        // If all items are completed and order is in preparation, keep it in preparation
-        // (user will click Mark Ready). Otherwise just update items.
         return { ...order, items }
       })
     )

@@ -26,6 +26,13 @@ export function ThemeToggle() {
     setMounted(true)
   }, [])
 
+  const current = MODES.includes(theme as any) ? (theme as typeof MODES[number]) : "system"
+  const nextIndex = (MODES.indexOf(current) + 1) % MODES.length
+  const next = MODES[nextIndex]
+  const displayMode = (resolvedTheme as keyof typeof ICONS) || "system"
+  const Icon = ICONS[displayMode]
+  const label = LABELS[displayMode]
+
   if (!mounted) {
     return (
       <button
@@ -37,12 +44,6 @@ export function ThemeToggle() {
       </button>
     )
   }
-
-  const current = MODES.includes(theme as any) ? (theme as typeof MODES[number]) : "system"
-  const nextIndex = (MODES.indexOf(current) + 1) % MODES.length
-  const next = MODES[nextIndex]
-  const Icon = ICONS[current]
-  const label = LABELS[current]
 
   return (
     <button
