@@ -84,6 +84,7 @@ dependencies = [
  "axum",
  "chrono",
  "encoding_rs",
+ "image",
  "restopro-local-server",
  "serde",
  "serde_json",

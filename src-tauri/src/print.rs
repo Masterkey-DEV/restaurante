@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
+use image::{DynamicImage, GrayImage, Luma};
 
 fn default_payment_type() -> String { "Efectivo".into() }
 
@@ -345,7 +346,9 @@ pub fn print_invoice(app: &AppHandle, payload: PrintPayload) -> Result<PrintResu
     let printer = read_default(app)?.ok_or("No hay impresora configurada. Seleccioná una primero.")?;
     eprintln!("[print] Impresora por defecto: {printer}");
     eprintln!("[print] Payload recibido: {:?}", payload);
-    let data = build_escpos(&payload);
+    let logo = load_resource_image(app, "logo.png");
+    let whatsapp = load_resource_image(app, "whatsapp-icon.png");
+    let data = build_escpos(&payload, logo.as_ref(), whatsapp.as_ref());
     eprintln!("[print] Bytes ESC/POS generados: {}", data.len());
     print_raw(&printer, &data)
 }
@@ -403,6 +406,78 @@ const BOLD_ON: &[u8] = &[0x1B, 0x45, 1];
 const BOLD_OFF: &[u8] = &[0x1B, 0x45, 0];
 const CUT: &[u8] = &[0x1D, 0x56, 0x01]; // partial cut
 const LF: u8 = 0x0A;
+
+fn load_resource_image(app: &AppHandle, name: &str) -> Option<DynamicImage> {
+    let candidates: Vec<PathBuf> = vec![
+        app.path().resource_dir().ok().map(|d| d.join(name)),
+        app.path().resource_dir().ok().map(|d| d.join("resources").join(name)),
+        std::env::current_exe().ok().and_then(|exe| exe.parent().map(|p| p.join("resources").join(name))),
+        std::env::current_exe().ok().and_then(|exe| exe.parent().map(|p| p.join(name))),
+        Some(PathBuf::from("src-tauri").join("resources").join(name)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+
+    for path in &candidates {
+        if path.exists() {
+            match image::open(path) {
+                Ok(img) => {
+                    eprintln!("[print] Imagen cargada: {:?} ({}x{})", path, img.width(), img.height());
+                    return Some(img);
+                }
+                Err(e) => eprintln!("[print] Error cargando {:?}: {}", path, e),
+            }
+        }
+    }
+    eprintln!("[print] No se encontró recurso: {}", name);
+    None
+}
+
+fn append_image(buf: &mut Vec<u8>, img: &DynamicImage, max_width: u32) {
+    // Convertir a escala de grises con canal alfa para respetar transparencias.
+    let rgba = img.to_rgba8();
+    let (orig_w, orig_h) = rgba.dimensions();
+    let new_w = max_width.min(orig_w);
+    let new_h = ((orig_h as f32) * (new_w as f32 / orig_w as f32)).round() as u32;
+    let resized = image::imageops::resize(&rgba, new_w, new_h, image::imageops::FilterType::Lanczos3);
+
+    let mut gray = GrayImage::new(new_w, new_h);
+    for (x, y, p) in resized.enumerate_pixels() {
+        let alpha = p[3];
+        if alpha < 128 {
+            gray.put_pixel(x, y, Luma([255]));
+        } else {
+            let luma = (0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32) as u8;
+            // Valores claros (fondos) quedan blancos; el dibujo queda negro.
+            gray.put_pixel(x, y, if luma < 180 { Luma([0]) } else { Luma([255]) });
+        }
+    }
+
+    let bytes_per_row = ((new_w + 7) / 8) as usize;
+    cmd(buf, ALIGN_CENTER);
+    cmd(buf, &[0x1D, 0x76, 0x30, 0x00]); // GS v 0 modo normal
+    cmd(buf, &[
+        (bytes_per_row & 0xFF) as u8,
+        ((bytes_per_row >> 8) & 0xFF) as u8,
+        (new_h & 0xFF) as u8,
+        ((new_h >> 8) & 0xFF) as u8,
+    ]);
+
+    for y in 0..new_h {
+        for x_byte in 0..bytes_per_row {
+            let mut byte = 0u8;
+            for bit in 0..8 {
+                let x = x_byte * 8 + bit;
+                if x < new_w as usize && gray.get_pixel(x as u32, y)[0] < 128 {
+                    byte |= 0x80 >> bit;
+                }
+            }
+            buf.push(byte);
+        }
+    }
+    cmd(buf, ALIGN_LEFT);
+}
 
 fn push_text(buf: &mut Vec<u8>, text: &str) {
     let (encoded, _, _) = encoding_rs::WINDOWS_1252.encode(text);
@@ -500,7 +575,7 @@ fn payment_label(t: &str) -> String {
     }
 }
 
-fn build_escpos(payload: &PrintPayload) -> Vec<u8> {
+fn build_escpos(payload: &PrintPayload, logo: Option<&DynamicImage>, whatsapp: Option<&DynamicImage>) -> Vec<u8> {
     let width = payload.width_chars.unwrap_or(48) as usize;
     let mut buf = Vec::new();
 
@@ -510,6 +585,12 @@ fn build_escpos(payload: &PrintPayload) -> Vec<u8> {
 
     cmd(&mut buf, INIT);
     cmd(&mut buf, CP1252);
+
+    // Logo al inicio (opcional)
+    if let Some(img) = logo {
+        append_image(&mut buf, img, 384);
+        cmd(&mut buf, &[0x1B, 0x64, 2]); // feed 2 lines
+    }
 
     // Header
     cmd(&mut buf, ALIGN_CENTER);
@@ -621,8 +702,17 @@ fn build_escpos(payload: &PrintPayload) -> Vec<u8> {
     line(&mut buf, &"=".repeat(width));
     cmd(&mut buf, ALIGN_CENTER);
     line(&mut buf, "Gracias por su compra");
+
+    // WhatsApp: icono + numero, luego corte
+    if let Some(img) = whatsapp {
+        append_image(&mut buf, img, 48);
+    }
+    cmd(&mut buf, BOLD_ON);
+    line(&mut buf, "WhatsApp 320 7850354");
+    cmd(&mut buf, BOLD_OFF);
+
     // feed extra lines before cut to avoid cutting text
-    cmd(&mut buf, &[0x1B, 0x64, 3]); // ESC d n -> feed n lines
+    cmd(&mut buf, &[0x1B, 0x64, 4]); // ESC d n -> feed n lines
     cmd(&mut buf, CUT);
 
     buf

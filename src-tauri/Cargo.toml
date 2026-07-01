@@ -24,6 +24,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 axum = "0.7"
 encoding_rs = "0.8"
 chrono = "0.4"
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = ["Win32_Graphics_Printing", "Win32_Foundation", "Win32_Security", "Win32_System_Memory", "Win32_Graphics_Gdi"] }
