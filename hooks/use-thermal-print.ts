@@ -77,6 +77,7 @@ export function useThermalPrint() {
         address: configRes.address,
         phone: configRes.phone,
         invoice_prefix: configRes.invoice_prefix,
+        logo_path: configRes.logo_path,
       } : undefined
 
       const orderData = order?.tables?.table_number

@@ -194,6 +194,7 @@ pub struct RestaurantConfig {
     pub include_iva: bool,
     pub suggested_tip: f64,
     pub invoice_prefix: String,
+    pub logo_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -545,6 +546,7 @@ pub struct ConfigUpdateRequest {
     pub include_iva: Option<bool>,
     pub suggested_tip: Option<f64>,
     pub invoice_prefix: Option<String>,
+    pub logo_path: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

@@ -28,6 +28,7 @@ pub fn create_router(state: AppState) -> Router {
 
         // Upload endpoint
         .route("/api/upload/product-image", post(upload::upload_product_image))
+        .route("/api/upload/business-logo", post(upload::upload_business_logo))
 
         // Health
         .route("/api/health", get(general::health_check))

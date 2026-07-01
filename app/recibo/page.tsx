@@ -49,7 +49,7 @@ function ReciboContent() {
   const [invoice, setInvoice] = useState<FullInvoice | null>(null)
   const [payments, setPayments] = useState<Payment[]>([])
   const [order, setOrder] = useState<{ table_number?: number | null } | null>(null)
-  const [config, setConfig] = useState<{ business_name: string; nit: string; address: string; phone: string; invoice_prefix: string } | null>(null)
+  const [config, setConfig] = useState<{ business_name: string; nit: string; address: string; phone: string; invoice_prefix: string; logo_path?: string } | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
   const [printed, setPrinted] = useState(false)
@@ -88,6 +88,7 @@ function ReciboContent() {
             address: cfg.address || "",
             phone: cfg.phone || "",
             invoice_prefix: cfg.invoice_prefix || "",
+            logo_path: cfg.logo_path,
           })
         } catch { /* no payments */ }
         setInvoice(inv)

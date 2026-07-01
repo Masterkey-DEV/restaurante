@@ -479,9 +479,14 @@ export const apiOffline = {
     }
     const db = getDB(); const cached = await db.config.get('default')
     if (cached) return cached
-    return { business_name: 'Restaurante', nit: '', address: '', phone: '', iva_percentage: 19, include_iva: true, suggested_tip: 10, invoice_prefix: 'FAC' }
+    return { business_name: 'Restaurante', nit: '', address: '', phone: '', iva_percentage: 19, include_iva: true, suggested_tip: 10, invoice_prefix: 'FAC', logo_path: undefined }
   },
   updateConfig: (data: Partial<RestaurantConfig>) => apiFetch<RestaurantConfig>('/config', { method: 'PUT', body: JSON.stringify(data) }),
+  uploadBusinessLogo: (file: File) => {
+    const formData = new FormData()
+    formData.append('image', file)
+    return apiFetch<{ success: boolean; filename: string; url: string }>('/upload/business-logo', { method: 'POST', body: formData })
+  },
 
   // ── Recipes ─────────────────────────────────────────
   getRecipes: async (productId?: string): Promise<RecipeIngredient[]> => {

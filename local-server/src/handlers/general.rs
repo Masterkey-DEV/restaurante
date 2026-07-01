@@ -32,14 +32,15 @@ pub async fn get_config(
 ) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
     let db = state.db.conn.lock().unwrap();
     let config = db.query_row(
-        "SELECT id, business_name, nit, address, phone, iva_percentage, include_iva, suggested_tip, invoice_prefix FROM config LIMIT 1",
+        "SELECT id, business_name, nit, address, phone, iva_percentage, include_iva, suggested_tip, invoice_prefix, logo_path FROM config LIMIT 1",
         [], |row| Ok(RestaurantConfig {
             id: row.get(0)?, business_name: row.get(1)?, nit: row.get(2)?, address: row.get(3)?,
-            phone: row.get(4)?, iva_percentage: row.get(5)?, include_iva: row.get::<_, i32>(6)? != 0, suggested_tip: row.get(7)?, invoice_prefix: row.get(8)?,
+            phone: row.get(4)?, iva_percentage: row.get(5)?, include_iva: row.get::<_, i32>(6)? != 0, suggested_tip: row.get(7)?, invoice_prefix: row.get(8)?, logo_path: row.get(9)?,
         }),
     ).unwrap_or(RestaurantConfig {
         id: "default".into(), business_name: "Restaurante".into(), nit: "".into(),
         address: "".into(), phone: "".into(), iva_percentage: 19.0, include_iva: true, suggested_tip: 10.0, invoice_prefix: "FAC".into(),
+        logo_path: None,
     });
     Ok(Json(json!(config)))
 }
@@ -59,12 +60,13 @@ pub async fn update_config(
     if let Some(v) = req.include_iva { db.execute("UPDATE config SET include_iva = ?1", [if v { 1 } else { 0 }]).ok(); }
     if let Some(v) = req.suggested_tip { db.execute("UPDATE config SET suggested_tip = ?1", [v]).ok(); }
     if let Some(ref v) = req.invoice_prefix { db.execute("UPDATE config SET invoice_prefix = ?1", [v.as_str()]).ok(); }
+    if let Some(ref v) = req.logo_path { db.execute("UPDATE config SET logo_path = ?1", [v.as_str()]).ok(); }
 
-    let config = db.query_row("SELECT id, business_name, nit, address, phone, iva_percentage, include_iva, suggested_tip, invoice_prefix FROM config LIMIT 1",
+    let config = db.query_row("SELECT id, business_name, nit, address, phone, iva_percentage, include_iva, suggested_tip, invoice_prefix, logo_path FROM config LIMIT 1",
         [], |row| Ok(RestaurantConfig { id: row.get(0)?, business_name: row.get(1)?, nit: row.get(2)?, address: row.get(3)?,
-            phone: row.get(4)?, iva_percentage: row.get(5)?, include_iva: row.get::<_, i32>(6)? != 0, suggested_tip: row.get(7)?, invoice_prefix: row.get(8)? }),
+            phone: row.get(4)?, iva_percentage: row.get(5)?, include_iva: row.get::<_, i32>(6)? != 0, suggested_tip: row.get(7)?, invoice_prefix: row.get(8)?, logo_path: row.get(9)? }),
     ).unwrap_or(RestaurantConfig { id: "default".into(), business_name: "Restaurante".into(), nit: "".into(),
-        address: "".into(), phone: "".into(), iva_percentage: 19.0, include_iva: false, suggested_tip: 10.0, invoice_prefix: "FAC".into() });
+        address: "".into(), phone: "".into(), iva_percentage: 19.0, include_iva: false, suggested_tip: 10.0, invoice_prefix: "FAC".into(), logo_path: None });
     let new_values = json!({
         "business_name": req.business_name,
         "nit": req.nit,
@@ -74,6 +76,7 @@ pub async fn update_config(
         "include_iva": req.include_iva,
         "suggested_tip": req.suggested_tip,
         "invoice_prefix": req.invoice_prefix,
+        "logo_path": req.logo_path,
     });
     log_audit(&db, Some(&user.user_id), "editar", "configuracion", Some("default"), None, Some(&new_values.to_string()));
     broadcast_event(&state, "data_changed", "");

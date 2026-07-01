@@ -1270,6 +1270,7 @@ function ConfigPanel() {
     business_name: "", nit: "", address: "", phone: "", iva_percentage: 0, include_iva: false, suggested_tip: 10,
     invoice_prefix: "INV",
   })
+  const [uploadingLogo, setUploadingLogo] = useState(false)
   const [defaultPrinter, setDefaultPrinter] = useState<string | null>(null)
   const [printerModalOpen, setPrinterModalOpen] = useState(false)
   const [testingPrint, setTestingPrint] = useState(false)
@@ -1283,6 +1284,33 @@ function ConfigPanel() {
       getDefaultPrinter().then(setDefaultPrinter).catch(() => {})
     }
   }, [])
+
+  const getApiBase = () => {
+    if (typeof window === "undefined") return ""
+    return localStorage.getItem("restopro_local_server_url") || window.location.origin + "/api"
+  }
+
+  const getLogoUrl = (path?: string) => {
+    if (!path) return null
+    if (path.startsWith("http")) return path
+    const base = getApiBase().replace("/api", "")
+    return `${base}${path.startsWith("/") ? "" : "/"}${path}`
+  }
+
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setUploadingLogo(true)
+    try {
+      const res = await api.uploadBusinessLogo(file)
+      setForm((f) => ({ ...f, logo_path: res.url }))
+      toast.success("Logo subido correctamente")
+    } catch (err: any) {
+      toast.error(err.message || "Error al subir logo")
+    } finally {
+      setUploadingLogo(false)
+    }
+  }
 
   const handleSave = async () => {
     setSaving(true)
@@ -1351,6 +1379,27 @@ function ConfigPanel() {
           <Label className="space-y-1 text-sm"><span>Prefijo de Factura</span>
             <Input value={form.invoice_prefix} onChange={(e) => setForm((f) => ({ ...f, invoice_prefix: e.target.value }))} />
           </Label>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader><CardTitle>Logo / Marca de agua</CardTitle></CardHeader>
+        <CardContent className="grid gap-4">
+          <p className="text-sm text-muted-foreground">
+            Se mostrará centrado y con poca opacidad como fondo de las facturas.
+          </p>
+          {form.logo_path ? (
+            <div className="relative inline-block max-w-[200px]">
+              <img src={getLogoUrl(form.logo_path) || ""} alt="Logo actual" className="max-h-32 rounded border object-contain" />
+              <Button variant="ghost" size="sm" className="absolute -top-2 -right-2 h-6 w-6 p-0 rounded-full" onClick={() => setForm((f) => ({ ...f, logo_path: undefined }))}>×</Button>
+            </div>
+          ) : (
+            <div className="text-sm text-muted-foreground">Sin logo configurado. Se usa fondo.png por defecto.</div>
+          )}
+          <div className="flex items-center gap-2">
+            <Input type="file" accept="image/png,image/jpeg,image/webp" onChange={handleLogoUpload} disabled={uploadingLogo} className="max-w-sm" />
+            {uploadingLogo && <Loader2 className="h-4 w-4 animate-spin" />}
+          </div>
         </CardContent>
       </Card>
 

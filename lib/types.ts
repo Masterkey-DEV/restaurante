@@ -124,6 +124,7 @@ export interface RestaurantConfig {
   include_iva: boolean
   suggested_tip: number
   invoice_prefix: string
+  logo_path?: string
 }
 
 export interface RecipeIngredient {

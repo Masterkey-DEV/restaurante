@@ -288,7 +288,8 @@ impl Database {
                 iva_percentage REAL NOT NULL DEFAULT 19,
                 include_iva INTEGER NOT NULL DEFAULT 0,
                 suggested_tip REAL NOT NULL DEFAULT 10,
-                invoice_prefix TEXT NOT NULL DEFAULT 'FAC'
+                invoice_prefix TEXT NOT NULL DEFAULT 'FAC',
+                logo_path TEXT
             );
 
             CREATE INDEX IF NOT EXISTS idx_products_category ON products(category_id);

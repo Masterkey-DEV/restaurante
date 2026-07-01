@@ -46,7 +46,7 @@ interface ReceiptData {
   }
   payments?: { type: string; amount: number }[]
   change?: number
-  config?: Pick<RestaurantConfig, "business_name" | "nit" | "address" | "phone" | "invoice_prefix">
+  config?: Pick<RestaurantConfig, "business_name" | "nit" | "address" | "phone" | "invoice_prefix" | "logo_path">
 }
 
 export interface ReceiptHandle {
@@ -107,9 +107,17 @@ const Receipt = forwardRef<ReceiptHandle, ReceiptData>(function Receipt(props, r
   const total = inv.total ?? 0
   const ivaTotal = inv.iva_total ?? 0
 
+  const logoPath = props.config?.logo_path || config?.logo_path
+  const logoUrl = logoPath
+    ? (logoPath.startsWith("http") ? logoPath : logoPath)
+    : "/fondo.png"
+
   return (
-    <div className="font-mono text-xs leading-relaxed max-w-[80mm] mx-auto bg-white text-black p-3">
-      <div className="text-center mb-2">
+    <div className="relative font-mono text-xs leading-relaxed max-w-[80mm] mx-auto bg-white text-black p-3">
+      <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-0 opacity-[0.08]">
+        <img src={logoUrl} alt="" className="max-w-[75%] max-h-[75%] object-contain" />
+      </div>
+      <div className="relative z-10 text-center mb-2">
         <p className="text-lg font-bold">{displayName}</p>
         <p>NIT: {displayNit}</p>
         {ivaTotal > 0 && <>

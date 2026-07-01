@@ -47,6 +47,7 @@ export interface TicketData {
     address?: string
     phone?: string
     invoice_prefix?: string
+    logo_path?: string
   }
 }
 
@@ -70,6 +71,13 @@ function buildTicketHTML(data: TicketData, paperSize: PaperSize = "80mm"): strin
   const displayNit = config?.nit || "NIT pendiente"
   const displayAddress = config?.address || ""
   const displayPhone = config?.phone || ""
+
+  const origin = typeof window !== "undefined" ? window.location.origin : ""
+  const defaultWatermark = `${origin}/fondo.png`
+  const configuredWatermark = config?.logo_path
+    ? (config.logo_path.startsWith("http") ? config.logo_path : `${origin}${config.logo_path.startsWith("/") ? "" : "/"}${config.logo_path}`)
+    : null
+  const watermarkUrl = configuredWatermark || defaultWatermark
 
   const total = inv.total ?? 0
   const subtotal = inv.subtotal ?? total
@@ -163,7 +171,20 @@ function buildTicketHTML(data: TicketData, paperSize: PaperSize = "80mm"): strin
     padding: ${bodyPad};
     color: #000;
     background: #fff;
+    position: relative;
   }
+  .watermark {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    z-index: -1;
+    max-width: 75%;
+    max-height: 75%;
+    pointer-events: none;
+    opacity: 0.08;
+  }
+  .watermark img { max-width: 100%; max-height: 100%; object-fit: contain; }
   .qr-wrap img { image-rendering: pixelated; }
 
   .header { text-align: center; margin-bottom: ${is58 ? "2mm" : "3mm"}; }
@@ -222,6 +243,8 @@ function buildTicketHTML(data: TicketData, paperSize: PaperSize = "80mm"): strin
 </style>
 </head>
 <body>
+
+<div class="watermark"><img src="${watermarkUrl}" alt="" /></div>
 
 <div class="header">
   <div class="name">${displayName}</div>
@@ -357,7 +380,20 @@ export function printKitchenOrder(data: {
     padding: ${bodyPad};
     color: #000;
     background: #fff;
+    position: relative;
   }
+  .watermark {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    z-index: -1;
+    max-width: 75%;
+    max-height: 75%;
+    pointer-events: none;
+    opacity: 0.08;
+  }
+  .watermark img { max-width: 100%; max-height: 100%; object-fit: contain; }
 
   .header { text-align: center; margin-bottom: ${is58 ? "2mm" : "3mm"}; }
   .header .name { font-size: ${headerFontSize}; font-weight: 700; letter-spacing: 0.5px; }
