@@ -5,11 +5,11 @@ import {
   LayoutDashboard, Utensils, Package, Table2, Users, Settings, ChefHat, BarChart3,
   Plus, Pencil, Trash2, Loader2, Search, AlertTriangle, DollarSign, ShoppingCart,
   TrendingUp, TrendingDown, Hash, CheckCircle2, XCircle, Clock, Eye, EyeOff, Ban, ChevronDown, ChevronUp,
-  FileText, CreditCard, Calendar, BarChartHorizontal, PieChart, Activity, Layers,
+  FileText, CreditCard, Calendar, PieChart, Activity, Layers,
   Receipt, ArrowDownToLine, ArrowUpFromLine, Printer,
 } from "lucide-react"
 import { apiOffline as api, getActiveApiUrl } from "@/lib/api-offline"
-import { cn, resolveImageUrl } from "@/lib/utils"
+import { cn, resolveImageUrl, todayLocal, localDayRange } from "@/lib/utils"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -84,13 +84,15 @@ function DashboardPanel() {
   const [data, setData] = useState<DashboardData | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0])
+  const [selectedDate, setSelectedDate] = useState(todayLocal())
   const realtimeRef = useRef<any>(null)
 
   const fetch = useCallback((date?: string) => {
     setLoading(true)
     setError(null)
-    api.getDashboardAnalytics(date).then(setData).catch((e) => setError(e.message)).finally(() => setLoading(false))
+    const d = date || todayLocal()
+    const { from, to } = localDayRange(d)
+    api.getDashboardAnalytics(from, to).then(setData).catch((e) => setError(e.message)).finally(() => setLoading(false))
   }, [])
 
   useEffect(() => {
@@ -133,8 +135,6 @@ function DashboardPanel() {
   const tablePct = data.totalTables > 0 ? Math.round((data.occupiedTables / data.totalTables) * 100) : 0
   const trends = data.trends
   const payment = data.paymentBreakdown
-  const hourly = data.hourlySales || []
-  const maxHourlyTotal = hourly.length > 0 ? Math.max(...hourly.map((h) => h.total), 1) : 1
 
   const TrendBadge = ({ trend }: { trend?: { current: number; previous: number; change_pct: number; direction: string } }) => {
     if (!trend) return null
@@ -148,9 +148,9 @@ function DashboardPanel() {
   }
 
   const quickDates = [
-    { label: "Hoy", value: new Date().toISOString().split('T')[0] },
-    { label: "Ayer", value: new Date(Date.now() - 86400000).toISOString().split('T')[0] },
-    { label: "Anteayer", value: new Date(Date.now() - 2 * 86400000).toISOString().split('T')[0] },
+    { label: "Hoy", value: todayLocal() },
+    { label: "Ayer", value: new Date(Date.now() - 86400000).toLocaleDateString('en-CA') },
+    { label: "Anteayer", value: new Date(Date.now() - 2 * 86400000).toLocaleDateString('en-CA') },
   ]
 
   return (
@@ -221,37 +221,6 @@ function DashboardPanel() {
 
       {/* Charts row */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* Hourly sales bar chart */}
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium flex items-center gap-2">
-              <BarChartHorizontal className="h-4 w-4 text-muted-foreground" />
-              Ventas por Hora
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            {hourly.length === 0 ? (
-              <p className="text-sm text-muted-foreground text-center py-8">Sin ventas para esta fecha</p>
-            ) : (
-              <div className="space-y-1">
-                {hourly.map((h) => (
-                  <div key={h.hour} className="flex items-center gap-2 text-xs">
-                    <span className="w-8 text-right text-muted-foreground tabular-nums">{h.hour}h</span>
-                    <div className="flex-1 bg-muted rounded-full h-5 overflow-hidden">
-                      <div
-                        className="bg-primary/70 h-full rounded-full transition-all duration-500"
-                        style={{ width: `${Math.max(((h.total || 0) / maxHourlyTotal) * 100, h.total > 0 ? 3 : 0)}%` }}
-                      />
-                    </div>
-                    <span className="w-16 text-right tabular-nums font-medium">{formatCurrency(h.total)}</span>
-                    <span className="w-8 text-right text-muted-foreground tabular-nums">{h.order_count}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
         {/* Payment method breakdown */}
         <Card>
           <CardHeader className="pb-2">
@@ -1470,9 +1439,11 @@ function CajaHistorico() {
 
   const fetch = () => {
     setLoading(true)
+    const fromIso = dateFrom ? localDayRange(dateFrom).from : undefined
+    const toIso = dateTo ? localDayRange(dateTo).to : undefined
     api.getRegisterHistoryFiltered({
-      from: dateFrom ? new Date(dateFrom).toISOString() : undefined,
-      to: dateTo ? new Date(dateTo + "T23:59:59").toISOString() : undefined,
+      from: fromIso,
+      to: toIso,
       user_id: selectedCashier || undefined,
     }).then(setRecords).catch(() => {}).finally(() => setLoading(false))
   }

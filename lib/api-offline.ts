@@ -513,9 +513,8 @@ export const apiOffline = {
     if (cached) return cached
     return { totalSales: 0, orderCount: 0, totalExpenses: 0, totalManualIncome: 0, freeTables: 0, occupiedTables: 0, totalTables: 0, lowStock: [], pendingInvoices: [], from: new Date().toISOString(), to: new Date().toISOString() }
   },
-  getDashboardAnalytics: (date?: string) => {
-    const sp = new URLSearchParams(); if (date) sp.set('date', date)
-    return apiFetch<DashboardData>(`/dashboard?${sp}`)
+  getDashboardAnalytics: (from: string, to: string) => {
+    return apiFetch<DashboardData>(`/dashboard?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`)
   },
 
   // ── Manual cash movements ───────────────────────────
@@ -537,10 +536,6 @@ export const apiOffline = {
     return apiFetch<any>(`/analytics/daily?${sp}`)
   },
   getAnalyticsRange: (from: string, to: string) => apiFetch<any[]>(`/analytics/range?from=${from}&to=${to}`),
-  getAnalyticsHourly: (date?: string) => {
-    const sp = new URLSearchParams(); if (date) sp.set('date', date)
-    return apiFetch<any[]>(`/analytics/hourly?${sp}`)
-  },
   refreshAnalytics: (date?: string) => {
     const sp = new URLSearchParams(); if (date) sp.set('date', date)
     return apiFetch<{ success: boolean }>(`/analytics/refresh?${sp}`, { method: 'POST' })
