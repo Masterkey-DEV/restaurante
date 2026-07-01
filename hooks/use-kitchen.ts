@@ -14,6 +14,7 @@ export interface KitchenOrder {
   waiter: string
   time: string
   createdAt: string
+  readyAt?: string
   status: OrderStatus
   notes?: string
   items: {

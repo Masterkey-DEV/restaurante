@@ -316,6 +316,8 @@ impl Database {
         let _ = conn.execute("ALTER TABLE config ADD COLUMN include_iva INTEGER NOT NULL DEFAULT 0", []);
         // Temporarily disable IVA for all existing databases
         let _ = conn.execute("UPDATE config SET include_iva = 0", []);
+        // Add ready_at to orders for kitchen timer
+        let _ = conn.execute("ALTER TABLE orders ADD COLUMN ready_at TEXT", []);
         drop(conn);
         self.seed_if_empty()?;
         Ok(())

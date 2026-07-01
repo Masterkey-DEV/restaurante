@@ -2,6 +2,7 @@ use axum::{extract::{State, Path}, Json};
 use serde_json::json;
 
 use crate::auth::{AuthUser, require_role};
+use crate::db::Database;
 use crate::models::*;
 use crate::AppState;
 use crate::ws::{broadcast_kitchen, broadcast_event};
@@ -12,6 +13,7 @@ fn build_kitchen_order_json(
     order_id: &str,
     status: &str,
     created_at: &str,
+    ready_at: Option<String>,
     waiter_name: Option<String>,
 ) -> Result<serde_json::Value, rusqlite::Error> {
     // All table numbers for this order
@@ -59,6 +61,7 @@ fn build_kitchen_order_json(
         "type": if table_numbers.is_empty() { "para_llevar" } else { "mesa" },
         "waiter": waiter_name.unwrap_or_default(),
         "time": created_at,
+        "readyAt": ready_at,
         "status": match status {
             "EN_COLA_COCINA" => "pendiente",
             "EN_PREPARACION" => "preparacion",
@@ -75,19 +78,19 @@ pub async fn get_kitchen_queue(
 ) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
     let db = state.db.conn.lock().unwrap();
     let mut stmt = db.prepare(
-        "SELECT o.id, o.status, o.created_at, u.name as waiter_name \
+        "SELECT o.id, o.status, o.created_at, o.ready_at, u.name as waiter_name \
          FROM orders o LEFT JOIN users u ON o.user_id = u.id \
          WHERE o.status IN ('EN_COLA_COCINA','EN_PREPARACION') \
          ORDER BY o.created_at ASC LIMIT 50"
     ).map_err(|e| err(&e))?;
 
-    let rows: Vec<(String, String, String, Option<String>)> = stmt.query_map([], |row| Ok((
-        row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?,
+    let rows: Vec<(String, String, String, Option<String>, Option<String>)> = stmt.query_map([], |row| Ok((
+        row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?,
     ))).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
 
     let mut result = Vec::new();
-    for (id, status, created_at, waiter_name) in rows {
-        match build_kitchen_order_json(&db, &id, &status, &created_at, waiter_name) {
+    for (id, status, created_at, ready_at, waiter_name) in rows {
+        match build_kitchen_order_json(&db, &id, &status, &created_at, ready_at, waiter_name) {
             Ok(v) => result.push(v),
             Err(e) => eprintln!("[kitchen] error building order {}: {}", id, e),
         }
@@ -101,18 +104,18 @@ pub async fn get_kitchen_ready(
 ) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
     let db = state.db.conn.lock().unwrap();
     let mut stmt = db.prepare(
-        "SELECT o.id, o.status, o.created_at, u.name as waiter_name \
+        "SELECT o.id, o.status, o.created_at, o.ready_at, u.name as waiter_name \
          FROM orders o LEFT JOIN users u ON o.user_id = u.id \
          WHERE o.status = 'LISTO' ORDER BY o.created_at DESC LIMIT 50"
     ).map_err(|e| err(&e))?;
 
-    let rows: Vec<(String, String, String, Option<String>)> = stmt.query_map([], |row| Ok((
-        row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?,
+    let rows: Vec<(String, String, String, Option<String>, Option<String>)> = stmt.query_map([], |row| Ok((
+        row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?,
     ))).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
 
     let mut result = Vec::new();
-    for (id, status, created_at, waiter_name) in rows {
-        match build_kitchen_order_json(&db, &id, &status, &created_at, waiter_name) {
+    for (id, status, created_at, ready_at, waiter_name) in rows {
+        match build_kitchen_order_json(&db, &id, &status, &created_at, ready_at, waiter_name) {
             Ok(v) => result.push(v),
             Err(e) => eprintln!("[kitchen] error building order {}: {}", id, e),
         }
@@ -169,7 +172,7 @@ pub async fn mark_order_ready(
         return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: format!("{} ítem(s) aún no están listos.", pending_items) })));
     }
 
-    db.execute("UPDATE orders SET status = 'LISTO' WHERE id = ?1", [&id]).map_err(|e| err(&e))?;
+    db.execute("UPDATE orders SET status = 'LISTO', ready_at = ?1 WHERE id = ?2", [Database::now(), id.clone()]).map_err(|e| err(&e))?;
 
     // Create PLATO_LISTO notification
     let tn: Option<i32> = db.query_row(
