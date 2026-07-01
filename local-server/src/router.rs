@@ -100,7 +100,7 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/inventory/movements", get(general::get_inventory_movements))
         .route("/api/inventory/movement", post(general::create_inventory_movement))
         .route("/api/inventory/:id", put(general::update_inventory))
-        .route("/api/inventory", get(general::get_inventory))
+        .route("/api/inventory", get(general::get_inventory).post(general::create_inventory))
 
         // Suppliers
         .route("/api/suppliers/:id", get(general::get_supplier).put(general::update_supplier).delete(general::delete_supplier))

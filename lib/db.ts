@@ -27,7 +27,7 @@ export interface CachedSession {
 
 export interface SyncMeta {
   key: string
-  lastSyncAt: string
+  value: any
 }
 
 class RestoProDB extends Dexie {

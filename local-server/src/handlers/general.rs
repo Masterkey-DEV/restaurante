@@ -229,6 +229,59 @@ pub async fn get_low_stock(
     Ok(Json(json!(items)))
 }
 
+pub async fn create_inventory(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(req): Json<InventoryCreateRequest>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
+    require_role(&user, &["gerente"])?;
+    let db = state.db.conn.lock().unwrap();
+
+    let product_exists: bool = db
+        .query_row("SELECT 1 FROM products WHERE id = ?1", [&req.product_id], |_| Ok(true))
+        .unwrap_or(false);
+    if !product_exists {
+        return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: "Producto no encontrado".into() })));
+    }
+
+    let already_exists: bool = db
+        .query_row("SELECT 1 FROM inventory WHERE product_id = ?1", [&req.product_id], |_| Ok(true))
+        .unwrap_or(false);
+    if already_exists {
+        return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: "El producto ya tiene inventario registrado".into() })));
+    }
+
+    let id = Database::generate_id();
+    db.execute(
+        "INSERT INTO inventory (id, product_id, stock_current, stock_minimum, cost, unit_of_measure, supplier_id) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        rusqlite::params![id, req.product_id, req.stock_current, req.stock_minimum, req.cost, req.unit_of_measure, req.supplier_id],
+    ).map_err(|e| err(&e))?;
+
+    log_audit(&db, Some(&user.user_id), "crear", "inventario", Some(&id), None, Some(&serde_json::to_string(&req).unwrap_or_default()));
+
+    let item = db.query_row(
+        "SELECT i.id, i.product_id, i.stock_current, i.stock_minimum, i.cost, i.unit_of_measure, i.supplier_id, p.name, p.code, s.name FROM inventory i LEFT JOIN products p ON i.product_id = p.id LEFT JOIN suppliers s ON i.supplier_id = s.id WHERE i.id = ?1",
+        [&id], |row| {
+            let product_name: Option<String> = row.get(7)?;
+            let product_code: Option<String> = row.get(8)?;
+            let supplier_name: Option<String> = row.get(9)?;
+            Ok(json!({
+                "id": row.get::<_, String>(0)?,
+                "product_id": row.get::<_, String>(1)?,
+                "stock_current": row.get::<_, f64>(2)?,
+                "stock_minimum": row.get::<_, f64>(3)?,
+                "cost": row.get::<_, f64>(4)?,
+                "unit_of_measure": row.get::<_, String>(5)?,
+                "supplier_id": row.get::<_, Option<String>>(6)?,
+                "products": product_name.map(|name| json!({ "name": name, "code": product_code.clone().unwrap_or_default() })),
+                "suppliers": supplier_name.map(|name| json!({ "name": name })),
+            }))
+        },
+    ).map_err(|e| err(&e))?;
+
+    Ok(Json(item))
+}
+
 pub async fn update_inventory(
     State(state): State<AppState>,
     user: AuthUser,

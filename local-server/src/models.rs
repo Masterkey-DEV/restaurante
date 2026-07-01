@@ -517,6 +517,16 @@ pub struct UpdateUserRequest {
     pub password: Option<String>,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+pub struct InventoryCreateRequest {
+    pub product_id: String,
+    pub stock_current: f64,
+    pub stock_minimum: f64,
+    pub cost: f64,
+    pub unit_of_measure: String,
+    pub supplier_id: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct InventoryUpdateRequest {
     pub stock_current: Option<f64>,
