@@ -16,6 +16,7 @@ pub struct PrintPayment {
 fn default_product() -> String { "Producto".into() }
 fn default_one() -> i32 { 1 }
 fn default_zero_f64() -> f64 { 0.0 }
+fn default_true() -> bool { true }
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct PrintItem {
@@ -55,6 +56,8 @@ pub struct PrintPayload {
     pub payments: Vec<PrintPayment>,
     #[serde(default = "default_zero_f64")]
     pub change: f64,
+    #[serde(default = "default_true")]
+    pub open_drawer: bool,
     #[serde(default = "default_width")]
     pub width_chars: Option<u8>,
 }
@@ -404,6 +407,7 @@ const ALIGN_CENTER: &[u8] = &[0x1B, 0x61, 1];
 const BOLD_ON: &[u8] = &[0x1B, 0x45, 1];
 const BOLD_OFF: &[u8] = &[0x1B, 0x45, 0];
 const CUT: &[u8] = &[0x1D, 0x56, 0x01]; // partial cut
+const OPEN_DRAWER: &[u8] = &[0x1B, 0x70, 0x00, 0x40, 0x40]; // ESC p m t1 t2 (pin 2)
 const LF: u8 = 0x0A;
 
 fn load_resource_image(app: &AppHandle, name: &str) -> Option<DynamicImage> {
@@ -706,6 +710,11 @@ fn build_escpos(payload: &PrintPayload, whatsapp: Option<&DynamicImage>) -> Vec<
     line(&mut buf, "320 7850354");
     cmd(&mut buf, BOLD_OFF);
     cmd(&mut buf, ALIGN_LEFT);
+
+    // Open cash drawer before cutting (RJ11 / pin 2)
+    if payload.open_drawer {
+        cmd(&mut buf, OPEN_DRAWER);
+    }
 
     // feed extra lines before cut to avoid cutting text
     cmd(&mut buf, &[0x1B, 0x64, 4]); // ESC d n -> feed n lines
