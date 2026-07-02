@@ -681,7 +681,7 @@ fn build_escpos(payload: &PrintPayload, whatsapp: Option<&DynamicImage>) -> Vec<
             let val_col = pad_left(&fmt_money(p.amount), val_width);
             line(&mut buf, &format!("{} {}", label_col, val_col));
         }
-        if payload.change > 0.0 {
+        if !payload.payments.is_empty() {
             cmd(&mut buf, BOLD_ON);
             line(&mut buf, &format!(
                 "{} {}",
@@ -696,13 +696,15 @@ fn build_escpos(payload: &PrintPayload, whatsapp: Option<&DynamicImage>) -> Vec<
     cmd(&mut buf, ALIGN_CENTER);
     line(&mut buf, "Gracias por su compra");
 
-    // WhatsApp: icono + numero, luego corte
+    // WhatsApp: icono + numero centrado, luego corte
     if let Some(img) = whatsapp {
         append_image(&mut buf, img, 48);
     }
+    cmd(&mut buf, ALIGN_CENTER);
     cmd(&mut buf, BOLD_ON);
     line(&mut buf, "320 7850354");
     cmd(&mut buf, BOLD_OFF);
+    cmd(&mut buf, ALIGN_LEFT);
 
     // feed extra lines before cut to avoid cutting text
     cmd(&mut buf, &[0x1B, 0x64, 4]); // ESC d n -> feed n lines
