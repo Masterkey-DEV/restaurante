@@ -46,6 +46,7 @@ fn print_test_page(app: tauri::AppHandle, printer_name: Option<String>) -> Resul
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|_app, _argv, _cwd| {}))
         .invoke_handler(tauri::generate_handler![
             get_printers,
             get_default_printer,
