@@ -250,7 +250,7 @@ function buildTicketHTML(data: TicketData, paperSize: PaperSize = "80mm"): strin
     height: 0;
     padding-bottom: 70%;
     background: url('/logo-watermark.png') center/contain no-repeat;
-    opacity: 0.05;
+    opacity: 0.08;
     filter: grayscale(100%);
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
