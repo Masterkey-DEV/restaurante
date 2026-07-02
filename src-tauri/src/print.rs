@@ -681,16 +681,17 @@ fn build_escpos(payload: &PrintPayload, whatsapp: Option<&DynamicImage>) -> Vec<
             let val_col = pad_left(&fmt_money(p.amount), val_width);
             line(&mut buf, &format!("{} {}", label_col, val_col));
         }
-        if !payload.payments.is_empty() {
-            cmd(&mut buf, BOLD_ON);
-            line(&mut buf, &format!(
-                "{} {}",
-                pad_right("Cambio", width - val_width - 1),
-                pad_left(&fmt_money(payload.change), val_width)
-            ));
-            cmd(&mut buf, BOLD_OFF);
-        }
     }
+
+    // Cambio (siempre, aunque sea cero)
+    line(&mut buf, &"-".repeat(width));
+    cmd(&mut buf, BOLD_ON);
+    line(&mut buf, &format!(
+        "{} {}",
+        pad_right("Cambio", width - val_width - 1),
+        pad_left(&fmt_money(payload.change), val_width)
+    ));
+    cmd(&mut buf, BOLD_OFF);
 
     line(&mut buf, &"=".repeat(width));
     cmd(&mut buf, ALIGN_CENTER);
