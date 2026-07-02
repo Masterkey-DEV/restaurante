@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { apiOffline as api } from '@/lib/api-offline'
+import { useInterval } from '@/hooks/use-interval'
 import type { OrderStatus } from '@/lib/types'
 
 export interface KitchenOrder {
@@ -65,13 +66,11 @@ export function useKitchen(opts?: { poll?: boolean }) {
   useEffect(() => {
     mounted.current = true
     fetch()
-    const shouldPoll = opts?.poll !== false
-    const interval = shouldPoll ? setInterval(() => fetch({ silent: true }), 10000) : null
-    return () => {
-      mounted.current = false
-      if (interval) clearInterval(interval)
-    }
-  }, [fetch, opts?.poll])
+    return () => { mounted.current = false }
+  }, [fetch])
+
+  const shouldPoll = opts?.poll !== false
+  useInterval(() => fetch({ silent: true }), shouldPoll ? 10000 : null)
 
   const acceptOrder = useCallback(async (id: string) => {
     await api.acceptOrder(id)

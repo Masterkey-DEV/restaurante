@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import { apiOffline } from '@/lib/api-offline'
+import { useInterval } from '@/hooks/use-interval'
 import type { Category, Product } from '@/lib/types'
 
 export function useProducts() {
@@ -28,9 +29,9 @@ export function useProducts() {
 
   useEffect(() => {
     fetch()
-    const interval = setInterval(() => fetch({ silent: true }), 10000)
-    return () => clearInterval(interval)
   }, [fetch])
+
+  useInterval(() => fetch({ silent: true }), 10000)
 
   return { products, categories, loading, error, refetch: fetch }
 }

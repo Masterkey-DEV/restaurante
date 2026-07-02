@@ -1,6 +1,6 @@
 'use client'
 
-import { createContext, useContext, useEffect, useState, useCallback } from 'react'
+import { createContext, useContext, useEffect, useState, useCallback, useMemo } from 'react'
 import { apiOffline } from '@/lib/api-offline'
 import { getDB, type SyncQueueItem } from '@/lib/db'
 import { getNetworkState } from '@/lib/network'
@@ -100,10 +100,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [])
 
-  // Al iniciar sesión o restaurar sesión, intentar vaciar la cola offline.
+  // Al iniciar sesión o restaurar sesión, intentar vaciar la cola offline
+  // sin bloquear el renderizado inicial.
   useEffect(() => {
     if (!loading && user) {
-      runLoginSync()
+      const schedule = typeof window !== 'undefined' && 'requestIdleCallback' in window
+        ? window.requestIdleCallback
+        : (cb: () => void) => setTimeout(cb, 100)
+      const id = schedule(() => runLoginSync())
+      return () => {
+        if (typeof window !== 'undefined' && 'cancelIdleCallback' in window) {
+          window.cancelIdleCallback(id as number)
+        } else {
+          clearTimeout(id as number)
+        }
+      }
     }
   }, [loading, user, runLoginSync])
 
@@ -134,8 +145,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [])
 
+  const value = useMemo(() => ({ user, loading, login, logout }), [user, loading, login, logout])
+
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout }}>
+    <AuthContext.Provider value={value}>
       {children}
       <SyncErrorDialog
         open={syncDialogOpen}

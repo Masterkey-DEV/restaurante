@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useMemo, useRef, useCallback } from "react"
+import { useState, useEffect, useMemo, useRef, useCallback, memo } from "react"
 import { useSearchParams, useRouter } from "next/navigation"
 import { Search, Minus, Plus, Save, CreditCard, ChevronDown, ChevronUp, UtensilsCrossed, Loader2, DollarSign, LogOut, AlertTriangle, ArrowDownToLine, ArrowUpFromLine, X, WifiOff } from "lucide-react"
 import { toast } from "sonner"
@@ -32,7 +32,7 @@ interface ItemOrden {
   notes?: string
 }
 
-function ProductCard({ product, onAdd }: { product: ProductoDisplay; onAdd: () => void }) {
+const ProductCard = memo(function ProductCard({ product, onAdd }: { product: ProductoDisplay; onAdd: () => void }) {
   return (
     <div className="group relative bg-card rounded-xl overflow-hidden border border-border hover:border-primary/50 hover:shadow-md transition-all duration-200">
       <div className="aspect-[4/3] bg-muted relative">
@@ -55,7 +55,7 @@ function ProductCard({ product, onAdd }: { product: ProductoDisplay; onAdd: () =
       </div>
     </div>
   )
-}
+})
 
 function OrderItemRow({ item, onUpdate, onNotesChange }: { item: ItemOrden; onUpdate: (delta: number) => void; onNotesChange?: (notes: string) => void }) {
   return (
@@ -111,8 +111,15 @@ function CajeroContent() {
 
   const [selectedCategory, setSelectedCategory] = useState("Todos")
   const [searchQuery, setSearchQuery] = useState("")
+  const [productPage, setProductPage] = useState(1)
+  const PRODUCTS_PAGE_SIZE = 60
   const [orderItems, setOrderItems] = useState<ItemOrden[]>([])
   const [additionalNotes, setAdditionalNotes] = useState("")
+
+  useEffect(() => {
+    setProductPage(1)
+  }, [searchQuery, selectedCategory])
+
   const [manualTableNumber, setManualTableNumber] = useState("")
   const [showInvoiceFields, setShowInvoiceFields] = useState(false)
   const [paymentModalOpen, setPaymentModalOpen] = useState(false)
@@ -171,36 +178,39 @@ function CajeroContent() {
 
   useEffect(() => {
     initRealtime()
-    api.getCurrentRegister().then((reg) => {
-      if (reg) {
-        setRegisterOpen(true)
-        setRegisterId(reg.id)
-        const init = Number(reg.initial_amount ?? 0)
-        const sales = Number(reg.total_sales ?? 0)
-        const inc = Number(reg.total_manual_income ?? 0)
-        const exp = Number(reg.total_manual_expenses ?? 0)
-        setLiveExpect(init + sales + inc - exp)
-        subscribeRegisterChannel(reg.id)
-        const openedAt = new Date(reg.opened_at)
-        const hoursOpen = (Date.now() - openedAt.getTime()) / (1000 * 60 * 60)
-        if (hoursOpen > 24) setStaleRegisterWarning(true)
-      }
-      else { setRegisterOpen(false); setShowOpenRegister(true) }
-    }).catch((e) => { console.error('[Cajero] getCurrentRegister failed:', e); setRegisterOpen(false) })
-    api.getTables().then((res) => {
-      const map: Record<number, string> = {}
-      for (const t of res.data) map[t.table_number] = t.id
-      setTableMap(map)
-    }).catch((e) => { console.error('[Cajero] getTables failed:', e) })
-    api.getConfig().then((cfg) => {
-      setConfig({
-        business_name: cfg.business_name || "Restaurante",
-        nit: cfg.nit || "",
-        address: cfg.address || "",
-        phone: cfg.phone || "",
-        include_iva: cfg.include_iva ?? true,
-      })
-    }).catch((e) => { console.error('[Cajero] getConfig failed:', e) })
+
+    Promise.all([
+      api.getCurrentRegister().then((reg) => {
+        if (reg) {
+          setRegisterOpen(true)
+          setRegisterId(reg.id)
+          const init = Number(reg.initial_amount ?? 0)
+          const sales = Number(reg.total_sales ?? 0)
+          const inc = Number(reg.total_manual_income ?? 0)
+          const exp = Number(reg.total_manual_expenses ?? 0)
+          setLiveExpect(init + sales + inc - exp)
+          subscribeRegisterChannel(reg.id)
+          const openedAt = new Date(reg.opened_at)
+          const hoursOpen = (Date.now() - openedAt.getTime()) / (1000 * 60 * 60)
+          if (hoursOpen > 24) setStaleRegisterWarning(true)
+        }
+        else { setRegisterOpen(false); setShowOpenRegister(true) }
+      }).catch((e) => { console.error('[Cajero] getCurrentRegister failed:', e); setRegisterOpen(false) }),
+      api.getTables().then((res) => {
+        const map: Record<number, string> = {}
+        for (const t of res.data) map[t.table_number] = t.id
+        setTableMap(map)
+      }).catch((e) => { console.error('[Cajero] getTables failed:', e) }),
+      api.getConfig().then((cfg) => {
+        setConfig({
+          business_name: cfg.business_name || "Restaurante",
+          nit: cfg.nit || "",
+          address: cfg.address || "",
+          phone: cfg.phone || "",
+          include_iva: cfg.include_iva ?? true,
+        })
+      }).catch((e) => { console.error('[Cajero] getConfig failed:', e) }),
+    ])
 
     return () => {
       if (realtimeRef.current) {
@@ -221,26 +231,32 @@ function CajeroContent() {
   }, [apiProducts])
   const categories = useMemo(() => ["Todos", ...apiCategories.map((c) => c.name)], [apiCategories])
 
-  const filteredProducts = products.filter((p) => {
+  const filteredProducts = useMemo(() => products.filter((p) => {
     const matchesCat = selectedCategory === "Todos" || p.category === selectedCategory
     const matchesSearch = p.name.toLowerCase().includes(searchQuery.toLowerCase())
     return matchesCat && matchesSearch
-  })
+  }), [products, selectedCategory, searchQuery])
 
-  const addToOrder = (product: ProductoDisplay) => {
+  const paginatedProducts = useMemo(() =>
+    filteredProducts.slice(0, productPage * PRODUCTS_PAGE_SIZE),
+    [filteredProducts, productPage]
+  )
+  const hasMoreProducts = paginatedProducts.length < filteredProducts.length
+
+  const addToOrder = useCallback((product: ProductoDisplay) => {
     setOrderItems((prev) => {
       const existing = prev.find((i) => i.product.id === product.id)
       if (existing) return prev.map((i) => i.product.id === product.id ? { ...i, quantity: i.quantity + 1 } : i)
       return [...prev, { product, quantity: 1 }]
     })
     setTimeout(() => orderEndRef.current?.scrollIntoView({ behavior: "smooth" }), 50)
-  }
+  }, [])
 
-  const updateQuantity = (productId: string, delta: number) => {
+  const updateQuantity = useCallback((productId: string, delta: number) => {
     setOrderItems((prev) =>
       prev.map((i) => i.product.id === productId ? { ...i, quantity: Math.max(0, i.quantity + delta) } : i).filter((i) => i.quantity > 0)
     )
-  }
+  }, [])
 
   const handleInvoiceField = (field: keyof InvoiceData, value: string) => setInvoiceData((prev) => ({ ...prev, [field]: value }))
 
@@ -511,10 +527,23 @@ function CajeroContent() {
                 <p className="text-sm">No se encontraron productos para "{searchQuery}"</p>
               </div>
             ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-                {filteredProducts.map((product) => (
-                  <ProductCard key={product.id} product={product} onAdd={() => addToOrder(product)} />
-                ))}
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                  {paginatedProducts.map((product) => (
+                    <ProductCard key={product.id} product={product} onAdd={() => addToOrder(product)} />
+                  ))}
+                </div>
+                {hasMoreProducts && (
+                  <div className="flex justify-center py-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setProductPage((p) => p + 1)}
+                    >
+                      Mostrar más ({filteredProducts.length - paginatedProducts.length} restantes)
+                    </Button>
+                  </div>
+                )}
               </div>
             )}
           </div>

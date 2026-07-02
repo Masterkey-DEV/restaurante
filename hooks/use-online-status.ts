@@ -26,7 +26,17 @@ export function useOnlineStatus() {
 
   useEffect(() => {
     if (state.isOnline && state.mode === 'local') {
-      processSyncQueue()
+      const schedule = typeof window !== 'undefined' && 'requestIdleCallback' in window
+        ? window.requestIdleCallback
+        : (cb: () => void) => setTimeout(cb, 50)
+      const id = schedule(() => processSyncQueue())
+      return () => {
+        if (typeof window !== 'undefined' && 'cancelIdleCallback' in window) {
+          window.cancelIdleCallback(id as number)
+        } else {
+          clearTimeout(id as number)
+        }
+      }
     }
   }, [state.isOnline, state.mode])
 

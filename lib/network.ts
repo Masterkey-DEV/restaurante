@@ -39,7 +39,8 @@ export function setLocalServerUrl(url: string | null) {
     localStorage.removeItem(LOCAL_SERVER_URL_KEY)
   }
   currentState.localServerUrl = url || DEFAULT_LOCAL_URL
-  detectMode()
+  lastDetectionTime = 0
+  detectMode(true)
 }
 
 async function pingUrl(url: string, timeout = 3000): Promise<boolean> {
@@ -54,7 +55,11 @@ async function pingUrl(url: string, timeout = 3000): Promise<boolean> {
   }
 }
 
-export async function detectMode(): Promise<ConnectionMode> {
+let lastDetectionTime = 0
+let lastDetectionPromise: Promise<ConnectionMode> | null = null
+const DETECTION_TTL_MS = 5000
+
+async function detectModeInternal(): Promise<ConnectionMode> {
   const online = typeof navigator !== 'undefined' ? navigator.onLine : true
   currentState.isOnline = online
 
@@ -72,6 +77,21 @@ export async function detectMode(): Promise<ConnectionMode> {
   currentState.mode = 'offline'
   notifyListeners()
   return 'offline'
+}
+
+export async function detectMode(force = false): Promise<ConnectionMode> {
+  // Use cached result for a few seconds to avoid a /health ping on every API call.
+  if (!force && Date.now() - lastDetectionTime < DETECTION_TTL_MS && lastDetectionTime > 0) {
+    return currentState.mode
+  }
+  // If a detection is already in flight, share its result.
+  if (lastDetectionPromise) return lastDetectionPromise
+
+  lastDetectionPromise = detectModeInternal().finally(() => {
+    lastDetectionTime = Date.now()
+    lastDetectionPromise = null
+  })
+  return lastDetectionPromise
 }
 
 export function getActiveApiUrl(): string {
@@ -95,10 +115,10 @@ export function getNetworkState(): NetworkState {
 if (typeof window !== 'undefined') {
   window.addEventListener('online', () => {
     currentState.isOnline = true
-    detectMode()
+    detectMode(true)
   })
   window.addEventListener('offline', () => {
     currentState.isOnline = false
-    detectMode()
+    detectMode(true)
   })
 }

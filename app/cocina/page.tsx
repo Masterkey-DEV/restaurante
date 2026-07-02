@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { useKitchen, type KitchenOrder } from "@/hooks/use-kitchen"
+import { useNow } from "@/hooks/use-now"
 import type { OrderStatus } from "@/lib/types"
 import { createRealtime } from "@/lib/realtime"
 import { getNetworkState } from "@/lib/network"
@@ -25,13 +26,8 @@ import {
 function ElapsedTimer({ createdAt, readyAt }: { createdAt: string; readyAt?: string }) {
   const start = new Date(createdAt).getTime() || Date.now()
   const stop = readyAt ? new Date(readyAt).getTime() || Date.now() : null
-  const [elapsed, setElapsed] = useState(() => (stop ? stop - start : Date.now() - start))
-
-  useEffect(() => {
-    if (stop) return
-    const timer = setInterval(() => setElapsed(Date.now() - start), 1000)
-    return () => clearInterval(timer)
-  }, [start, stop])
+  const now = useNow(1000)
+  const elapsed = stop ? stop - start : now - start
 
   const totalSeconds = Math.max(0, Math.floor(elapsed / 1000))
   const h = Math.floor(totalSeconds / 3600)
