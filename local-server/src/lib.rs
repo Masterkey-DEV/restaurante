@@ -4,6 +4,7 @@ pub mod handlers;
 pub mod router;
 pub mod ws;
 pub mod auth;
+pub mod paths;
 
 use std::sync::Arc;
 use tokio::sync::broadcast;

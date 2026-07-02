@@ -1,11 +1,22 @@
 use std::sync::Arc;
-use restopro_local_server::{AppState, db::Database, router};
+use restopro_local_server::{handlers::backup, AppState, db::Database, paths, router};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    // Resolve stable data directory and environment variables.
+    let data_dir = paths::data_dir();
+    std::env::set_var("RESTOPRO_DATA_DIR", &data_dir);
+
+    if std::env::var("UPLOAD_DIR").is_err() {
+        std::env::set_var("UPLOAD_DIR", paths::uploads_dir().to_string_lossy().as_ref());
+    }
+
     let db_path = std::env::args()
         .nth(1)
-        .unwrap_or_else(|| "restopro.db".to_string());
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(paths::db_path)
+        .to_string_lossy()
+        .to_string();
 
     let port: u16 = std::env::var("LOCAL_SERVER_PORT")
         .ok()
@@ -21,7 +32,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         ws_tx,
     };
 
-    let app = router::create_router(state);
+    let app = router::create_router(state.clone());
+
+    // Hourly automatic backup.
+    let state_for_backup = state.clone();
+    tokio::spawn(async move {
+        backup::spawn_backup_scheduler(state_for_backup, 1).await;
+    });
 
     let addr = format!("0.0.0.0:{}", port);
     println!("[LocalServer] Iniciando en http://{}", addr);

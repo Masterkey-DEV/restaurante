@@ -11,3 +11,4 @@ pub mod audit;
 pub mod analytics;
 pub mod maintenance;
 pub mod upload;
+pub mod backup;

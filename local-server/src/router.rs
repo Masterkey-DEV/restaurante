@@ -4,12 +4,12 @@ use axum::{
     http::Method,
 };
 use tower_http::cors::{CorsLayer, Any};
-use tower_http::services::ServeDir;
+use tower_http::services::{ServeDir, ServeFile};
 
 use super::auth;
 use super::handlers::{
     products, tables, orders, payments, kitchen, cash_register, general,
-    reservations, notifications, audit, analytics, maintenance, upload,
+    reservations, notifications, audit, analytics, maintenance, upload, backup,
 };
 use super::ws;
 use super::AppState;
@@ -22,7 +22,7 @@ pub fn create_router(state: AppState) -> Router {
 
     let upload_dir = std::env::var("UPLOAD_DIR").unwrap_or_else(|_| "uploads".into());
 
-    Router::new()
+    let mut router = Router::new()
         // Static uploads
         .nest_service("/uploads", ServeDir::new(upload_dir))
 
@@ -32,6 +32,9 @@ pub fn create_router(state: AppState) -> Router {
 
         // Health
         .route("/api/health", get(general::health_check))
+
+        // Backup
+        .route("/api/backup", post(backup::create_backup))
 
         // Auth
         .route("/api/auth/login", post(auth::login))
@@ -146,7 +149,17 @@ pub fn create_router(state: AppState) -> Router {
         // Maintenance
         .route("/api/maintenance/migrate-recalc", post(maintenance::migrate_recalc))
 
-        // CORS
-        .layer(cors)
-        .with_state(state)
+        .with_state(state);
+
+    // Optional: serve the static Next.js frontend (for browser clients / Android).
+    // Set FRONTEND_DIST to the absolute path of the `out/` directory.
+    if let Ok(frontend_dir) = std::env::var("FRONTEND_DIST") {
+        let index = std::path::PathBuf::from(&frontend_dir).join("index.html");
+        router = router.nest_service(
+            "/",
+            ServeDir::new(frontend_dir).fallback(ServeFile::new(index)),
+        );
+    }
+
+    router.layer(cors)
 }
