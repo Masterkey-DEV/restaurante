@@ -663,9 +663,8 @@ function InventarioPanel() {
   }
 
   const openCreate = () => {
-    const available = products.filter((p) => !items.some((i) => i.product_id === p.id))
     setCreateForm({
-      product_id: available[0]?.id || "",
+      product_id: "",
       stock_current: "0",
       stock_minimum: "0",
       cost: "0",
@@ -780,16 +779,24 @@ function InventarioPanel() {
           </DialogHeader>
           <div className="grid gap-3 mt-2">
             <Label className="space-y-1 text-sm"><span>Producto</span>
-              <Select value={createForm.product_id} onValueChange={(v) => setCreateForm((f) => ({ ...f, product_id: v }))}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Seleccionar producto" />
-                </SelectTrigger>
-                <SelectContent>
-                  {products.filter((p) => !items.some((i) => i.product_id === p.id)).map((p) => (
-                    <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              {(() => {
+                const availableProducts = products.filter((p) => !items.some((i) => i.product_id === p.id))
+                if (availableProducts.length === 0) {
+                  return <div className="text-sm text-muted-foreground py-2">No hay productos disponibles para agregar.</div>
+                }
+                return (
+                  <Select value={createForm.product_id} onValueChange={(v) => setCreateForm((f) => ({ ...f, product_id: v }))}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Seleccionar producto" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {availableProducts.map((p) => (
+                        <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )
+              })()}
             </Label>
             <Label className="space-y-1 text-sm"><span>Stock actual</span>
               <Input type="number" value={createForm.stock_current} onChange={(e) => setCreateForm((f) => ({ ...f, stock_current: e.target.value }))} />
