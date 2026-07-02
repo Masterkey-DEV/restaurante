@@ -804,12 +804,12 @@ function InventarioPanel() {
               <Input value={createForm.unit_of_measure} onChange={(e) => setCreateForm((f) => ({ ...f, unit_of_measure: e.target.value }))} />
             </Label>
             <Label className="space-y-1 text-sm"><span>Proveedor (opcional)</span>
-              <Select value={createForm.supplier_id} onValueChange={(v) => setCreateForm((f) => ({ ...f, supplier_id: v }))}>
+              <Select value={createForm.supplier_id || "__none__"} onValueChange={(v) => setCreateForm((f) => ({ ...f, supplier_id: v === "__none__" ? "" : v }))}>
                 <SelectTrigger>
                   <SelectValue placeholder="Seleccionar proveedor" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="">Ninguno</SelectItem>
+                  <SelectItem value="__none__">Ninguno</SelectItem>
                   {suppliers.map((s) => (
                     <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>
                   ))}
