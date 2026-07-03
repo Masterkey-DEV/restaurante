@@ -333,6 +333,7 @@ function ProductosPanel() {
   const [catForm, setCatForm] = useState({ name: "", description: "" })
 
   const loadCategories = () => api.getCategories().then((c) => setCategories(c.data)).catch(() => {})
+  const loadProducts = () => api.getProducts().then((p) => setProducts(p.data)).catch(() => {})
 
   useEffect(() => {
     Promise.all([api.getProducts(), api.getCategories(), api.getConfig().catch(() => null)])
@@ -450,10 +451,11 @@ function ProductosPanel() {
   }
 
   const handleDeleteCat = async (id: string) => {
-    if (!confirm("¿Eliminar esta categoría? Los productos vinculados quedarán sin categoría.")) return
+    if (!confirm("¿Eliminar esta categoría? Todos los productos asociados serán eliminados permanentemente.")) return
     try {
       await api.deleteCategory(id)
-      setCategories((prev) => prev.filter((c) => c.id !== id))
+      await loadCategories()
+      await loadProducts()
     } catch (e: any) { alert(e.message) }
   }
 

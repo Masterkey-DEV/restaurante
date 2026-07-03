@@ -281,8 +281,32 @@ pub async fn delete_category(
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
     require_role(&user, &["gerente"])?;
-    let db = state.db.conn.lock().unwrap();
-    db.execute("UPDATE categories SET active = 0 WHERE id = ?1", [&id]).map_err(|e| err(&e))?;
+    let mut db = state.db.conn.lock().unwrap();
+    let tx = db.transaction().map_err(|e| err(&e))?;
+
+    // Find all products in this category and their local image paths.
+    let mut stmt = tx.prepare("SELECT id, image_path FROM products WHERE category_id = ?1").map_err(|e| err(&e))?;
+    let products: Vec<(String, Option<String>)> = stmt.query_map([&id], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+    }).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
+    stmt.finalize().map_err(|e| err(&e))?;
+
+    // Cascade delete dependent rows and the products themselves.
+    for (pid, image_path) in products {
+        tx.execute("DELETE FROM recipe_ingredients WHERE product_id = ?1", [&pid]).ok();
+        tx.execute("DELETE FROM inventory_movements WHERE product_id = ?1", [&pid]).ok();
+        tx.execute("DELETE FROM inventory WHERE product_id = ?1", [&pid]).ok();
+        tx.execute("DELETE FROM order_items WHERE product_id = ?1", [&pid]).ok();
+        tx.execute("UPDATE invoice_items SET product_id = NULL WHERE product_id = ?1", [&pid]).ok();
+        tx.execute("DELETE FROM products WHERE id = ?1", [&pid]).map_err(|e| err(&e))?;
+        if let Some(path) = image_path {
+            let _ = std::fs::remove_file(std::path::Path::new(&path));
+        }
+    }
+
+    tx.execute("DELETE FROM categories WHERE id = ?1", [&id]).map_err(|e| err(&e))?;
+    tx.commit().map_err(|e| err(&e))?;
+
     log_audit(&db, Some(&user.user_id), "eliminar", "categoria", Some(&id), None, None);
     Ok(Json(json!({ "success": true })))
 }
