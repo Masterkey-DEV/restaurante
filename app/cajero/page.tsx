@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo, useRef, useCallback, memo } from "react"
 import { useSearchParams, useRouter } from "next/navigation"
-import { Search, Minus, Plus, Save, CreditCard, ChevronDown, ChevronUp, UtensilsCrossed, Loader2, DollarSign, LogOut, AlertTriangle, ArrowDownToLine, ArrowUpFromLine, X, WifiOff } from "lucide-react"
+import { Search, Minus, Plus, Save, CreditCard, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, UtensilsCrossed, Loader2, DollarSign, LogOut, AlertTriangle, ArrowDownToLine, ArrowUpFromLine, X, WifiOff } from "lucide-react"
 import { toast } from "sonner"
 import { cn, resolveImageUrl } from "@/lib/utils"
 import { formatCOP, CURRENCY } from "@/lib/format"
@@ -75,6 +75,123 @@ function OrderItemRow({ item, onUpdate, onNotesChange }: { item: ItemOrden; onUp
         <input value={item.notes || ""} onChange={(e) => onNotesChange(e.target.value)}
           placeholder="Nota del producto (ej: sin sal, bien cocido)"
           className="w-full h-7 px-2 text-xs rounded border border-border bg-muted/30 focus:outline-none focus:ring-1 focus:ring-primary/50" />
+      )}
+    </div>
+  )
+}
+
+function CategorySlider({ categories, selected, onSelect }: { categories: string[]; selected: string; onSelect: (cat: string) => void }) {
+  const containerRef = useRef<HTMLDivElement>(null)
+  const itemRefs = useRef<Record<string, HTMLButtonElement | null>>({})
+  const [canLeft, setCanLeft] = useState(false)
+  const [canRight, setCanRight] = useState(false)
+  const [isDragging, setIsDragging] = useState(false)
+  const dragStart = useRef({ x: 0, scroll: 0, active: false })
+
+  const checkArrows = useCallback(() => {
+    const el = containerRef.current
+    if (!el) return
+    setCanLeft(el.scrollLeft > 1)
+    setCanRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 1)
+  }, [])
+
+  useEffect(() => {
+    checkArrows()
+    const el = containerRef.current
+    if (!el) return
+    el.addEventListener('scroll', checkArrows, { passive: true })
+    window.addEventListener('resize', checkArrows)
+    return () => {
+      el.removeEventListener('scroll', checkArrows)
+      window.removeEventListener('resize', checkArrows)
+    }
+  }, [checkArrows])
+
+  useEffect(() => {
+    const el = itemRefs.current[selected]
+    const container = containerRef.current
+    if (!el || !container) return
+    const target = el.offsetLeft - container.clientWidth / 2 + el.clientWidth / 2
+    container.scrollTo({ left: Math.max(0, target), behavior: 'smooth' })
+  }, [selected, categories])
+
+  const scrollBy = (dir: number) => {
+    const el = containerRef.current
+    if (!el) return
+    el.scrollBy({ left: dir * el.clientWidth * 0.7, behavior: 'smooth' })
+  }
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    const el = containerRef.current
+    if (!el) return
+    el.setPointerCapture(e.pointerId)
+    dragStart.current = { x: e.clientX, scroll: el.scrollLeft, active: true }
+    setIsDragging(true)
+  }
+
+  const onPointerMove = (e: React.PointerEvent) => {
+    if (!dragStart.current.active) return
+    const el = containerRef.current
+    if (!el) return
+    el.scrollLeft = dragStart.current.scroll + (dragStart.current.x - e.clientX)
+  }
+
+  const onPointerUp = (e: React.PointerEvent) => {
+    const el = containerRef.current
+    if (!el) return
+    try { el.releasePointerCapture(e.pointerId) } catch {}
+    dragStart.current.active = false
+    setIsDragging(false)
+  }
+
+  return (
+    <div className="relative group">
+      {canLeft && (
+        <button
+          type="button"
+          onClick={() => scrollBy(-1)}
+          className="absolute left-0 top-1/2 -translate-y-1/2 z-10 h-7 w-7 flex items-center justify-center rounded-full bg-background/90 border shadow-sm text-foreground hover:bg-muted"
+          aria-label="Desplazar izquierda"
+        >
+          <ChevronLeft className="h-4 w-4" />
+        </button>
+      )}
+      <div
+        ref={containerRef}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerLeave={onPointerUp}
+        className={cn(
+          "flex gap-1.5 overflow-x-auto pb-0.5 scrollbar-none select-none scroll-smooth snap-x snap-mandatory",
+          isDragging ? "cursor-grabbing" : "cursor-grab"
+        )}
+        style={{ touchAction: 'pan-y' }}
+      >
+        {categories.map((cat) => (
+          <button
+            key={cat}
+            ref={(el) => { itemRefs.current[cat] = el }}
+            type="button"
+            onClick={() => onSelect(cat)}
+            className={cn(
+              "px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all snap-start shrink-0",
+              selected === cat ? "bg-primary text-primary-foreground shadow-sm" : "bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground"
+            )}
+          >
+            {cat}
+          </button>
+        ))}
+      </div>
+      {canRight && (
+        <button
+          type="button"
+          onClick={() => scrollBy(1)}
+          className="absolute right-0 top-1/2 -translate-y-1/2 z-10 h-7 w-7 flex items-center justify-center rounded-full bg-background/90 border shadow-sm text-foreground hover:bg-muted"
+          aria-label="Desplazar derecha"
+        >
+          <ChevronRight className="h-4 w-4" />
+        </button>
       )}
     </div>
   )
@@ -512,13 +629,7 @@ function CajeroContent() {
                 </Button>
               </div>
             )}
-            <div className="flex gap-1.5 overflow-x-auto pb-0.5 scrollbar-none">
-              {categories.map((cat) => (
-                <button key={cat} onClick={() => setSelectedCategory(cat)}
-                  className={cn("px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all",
-                    selectedCategory === cat ? "bg-primary text-primary-foreground shadow-sm" : "bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground")}>{cat}</button>
-              ))}
-            </div>
+            <CategorySlider categories={categories} selected={selectedCategory} onSelect={setSelectedCategory} />
           </div>
           <div className="flex-1 overflow-auto p-4">
             {filteredProducts.length === 0 ? (
