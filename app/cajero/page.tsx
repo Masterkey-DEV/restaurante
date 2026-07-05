@@ -124,22 +124,21 @@ function CategorySlider({ categories, selected, onSelect }: { categories: string
   const onPointerDown = (e: React.PointerEvent) => {
     const el = containerRef.current
     if (!el) return
-    el.setPointerCapture(e.pointerId)
     dragStart.current = { x: e.clientX, scroll: el.scrollLeft, active: true }
-    setIsDragging(true)
   }
 
   const onPointerMove = (e: React.PointerEvent) => {
     if (!dragStart.current.active) return
     const el = containerRef.current
     if (!el) return
-    el.scrollLeft = dragStart.current.scroll + (dragStart.current.x - e.clientX)
+    const delta = Math.abs(e.clientX - dragStart.current.x)
+    if (delta > 5 && !isDragging) setIsDragging(true)
+    if (isDragging || delta > 5) {
+      el.scrollLeft = dragStart.current.scroll + (dragStart.current.x - e.clientX)
+    }
   }
 
-  const onPointerUp = (e: React.PointerEvent) => {
-    const el = containerRef.current
-    if (!el) return
-    try { el.releasePointerCapture(e.pointerId) } catch {}
+  const onPointerUp = () => {
     dragStart.current.active = false
     setIsDragging(false)
   }
