@@ -15,7 +15,7 @@
       {
         "label": "main",
         "title": "RestoPro",
-        "url": "login",
+        "url": "index.html",
         "width": 1366,
         "height": 768,
         "minWidth": 1024,

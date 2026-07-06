@@ -757,7 +757,7 @@ pub async fn get_invoices(
         customer_document_type: Option<String>, customer_document_number: Option<String>,
         customer_email: Option<String>, customer_phone: Option<String>, customer_address: Option<String>,
         subtotal: f64, iva: f64, iva_total: f64, total: f64, status: String, created_at: String,
-        table_id: Option<String>, table_number: Option<i64>,
+        _table_id: Option<String>, table_number: Option<i64>,
     }
 
     let rows: Vec<InvoiceRow> = stmt.query_map(param_refs.as_slice(), |row| {
@@ -767,7 +767,7 @@ pub async fn get_invoices(
             customer_email: row.get(6)?, customer_phone: row.get(7)?, customer_address: row.get(8)?,
             subtotal: row.get(9)?, iva: row.get(10)?, iva_total: row.get(11)?, total: row.get(12)?,
             status: row.get(13)?, created_at: row.get(14)?,
-            table_id: row.get::<_, Option<String>>(15)?, table_number: row.get(16)?,
+            _table_id: row.get::<_, Option<String>>(15)?, table_number: row.get(16)?,
         })
     }).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
 

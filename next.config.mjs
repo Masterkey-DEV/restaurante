@@ -4,12 +4,12 @@ const isTauriBuild = process.env.TAURI_BUILD === '1'
 const nextConfig = {
   output: isTauriBuild ? 'export' : 'standalone',
   distDir: isTauriBuild ? 'out' : '.next',
-  assetPrefix: isTauriBuild ? '.' : undefined,
+  assetPrefix: isTauriBuild ? '/' : undefined,
   images: {
     unoptimized: true,
     remotePatterns: [],
   },
-  trailingSlash: false,
+  trailingSlash: isTauriBuild ? true : false,
 }
 
 export default nextConfig
