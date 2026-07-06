@@ -108,14 +108,6 @@ pub fn save_default(app: &AppHandle, name: &str) -> Result<(), String> {
     save_printer(app, "default_printer", name)
 }
 
-pub fn read_kitchen(app: &AppHandle) -> Result<Option<String>, String> {
-    read_printer(app, "kitchen_printer")
-}
-
-pub fn save_kitchen(app: &AppHandle, name: &str) -> Result<(), String> {
-    save_printer(app, "kitchen_printer", name)
-}
-
 fn read_printer_config(app: &AppHandle, key: &str) -> Result<Option<PrinterConfig>, String> {
     let path = config_path(app)?;
     if !path.exists() {
@@ -175,15 +167,6 @@ impl PrintResult {
 pub enum PrinterConfig {
     Usb { name: String },
     Tcp { ip: String, port: u16 },
-}
-
-impl PrinterConfig {
-    pub fn display_name(&self) -> String {
-        match self {
-            PrinterConfig::Usb { name } => name.clone(),
-            PrinterConfig::Tcp { ip, port } => format!("Red {}:{}", ip, port),
-        }
-    }
 }
 
 #[cfg(windows)]
@@ -446,10 +429,6 @@ pub struct KitchenItem {
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct KitchenPrintPayload {
-    pub business_name: String,
-    pub nit: String,
-    pub address: String,
-    pub phone: String,
     pub order_number: String,
     pub created_at: String,
     pub table_number: Option<String>,
@@ -460,15 +439,6 @@ pub struct KitchenPrintPayload {
     pub items: Vec<KitchenItem>,
     #[serde(default = "default_width")]
     pub width_chars: Option<u8>,
-}
-
-pub fn print_kitchen_order(app: &AppHandle, payload: KitchenPrintPayload) -> Result<PrintResult, String> {
-    let config = read_kitchen_config(app)?.ok_or("No hay impresora de cocina configurada.")?;
-    eprintln!("[print] Impresora de cocina: {:?}", config);
-    eprintln!("[print] Payload cocina: {:?}", payload);
-    let data = build_escpos_kitchen(&payload);
-    eprintln!("[print] Bytes ESC/POS cocina generados: {}", data.len());
-    dispatch_print(&config, &data)
 }
 
 pub fn print_test_page(app: &AppHandle, printer_name: Option<String>) -> Result<PrintResult, String> {
