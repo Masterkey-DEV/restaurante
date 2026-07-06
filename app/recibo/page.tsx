@@ -180,7 +180,7 @@ function ReciboContent() {
 
   if (loading) {
     return (
-      <div className="flex h-[calc(100vh-4rem)] items-center justify-center text-muted-foreground text-sm gap-2">
+      <div className="flex h-full w-full items-center justify-center text-muted-foreground text-sm gap-2">
         <Loader2 className="h-4 w-4 animate-spin" />
         Cargando recibo...
       </div>
@@ -189,7 +189,7 @@ function ReciboContent() {
 
   if (error || !invoice) {
     return (
-      <div className="flex flex-col items-center justify-center h-[calc(100vh-4rem)] gap-3 text-muted-foreground">
+      <div className="flex flex-col items-center justify-center h-full w-full gap-3 text-muted-foreground">
         <p className="text-sm">{error || "Recibo no encontrado"}</p>
         <Link href="/cajero" className="text-primary text-sm underline">Volver a cajero</Link>
       </div>
@@ -197,7 +197,7 @@ function ReciboContent() {
   }
 
   return (
-    <div className="min-h-[calc(100vh-4rem)] bg-gray-100 flex flex-col items-center p-4">
+    <div className="h-full w-full overflow-auto bg-gray-100 flex flex-col items-center p-4">
       <div className="w-full max-w-[80mm] mb-4 flex items-center justify-between">
         <Link href="/cajero" className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
           <ArrowLeft className="h-4 w-4" />
@@ -241,7 +241,7 @@ function ReciboContent() {
 export default function ReciboPage() {
   return (
     <Suspense fallback={
-      <div className="flex h-[calc(100vh-4rem)] items-center justify-center text-muted-foreground text-sm gap-2">
+      <div className="flex h-full w-full items-center justify-center text-muted-foreground text-sm gap-2">
         <Loader2 className="h-4 w-4 animate-spin" />
         Cargando recibo...
       </div>

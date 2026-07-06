@@ -45,9 +45,9 @@ export default function GerentePage() {
   const ActivePanel = PANELS[tab]
 
   return (
-    <div className="p-6">
-      <h1 className="text-2xl font-bold mb-6">Panel de Administración</h1>
-      <div className="flex gap-2 mb-6 flex-wrap">
+    <div className="h-full w-full overflow-hidden flex flex-col p-4 md:p-6">
+      <h1 className="text-xl md:text-2xl font-bold mb-4 md:mb-6 shrink-0">Panel de Administración</h1>
+      <div className="flex gap-2 mb-4 md:mb-6 flex-wrap shrink-0">
         {TABS.map((t) => {
           const Icon = t.icon
           return (
@@ -59,7 +59,9 @@ export default function GerentePage() {
           )
         })}
       </div>
-      <ActivePanel />
+      <div className="flex-1 overflow-auto min-h-0 -mx-4 px-4 md:-mx-6 md:px-6">
+        <ActivePanel />
+      </div>
     </div>
   )
 }

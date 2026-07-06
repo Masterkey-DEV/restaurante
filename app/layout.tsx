@@ -46,13 +46,15 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="es" className={`${geistSans.variable} ${geistMono.variable} bg-background`} suppressHydrationWarning>
-      <body className="font-sans antialiased min-h-screen" suppressHydrationWarning>
+      <body className="font-sans antialiased h-screen w-screen overflow-hidden" suppressHydrationWarning>
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
           <AuthProvider>
             <ConnectionNotifier />
             <ErrorBoundary>
-              <Navbar />
-              <main className="pt-2">{children}</main>
+              <div className="flex h-full w-full flex-col overflow-hidden">
+                <Navbar />
+                <main className="relative flex-1 overflow-hidden bg-background min-h-0">{children}</main>
+              </div>
             </ErrorBoundary>
             <Toaster richColors position="top-right" />
             <ServiceWorkerRegister />

@@ -55,7 +55,7 @@ export default function TablesPage() {
 
   if (loading) {
     return (
-      <div className="flex h-[calc(100vh-4rem)] items-center justify-center text-muted-foreground text-sm gap-2">
+      <div className="flex h-full w-full items-center justify-center text-muted-foreground text-sm gap-2">
         <Loader2 className="h-4 w-4 animate-spin" />
         Cargando mesas...
       </div>
@@ -64,7 +64,7 @@ export default function TablesPage() {
 
   if (error) {
     return (
-      <div className="flex flex-col h-[calc(100vh-4rem)] items-center justify-center text-muted-foreground gap-3">
+      <div className="flex flex-col h-full w-full items-center justify-center text-muted-foreground gap-3">
         <p className="text-sm text-destructive font-medium">Error al cargar mesas</p>
         <p className="text-xs">{error}</p>
         <Button variant="outline" size="sm" onClick={refetch}>Reintentar</Button>
@@ -73,10 +73,10 @@ export default function TablesPage() {
   }
 
   return (
-    <div className="flex h-[calc(100vh-4rem)]">
-      <div className="flex-1 p-6 overflow-auto">
-        <div className="flex items-center justify-between mb-6">
-          <div className="flex items-center gap-6">
+    <div className="flex h-full w-full overflow-hidden">
+      <div className="flex-1 p-4 md:p-6 overflow-auto min-w-0">
+        <div className="flex items-center justify-between mb-4 md:mb-6">
+          <div className="flex flex-wrap items-center gap-3 md:gap-6">
             {Object.entries(statusConfig).map(([key, config]) => (
               <div key={key} className="flex items-center gap-2">
                 <span className={cn("w-3 h-3 rounded-full", config.dotColor)} />
@@ -86,12 +86,12 @@ export default function TablesPage() {
           </div>
         </div>
 
-        <div className="grid grid-cols-6 gap-4">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(7rem,1fr))] md:grid-cols-[repeat(auto-fill,minmax(8rem,1fr))] lg:grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] gap-3 md:gap-4">
           {tables.map((table) => {
             const config = statusConfig[table.status] || statusConfig.libre
             const isSelected = selectedTable?.id === table.id
             return (
-              <div key={table.id} className={cn("relative p-4 rounded-lg border-2 transition-all min-h-[120px] flex flex-col cursor-pointer",
+              <div key={table.id} className={cn("relative p-3 md:p-4 rounded-lg border-2 transition-all min-h-[7.5rem] flex flex-col cursor-pointer",
                 config.bgColor, config.textColor,
                 isSelected ? "border-primary ring-2 ring-primary/20" : "border-transparent",
                 "hover:shadow-md")} onClick={() => setSelectedTable(table)}>
@@ -136,7 +136,7 @@ export default function TablesPage() {
         </div>
       </div>
 
-      <div className="w-80 border-l border-border bg-card p-6 flex flex-col">
+      <div className="w-[25%] min-w-[16rem] max-w-[22rem] border-l border-border bg-card p-4 md:p-6 flex flex-col overflow-auto">
         {selectedTable ? (
           <>
             <div className="mb-6">

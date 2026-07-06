@@ -679,12 +679,12 @@ pub async fn get_invoices(
     // Single invoice by order_id
     if let Some(ref order_id) = q.order_id {
         let inv = db.query_row(
-            "SELECT id, order_id, invoice_number, customer_name, customer_document_type, customer_document_number, customer_email, customer_phone, customer_address, subtotal, iva, iva_total, total, status, created_at FROM invoices WHERE order_id = ?1",
+            "SELECT id, order_id, invoice_number, customer_name, customer_document_type, customer_document_number, customer_email, customer_phone, customer_address, subtotal, iva, iva_total, discount, total, status, created_at FROM invoices WHERE order_id = ?1",
             [order_id.as_str()], |row| Ok(Invoice {
                 id: row.get(0)?, order_id: row.get(1)?, invoice_number: row.get(2)?, customer_name: row.get(3)?,
                 customer_document_type: row.get(4)?, customer_document_number: row.get(5)?, customer_email: row.get(6)?,
                 customer_phone: row.get(7)?, customer_address: row.get(8)?, subtotal: row.get(9)?,
-                iva: row.get(10)?, iva_total: row.get(11)?, total: row.get(12)?, status: row.get(13)?, created_at: row.get(14)?,
+                iva: row.get(10)?, iva_total: row.get(11)?, discount: row.get(12)?, total: row.get(13)?, status: row.get(14)?, created_at: row.get(15)?,
                 invoice_items: None,
             }),
         ).ok();
@@ -730,7 +730,7 @@ pub async fn get_invoices(
     let data_sql = format!(
         "SELECT i.id, i.order_id, i.invoice_number, i.customer_name, i.customer_document_type, \
          i.customer_document_number, i.customer_email, i.customer_phone, i.customer_address, \
-         i.subtotal, i.iva, i.iva_total, i.total, i.status, i.created_at, \
+         i.subtotal, i.iva, i.iva_total, i.discount, i.total, i.status, i.created_at, \
          ot.table_id, t.table_number \
          FROM invoices i \
          LEFT JOIN order_tables ot ON ot.order_id = i.order_id \
@@ -756,7 +756,7 @@ pub async fn get_invoices(
         id: String, order_id: String, invoice_number: String, customer_name: Option<String>,
         customer_document_type: Option<String>, customer_document_number: Option<String>,
         customer_email: Option<String>, customer_phone: Option<String>, customer_address: Option<String>,
-        subtotal: f64, iva: f64, iva_total: f64, total: f64, status: String, created_at: String,
+        subtotal: f64, iva: f64, iva_total: f64, discount: f64, total: f64, status: String, created_at: String,
         _table_id: Option<String>, table_number: Option<i64>,
     }
 
@@ -765,9 +765,9 @@ pub async fn get_invoices(
             id: row.get(0)?, order_id: row.get(1)?, invoice_number: row.get(2)?, customer_name: row.get(3)?,
             customer_document_type: row.get(4)?, customer_document_number: row.get(5)?,
             customer_email: row.get(6)?, customer_phone: row.get(7)?, customer_address: row.get(8)?,
-            subtotal: row.get(9)?, iva: row.get(10)?, iva_total: row.get(11)?, total: row.get(12)?,
-            status: row.get(13)?, created_at: row.get(14)?,
-            _table_id: row.get::<_, Option<String>>(15)?, table_number: row.get(16)?,
+            subtotal: row.get(9)?, iva: row.get(10)?, iva_total: row.get(11)?, discount: row.get(12)?,
+            total: row.get(13)?, status: row.get(14)?, created_at: row.get(15)?,
+            _table_id: row.get::<_, Option<String>>(16)?, table_number: row.get(17)?,
         })
     }).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
 
@@ -777,7 +777,7 @@ pub async fn get_invoices(
             "customer_name": r.customer_name, "customer_document_type": r.customer_document_type,
             "customer_document_number": r.customer_document_number, "customer_email": r.customer_email,
             "customer_phone": r.customer_phone, "customer_address": r.customer_address,
-            "subtotal": r.subtotal, "iva": r.iva, "iva_total": r.iva_total, "total": r.total,
+            "subtotal": r.subtotal, "iva": r.iva, "iva_total": r.iva_total, "discount": r.discount, "total": r.total,
             "status": r.status, "created_at": r.created_at,
             "table_number": r.table_number,
         })
@@ -792,12 +792,12 @@ pub async fn get_invoice_by_id(
 ) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
     let db = state.db.conn.lock().unwrap();
     let mut inv = db.query_row(
-        "SELECT id, order_id, invoice_number, customer_name, customer_document_type, customer_document_number, customer_email, customer_phone, customer_address, subtotal, iva, iva_total, total, status, created_at FROM invoices WHERE id = ?1",
+        "SELECT id, order_id, invoice_number, customer_name, customer_document_type, customer_document_number, customer_email, customer_phone, customer_address, subtotal, iva, iva_total, discount, total, status, created_at FROM invoices WHERE id = ?1",
         [&id], |row| Ok(Invoice {
             id: row.get(0)?, order_id: row.get(1)?, invoice_number: row.get(2)?, customer_name: row.get(3)?,
             customer_document_type: row.get(4)?, customer_document_number: row.get(5)?, customer_email: row.get(6)?,
             customer_phone: row.get(7)?, customer_address: row.get(8)?, subtotal: row.get(9)?,
-            iva: row.get(10)?, iva_total: row.get(11)?, total: row.get(12)?, status: row.get(13)?, created_at: row.get(14)?,
+            iva: row.get(10)?, iva_total: row.get(11)?, discount: row.get(12)?, total: row.get(13)?, status: row.get(14)?, created_at: row.get(15)?,
             invoice_items: None,
         }),
     ).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Factura no encontrada".into() })))?;
@@ -824,15 +824,15 @@ pub async fn create_invoice(
     let invoice_id = Database::generate_id();
     let invoice_num = format!("INV-{}", chrono::Utc::now().timestamp_millis());
 
-    let (order_subtotal, order_iva, order_total): (f64, f64, f64) = db.query_row(
-        "SELECT subtotal, iva, total FROM orders WHERE id = ?1",
+    let (order_subtotal, order_iva, order_discount, order_total): (f64, f64, f64, f64) = db.query_row(
+        "SELECT subtotal, iva, discount, total FROM orders WHERE id = ?1",
         [&req.order_id],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
     ).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Pedido no encontrado".into() })))?;
 
     db.execute(
-        "INSERT INTO invoices (id, order_id, invoice_number, customer_name, customer_document_type, customer_document_number, customer_email, customer_phone, customer_address, subtotal, iva, iva_total, total, status, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,'emitida',?14)",
-        rusqlite::params![invoice_id, req.order_id, invoice_num, req.customer_name, req.customer_document_type, req.customer_document_number, req.customer_email, req.customer_phone, req.customer_address, order_subtotal, order_iva, order_iva, order_total, now],
+        "INSERT INTO invoices (id, order_id, invoice_number, customer_name, customer_document_type, customer_document_number, customer_email, customer_phone, customer_address, subtotal, iva, iva_total, discount, total, status, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,'emitida',?15)",
+        rusqlite::params![invoice_id, req.order_id, invoice_num, req.customer_name, req.customer_document_type, req.customer_document_number, req.customer_email, req.customer_phone, req.customer_address, order_subtotal, order_iva, order_iva, order_discount, order_total, now],
     ).map_err(|e| err(&e))?;
 
     // Create invoice items (IVA temporarily disabled until DIAN integration)
@@ -847,12 +847,12 @@ pub async fn create_invoice(
 
     db.execute("UPDATE invoices SET email_sent = 1, sent_at = ?1 WHERE id = ?2", [&now, &invoice_id]).ok();
 
-    let inv = db.query_row("SELECT id, order_id, invoice_number, customer_name, customer_document_type, customer_document_number, customer_email, customer_phone, customer_address, subtotal, iva, iva_total, total, status, created_at FROM invoices WHERE id = ?1",
+    let inv = db.query_row("SELECT id, order_id, invoice_number, customer_name, customer_document_type, customer_document_number, customer_email, customer_phone, customer_address, subtotal, iva, iva_total, discount, total, status, created_at FROM invoices WHERE id = ?1",
         [&invoice_id], |row| Ok(Invoice {
             id: row.get(0)?, order_id: row.get(1)?, invoice_number: row.get(2)?, customer_name: row.get(3)?,
             customer_document_type: row.get(4)?, customer_document_number: row.get(5)?, customer_email: row.get(6)?,
             customer_phone: row.get(7)?, customer_address: row.get(8)?, subtotal: row.get(9)?,
-            iva: row.get(10)?, iva_total: row.get(11)?, total: row.get(12)?, status: row.get(13)?, created_at: row.get(14)?,
+            iva: row.get(10)?, iva_total: row.get(11)?, discount: row.get(12)?, total: row.get(13)?, status: row.get(14)?, created_at: row.get(15)?,
             invoice_items: None,
         }),
     ).map_err(|e| err(&e))?;

@@ -138,10 +138,12 @@ function buildTicketHTML(data: TicketData, paperSize: PaperSize = "80mm"): strin
     ? `<div class="qr-wrap"><img src="${inv.qr_code}" width="${is58 ? 60 : 80}" height="${is58 ? 60 : 80}" alt="QR" style="image-rendering:pixelated;"/></div>`
     : ""
 
+  const discountTotal = inv.discount ?? 0
   const taxRows = [
     `<div class="total-row"><span>Subtotal</span><span>${fmt(subtotal)}</span></div>`,
   ]
   if (ivaTotal > 0) taxRows.push(`<div class="total-row"><span>IVA (19%)</span><span>${fmt(ivaTotal)}</span></div>`)
+  if (discountTotal > 0) taxRows.push(`<div class="total-row" style="color:#15803d"><span>Descuento</span><span>-${fmt(discountTotal)}</span></div>`)
   if (impoconsumo > 0) taxRows.push(`<div class="total-row"><span>Impoconsumo</span><span>${fmt(impoconsumo)}</span></div>`)
   if (impuestoBolsas > 0) taxRows.push(`<div class="total-row"><span>Imp. bolsas</span><span>${fmt(impuestoBolsas)}</span></div>`)
 

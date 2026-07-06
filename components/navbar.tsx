@@ -43,7 +43,7 @@ export function Navbar() {
   }
 
   return (
-    <header className="sticky top-0 z-50 w-full border-b border-border bg-card">
+    <header className="shrink-0 z-50 w-full border-b border-border bg-card">
       <div className="flex h-16 items-center justify-between px-6">
         <div className="flex items-center gap-8">
           <Link href={user?.role === "gerente" ? "/gerente" : user?.role === "cocinero" ? "/cocina" : "/cajero"} className="flex items-center gap-2">

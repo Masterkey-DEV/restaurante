@@ -1,6 +1,6 @@
 export default function CajeroLoading() {
   return (
-    <div className="p-4 h-[calc(100vh-4rem)] animate-pulse">
+    <div className="p-4 h-full w-full animate-pulse">
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 h-full">
         <div className="lg:col-span-2 space-y-4">
           <div className="h-10 bg-muted rounded-lg" />

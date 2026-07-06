@@ -20,13 +20,13 @@ fn set_default_printer(app: tauri::AppHandle, name: String) -> Result<(), String
 }
 
 #[tauri::command]
-fn get_kitchen_printer(app: tauri::AppHandle) -> Result<Option<String>, String> {
-    print::read_kitchen(&app)
+fn get_kitchen_printer(app: tauri::AppHandle) -> Result<Option<print::PrinterConfig>, String> {
+    print::read_kitchen_config(&app)
 }
 
 #[tauri::command]
-fn set_kitchen_printer(app: tauri::AppHandle, name: String) -> Result<(), String> {
-    print::save_kitchen(&app, &name)
+fn set_kitchen_printer(app: tauri::AppHandle, config: print::PrinterConfig) -> Result<(), String> {
+    print::save_kitchen_config(&app, &config)
 }
 
 #[tauri::command]
@@ -36,7 +36,14 @@ fn print_invoice(app: tauri::AppHandle, payload: print::PrintPayload) -> Result<
 
 #[tauri::command]
 fn print_kitchen_order(app: tauri::AppHandle, payload: print::KitchenPrintPayload) -> Result<print::PrintResult, String> {
-    print::print_kitchen_order(&app, payload)
+    let config = print::read_kitchen_config(&app)?.ok_or("No hay impresora de cocina configurada.")?;
+    tauri::async_runtime::spawn(async move {
+        let data = print::build_escpos_kitchen(&payload);
+        if let Err(e) = print::dispatch_print(&config, &data) {
+            eprintln!("[print] Error impresión cocina: {}", e);
+        }
+    });
+    Ok(print::PrintResult::ok("Comanda enviada a cocina"))
 }
 
 #[tauri::command]

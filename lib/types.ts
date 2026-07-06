@@ -287,6 +287,7 @@ export interface Invoice {
   subtotal: number
   iva: number
   iva_total: number
+  discount: number
   total: number
   status: string
   created_at: string

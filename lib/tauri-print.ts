@@ -29,6 +29,7 @@ export interface PrintPayload {
   items: { description: string; quantity: number; unit_price: number; subtotal: number }[]
   subtotal: number
   iva: number
+  discount: number
   total: number
   payments: { type: string; amount: number }[]
   change: number
@@ -55,14 +56,14 @@ export async function setDefaultPrinter(name: string): Promise<void> {
   return getInvoke()("set_default_printer", { name })
 }
 
-export async function getKitchenPrinter(): Promise<string | null> {
+export async function getKitchenPrinter(): Promise<PrinterConfig | null> {
   if (!isTauri()) return null
-  return getInvoke()<string | null>("get_kitchen_printer")
+  return getInvoke()<PrinterConfig | null>("get_kitchen_printer")
 }
 
-export async function setKitchenPrinter(name: string): Promise<void> {
+export async function setKitchenPrinter(config: PrinterConfig): Promise<void> {
   if (!isTauri()) return
-  return getInvoke()("set_kitchen_printer", { name })
+  return getInvoke()("set_kitchen_printer", { config })
 }
 
 export interface PrintResult {
@@ -83,10 +84,16 @@ export interface KitchenPrintPayload {
   order_number: string
   created_at: string
   table_number?: string | null
+  customer_name?: string
   notes?: string
+  accompaniments?: string
   items: { name: string; quantity: number; notes?: string }[]
   width_chars?: number
 }
+
+export type PrinterConfig =
+  | { type: "usb"; name: string }
+  | { type: "tcp"; ip: string; port: number }
 
 export interface KitchenOrderLike {
   id: string
@@ -163,6 +170,7 @@ export function buildPrintPayload(
     })),
     subtotal: sanitizeMoney(inv.subtotal ?? inv.total ?? 0),
     iva: sanitizeMoney(inv.iva_total ?? 0),
+    discount: sanitizeMoney(inv.discount ?? 0),
     total: sanitizeMoney(inv.total ?? 0),
     payments: (data.payments || [])
       .filter((p) => p && typeof p.type === "string")
@@ -193,6 +201,7 @@ export function buildTicketData(
       total: sanitizeMoney(inv.total ?? 0),
       subtotal: sanitizeMoney(inv.subtotal ?? inv.total ?? 0),
       iva_total: sanitizeMoney(inv.iva_total ?? 0),
+      discount: sanitizeMoney(inv.discount ?? 0),
     },
     order: data.order,
     payments: (data.payments || [])

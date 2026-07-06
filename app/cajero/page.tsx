@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo, useRef, useCallback, memo } from "react"
 import { useSearchParams, useRouter } from "next/navigation"
-import { Search, Minus, Plus, Save, CreditCard, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, UtensilsCrossed, Loader2, DollarSign, LogOut, AlertTriangle, ArrowDownToLine, ArrowUpFromLine, X, WifiOff } from "lucide-react"
+import { Search, Minus, Plus, Save, CreditCard, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, UtensilsCrossed, Loader2, DollarSign, LogOut, AlertTriangle, ArrowDownToLine, ArrowUpFromLine, X, WifiOff, Printer } from "lucide-react"
 import { toast } from "sonner"
 import { cn, resolveImageUrl } from "@/lib/utils"
 import { formatCOP, CURRENCY } from "@/lib/format"
@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button"
 import { Suspense } from "react"
 import { createRealtime } from "@/lib/realtime"
 import { getNetworkState } from "@/lib/network"
+import { isTauri, printKitchenOrderNative, type KitchenPrintPayload } from "@/lib/tauri-print"
 
 interface ProductoDisplay {
   id: string
@@ -231,6 +232,9 @@ function CajeroContent() {
   const PRODUCTS_PAGE_SIZE = 60
   const [orderItems, setOrderItems] = useState<ItemOrden[]>([])
   const [additionalNotes, setAdditionalNotes] = useState("")
+  const [accompaniments, setAccompaniments] = useState("")
+  const [discount, setDiscount] = useState("")
+  const [lastKitchenTicket, setLastKitchenTicket] = useState<null | KitchenPrintPayload>(null)
 
   useEffect(() => {
     setProductPage(1)
@@ -466,12 +470,25 @@ function CajeroContent() {
         table_id: tableId || undefined,
         notes: additionalNotes || undefined,
         items: orderItems.map((i) => ({ product_id: i.product.id, quantity: i.quantity, unit_price: i.product.price, notes: i.notes })),
+        discount: discountAmount,
       })
       setOrderItems([])
       setAdditionalNotes("")
+      setAccompaniments("")
+      setDiscount("")
       toast.success("Orden guardada exitosamente")
     } catch (e: any) { toast.error(e.message || "Error al guardar orden") }
     finally { setSavingDraft(false) }
+  }
+
+  const handleReprintKitchen = async () => {
+    if (!lastKitchenTicket) return
+    try {
+      await printKitchenOrderNative(lastKitchenTicket)
+      toast.success("Comanda reenviada a cocina")
+    } catch (e: any) {
+      toast.error(e.message || "Error al reimprimir comanda")
+    }
   }
 
   const handleConfirmPayment = async (splits: { type: string; amount: number; reference?: string }[]) => {
@@ -483,6 +500,7 @@ function CajeroContent() {
         table_id: tableId || undefined,
         notes: additionalNotes || undefined,
         items: orderItems.map((i) => ({ product_id: i.product.id, quantity: i.quantity, unit_price: i.product.price, notes: i.notes })),
+        discount: discountAmount,
       })
       const hasCustomerData = !!invoiceData.clientName
 
@@ -505,8 +523,28 @@ function CajeroContent() {
           toast.success("Pago procesado exitosamente")
         }
       }
+      const kitchenPayload: KitchenPrintPayload = {
+        business_name: config?.business_name || "Restaurante",
+        nit: config?.nit || "",
+        address: config?.address || "",
+        phone: config?.phone || "",
+        order_number: order.id.slice(0, 8).toUpperCase(),
+        created_at: new Date().toISOString(),
+        table_number: activeTableNumber || undefined,
+        customer_name: invoiceData.clientName || undefined,
+        notes: additionalNotes || undefined,
+        accompaniments: accompaniments || undefined,
+        items: orderItems.map((i) => ({ name: i.product.name, quantity: i.quantity, notes: i.notes })),
+      }
+      setLastKitchenTicket(kitchenPayload)
+      if (isTauri()) {
+        printKitchenOrderNative(kitchenPayload).catch((e) => console.error("[Cajero] Error enviando a cocina:", e))
+      }
+
       setOrderItems([])
       setAdditionalNotes("")
+      setAccompaniments("")
+      setDiscount("")
       setPaymentModalOpen(false)
       refreshLiveTotals()
       const change = (paymentResult as any)?.change || 0
@@ -527,14 +565,16 @@ function CajeroContent() {
     () => generateInvoiceSummary(orderItems.map((i) => ({ quantity: i.quantity, unit_price: i.product.price, iva_percentage: includeIva ? productIvaMap[i.product.id] : 0 }))),
     [orderItems, productIvaMap]
   )
+  const discountAmount = Math.max(0, Number(discount) || 0)
+  const finalTotal = Math.max(0, total - discountAmount)
 
   if (registerOpen === null || productsLoading) {
-    return <div className="flex h-[calc(100vh-4rem)] items-center justify-center text-muted-foreground text-sm gap-2"><Loader2 className="h-4 w-4 animate-spin" />Cargando...</div>
+    return <div className="flex h-full w-full items-center justify-center text-muted-foreground text-sm gap-2"><Loader2 className="h-4 w-4 animate-spin" />Cargando...</div>
   }
 
   if (showOpenRegister) {
     return (
-      <div className="flex h-[calc(100vh-4rem)] items-center justify-center bg-gradient-to-br from-background to-muted p-4">
+      <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-background to-muted p-4">
         <div className="bg-card border border-border rounded-2xl p-8 max-w-sm w-full shadow-lg space-y-6">
           <div className="text-center">
             <div className="inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-primary mb-4">
@@ -579,7 +619,7 @@ function CajeroContent() {
           <span className="text-amber-300">Modo offline — Solo pagos en efectivo. {pendingCount > 0 ? `${pendingCount} operaciones pendientes de sincronizar.` : ''}</span>
         </div>
       )}
-      <div className="flex h-[calc(100vh-4rem)]">
+      <div className="flex h-full w-full overflow-hidden">
         <div className="flex-1 flex flex-col overflow-hidden">
           <div className="p-4 border-b border-border space-y-3 shrink-0">
             <div className="flex items-center gap-3">
@@ -638,7 +678,7 @@ function CajeroContent() {
               </div>
             ) : (
               <div className="space-y-3">
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-3">
                   {paginatedProducts.map((product) => (
                     <ProductCard key={product.id} product={product} onAdd={() => addToOrder(product)} />
                   ))}
@@ -659,14 +699,14 @@ function CajeroContent() {
           </div>
         </div>
 
-        <div className="w-80 border-l border-border bg-card flex flex-col shrink-0">
+        <div className="w-[25%] min-w-[18rem] max-w-[26rem] border-l border-border bg-card flex flex-col shrink-0">
           <div className="px-4 py-3.5 border-b border-border flex items-center justify-between shrink-0">
             <h2 className="font-bold text-base">Orden actual</h2>
             <input type="number" value={manualTableNumber} onChange={(e) => setManualTableNumber(e.target.value)}
               placeholder="Mesa #" min="1"
               className="w-20 h-7 text-xs text-center rounded-lg border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/50" />
           </div>
-          <div className="flex-1 overflow-auto px-4 py-3 min-h-[200px]">
+          <div className="flex-1 overflow-auto px-4 py-3 min-h-[8rem]">
             {orderItems.length === 0 ? (
               <div className="flex flex-col items-center justify-center h-full text-muted-foreground gap-2 py-10">
                 <UtensilsCrossed className="h-8 w-8 opacity-25" />
@@ -689,13 +729,29 @@ function CajeroContent() {
               {!includeIva && (
                 <div className="text-xs text-amber-600 bg-amber-50 border border-amber-200 rounded px-2 py-1">IVA deshabilitado globalmente</div>
               )}
-              <div className="flex justify-between font-bold text-lg pt-2 border-t-2 border-border"><span>Total</span><span className="tabular-nums text-primary">{formatCOP(total)}</span></div>
+              <div className="space-y-1">
+                <label className="block text-xs font-medium text-muted-foreground">Descuento ({CURRENCY})</label>
+                <input type="number" min={0} value={discount} onChange={(e) => setDiscount(e.target.value)}
+                  placeholder="0"
+                  className="w-full h-8 px-2 text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/50" />
+              </div>
+              {discountAmount > 0 && (
+                <div className="flex justify-between text-sm text-green-600"><span>Descuento aplicado</span><span className="tabular-nums">-{formatCOP(discountAmount)}</span></div>
+              )}
+              <div className="flex justify-between font-bold text-lg pt-2 border-t-2 border-border"><span>Total</span><span className="tabular-nums text-primary">{formatCOP(finalTotal)}</span></div>
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-muted-foreground mb-1.5">Notas adicionales</label>
-              <textarea value={additionalNotes} onChange={(e) => setAdditionalNotes(e.target.value)} placeholder="Instrucciones especiales..." rows={2}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-border bg-background resize-none focus:outline-none focus:ring-1 focus:ring-primary/50 transition-all" />
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-muted-foreground mb-1.5">Notas adicionales</label>
+                <textarea value={additionalNotes} onChange={(e) => setAdditionalNotes(e.target.value)} placeholder="Instrucciones especiales..." rows={2}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-border bg-background resize-none focus:outline-none focus:ring-1 focus:ring-primary/50 transition-all" />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-muted-foreground mb-1.5">Acompañantes / principio / sopa</label>
+                <textarea value={accompaniments} onChange={(e) => setAccompaniments(e.target.value)} placeholder="Ej: arroz, ensalada, sopa..." rows={2}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-border bg-background resize-none focus:outline-none focus:ring-1 focus:ring-primary/50 transition-all" />
+              </div>
             </div>
 
             <div className="space-y-3 border border-border/60 rounded-xl p-4 bg-muted/20">
@@ -754,10 +810,16 @@ function CajeroContent() {
                 <CreditCard className="h-5 w-5" /> Pagar
               </button>
             </div>
+            {lastKitchenTicket && (
+              <button onClick={handleReprintKitchen}
+                className="w-full flex items-center justify-center gap-2 py-2.5 rounded-lg border border-border text-sm font-semibold hover:bg-muted transition-colors">
+                <Printer className="h-4 w-4" /> Reimprimir comanda de cocina
+              </button>
+            )}
           </div>
         </div>
       </div>
-      <MixedPaymentModal open={paymentModalOpen} onClose={() => setPaymentModalOpen(false)} total={total} onConfirm={handleConfirmPayment} processing={processing} isOffline={isOffline} />
+      <MixedPaymentModal open={paymentModalOpen} onClose={() => setPaymentModalOpen(false)} total={finalTotal} onConfirm={handleConfirmPayment} processing={processing} isOffline={isOffline} />
     </>
   )
 }
@@ -765,7 +827,7 @@ function CajeroContent() {
 export default function CajeroPage() {
   return (
     <Suspense fallback={
-      <div className="flex h-[calc(100vh-4rem)] items-center justify-center text-muted-foreground text-sm">Cargando...</div>
+      <div className="flex h-full w-full items-center justify-center text-muted-foreground text-sm">Cargando...</div>
     }>
       <CajeroContent />
     </Suspense>

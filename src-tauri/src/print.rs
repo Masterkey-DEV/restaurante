@@ -116,6 +116,48 @@ pub fn save_kitchen(app: &AppHandle, name: &str) -> Result<(), String> {
     save_printer(app, "kitchen_printer", name)
 }
 
+fn read_printer_config(app: &AppHandle, key: &str) -> Result<Option<PrinterConfig>, String> {
+    let path = config_path(app)?;
+    if !path.exists() {
+        return Ok(None);
+    }
+    let contents = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let cfg: serde_json::Value = serde_json::from_str(&contents).unwrap_or_default();
+    if let Some(v) = cfg.get(key) {
+        // Legacy string config -> USB
+        if let Some(s) = v.as_str() {
+            if !s.is_empty() {
+                return Ok(Some(PrinterConfig::Usb { name: s.to_string() }));
+            }
+        } else {
+            return serde_json::from_value(v.clone()).map_err(|e| e.to_string());
+        }
+    }
+    Ok(None)
+}
+
+fn save_printer_config(app: &AppHandle, key: &str, config: &PrinterConfig) -> Result<(), String> {
+    let path = config_path(app)?;
+    let mut cfg: serde_json::Value = if path.exists() {
+        std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    } else {
+        serde_json::json!({})
+    };
+    cfg[key] = serde_json::to_value(config).map_err(|e| e.to_string())?;
+    std::fs::write(&path, cfg.to_string()).map_err(|e| e.to_string())
+}
+
+pub fn read_kitchen_config(app: &AppHandle) -> Result<Option<PrinterConfig>, String> {
+    read_printer_config(app, "kitchen_printer")
+}
+
+pub fn save_kitchen_config(app: &AppHandle, config: &PrinterConfig) -> Result<(), String> {
+    save_printer_config(app, "kitchen_printer", config)
+}
+
 #[derive(Serialize, Clone, Debug)]
 pub struct PrintResult {
     pub success: bool,
@@ -125,6 +167,22 @@ pub struct PrintResult {
 impl PrintResult {
     fn ok(message: impl Into<String>) -> Self {
         Self { success: true, message: message.into() }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(tag = "type")]
+pub enum PrinterConfig {
+    Usb { name: String },
+    Tcp { ip: String, port: u16 },
+}
+
+impl PrinterConfig {
+    pub fn display_name(&self) -> String {
+        match self {
+            PrinterConfig::Usb { name } => name.clone(),
+            PrinterConfig::Tcp { ip, port } => format!("Red {}:{}", ip, port),
+        }
     }
 }
 
@@ -345,6 +403,28 @@ pub fn print_raw(_printer_name: &str, _data: &[u8]) -> Result<PrintResult, Strin
     Err("Impresión nativa solo está disponible en Windows".into())
 }
 
+pub fn print_raw_tcp(ip: &str, port: u16, data: &[u8]) -> Result<PrintResult, String> {
+    use std::io::Write;
+    use std::net::TcpStream;
+    use std::time::Duration;
+
+    let addr = format!("{}:{}", ip, port);
+    let mut stream = TcpStream::connect(&addr).map_err(|e| {
+        format!("No se pudo conectar a la impresora de cocina en {}: {}", addr, e)
+    })?;
+    stream.set_write_timeout(Some(Duration::from_secs(5))).ok();
+    stream.write_all(data).map_err(|e| format!("Error enviando datos a {}: {}", addr, e))?;
+    stream.flush().map_err(|e| format!("Error al enviar ticket a {}: {}", addr, e))?;
+    Ok(PrintResult::ok("Ticket enviado por red"))
+}
+
+pub fn dispatch_print(config: &PrinterConfig, data: &[u8]) -> Result<PrintResult, String> {
+    match config {
+        PrinterConfig::Usb { name } => print_raw(name, data),
+        PrinterConfig::Tcp { ip, port } => print_raw_tcp(ip, *port, data),
+    }
+}
+
 pub fn print_invoice(app: &AppHandle, payload: PrintPayload) -> Result<PrintResult, String> {
     let printer = read_default(app)?.ok_or("No hay impresora configurada. Seleccioná una primero.")?;
     eprintln!("[print] Impresora por defecto: {printer}");
@@ -373,7 +453,9 @@ pub struct KitchenPrintPayload {
     pub order_number: String,
     pub created_at: String,
     pub table_number: Option<String>,
+    pub customer_name: Option<String>,
     pub notes: Option<String>,
+    pub accompaniments: Option<String>,
     #[serde(default = "default_empty_kitchen_items")]
     pub items: Vec<KitchenItem>,
     #[serde(default = "default_width")]
@@ -381,12 +463,12 @@ pub struct KitchenPrintPayload {
 }
 
 pub fn print_kitchen_order(app: &AppHandle, payload: KitchenPrintPayload) -> Result<PrintResult, String> {
-    let printer = read_kitchen(app)?.ok_or("No hay impresora de cocina configurada.")?;
-    eprintln!("[print] Impresora de cocina: {printer}");
+    let config = read_kitchen_config(app)?.ok_or("No hay impresora de cocina configurada.")?;
+    eprintln!("[print] Impresora de cocina: {:?}", config);
     eprintln!("[print] Payload cocina: {:?}", payload);
     let data = build_escpos_kitchen(&payload);
     eprintln!("[print] Bytes ESC/POS cocina generados: {}", data.len());
-    print_raw(&printer, &data)
+    dispatch_print(&config, &data)
 }
 
 pub fn print_test_page(app: &AppHandle, printer_name: Option<String>) -> Result<PrintResult, String> {
@@ -523,6 +605,19 @@ fn fmt_date(d: &str) -> String {
     }
     if let Ok(date) = chrono::NaiveDateTime::parse_from_str(d, "%Y-%m-%dT%H:%M:%S") {
         return date.format("%d/%m/%Y %H:%M").to_string();
+    }
+    d.to_string()
+}
+
+fn fmt_time(d: &str) -> String {
+    if let Ok(date) = chrono::DateTime::parse_from_rfc3339(d) {
+        return date.format("%I:%M %p").to_string();
+    }
+    if let Ok(date) = chrono::NaiveDateTime::parse_from_str(d, "%Y-%m-%d %H:%M:%S") {
+        return date.format("%I:%M %p").to_string();
+    }
+    if let Ok(date) = chrono::NaiveDateTime::parse_from_str(d, "%Y-%m-%dT%H:%M:%S") {
+        return date.format("%I:%M %p").to_string();
     }
     d.to_string()
 }
@@ -730,70 +825,70 @@ fn build_escpos_kitchen(payload: &KitchenPrintPayload) -> Vec<u8> {
     cmd(&mut buf, INIT);
     cmd(&mut buf, CP1252);
 
-    // Header
     cmd(&mut buf, ALIGN_CENTER);
     cmd(&mut buf, BOLD_ON);
-    line(&mut buf, &payload.business_name);
+    line(&mut buf, &"*".repeat(width));
+    line(&mut buf, "COCINA");
+    line(&mut buf, &"*".repeat(width));
     cmd(&mut buf, BOLD_OFF);
-    if !payload.nit.is_empty() {
-        line(&mut buf, &format!("NIT: {}", payload.nit));
-    }
 
-    let contact = [payload.address.trim(), payload.phone.trim()]
-        .into_iter()
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join(" | ");
-    if !contact.is_empty() {
-        line(&mut buf, &contact);
-    }
-
-    line(&mut buf, "");
     cmd(&mut buf, ALIGN_LEFT);
-    line(&mut buf, &"=".repeat(width));
-
-    // Title
-    cmd(&mut buf, ALIGN_CENTER);
-    cmd(&mut buf, BOLD_ON);
-    line(&mut buf, "COMANDO DE COCINA");
-    cmd(&mut buf, BOLD_OFF);
-    line(&mut buf, &fmt_date(&payload.created_at));
     line(&mut buf, &format!("Mesa: {}", payload.table_number.as_deref().unwrap_or("—")));
     line(&mut buf, &format!("Pedido: {}", payload.order_number));
-    line(&mut buf, &"=".repeat(width));
+    line(&mut buf, &format!("Hora: {}", fmt_time(&payload.created_at)));
+    if let Some(customer) = &payload.customer_name {
+        if !customer.trim().is_empty() {
+            line(&mut buf, &format!("Cliente: {}", customer));
+        }
+    }
+    line(&mut buf, &"-".repeat(width));
 
     // Items
-    cmd(&mut buf, ALIGN_LEFT);
     for item in &payload.items {
         cmd(&mut buf, BOLD_ON);
         line(&mut buf, &format!("{} x {}", item.quantity, item.name));
         cmd(&mut buf, BOLD_OFF);
         if let Some(notes) = &item.notes {
             if !notes.trim().is_empty() {
-                for note_line in wrap(&format!("-> {}", notes), width) {
-                    line(&mut buf, &note_line);
+                for note_line in wrap(notes, width.saturating_sub(2)) {
+                    line(&mut buf, &format!("  {}", note_line));
                 }
             }
         }
-        line(&mut buf, "");
+        line(&mut buf, &"-".repeat(width));
+    }
+
+    // Accompaniments / sides / soup
+    if let Some(accompaniments) = &payload.accompaniments {
+        if !accompaniments.trim().is_empty() {
+            cmd(&mut buf, BOLD_ON);
+            line(&mut buf, "Acompañantes / principio / sopa:");
+            cmd(&mut buf, BOLD_OFF);
+            for line_text in wrap(accompaniments, width) {
+                line(&mut buf, &line_text);
+            }
+            line(&mut buf, &"-".repeat(width));
+        }
     }
 
     // General notes
     if let Some(notes) = &payload.notes {
         if !notes.trim().is_empty() {
-            line(&mut buf, &"-".repeat(width));
             cmd(&mut buf, BOLD_ON);
-            line(&mut buf, "NOTAS:");
+            line(&mut buf, "Observaciones:");
             cmd(&mut buf, BOLD_OFF);
             for note_line in wrap(notes, width) {
                 line(&mut buf, &note_line);
             }
+            line(&mut buf, &"-".repeat(width));
         }
     }
 
-    line(&mut buf, &"=".repeat(width));
     cmd(&mut buf, ALIGN_CENTER);
-    line(&mut buf, "Gracias");
+    cmd(&mut buf, BOLD_ON);
+    line(&mut buf, &"*".repeat(width));
+    cmd(&mut buf, BOLD_OFF);
+
     cmd(&mut buf, &[0x1B, 0x64, 3]);
     cmd(&mut buf, CUT);
 

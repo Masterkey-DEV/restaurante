@@ -80,7 +80,7 @@ export default function InvoiceHistoryPage() {
   const hasFilters = search || statusFilter !== "todas" || sortBy !== "created_at"
 
   return (
-    <div className="min-h-[calc(100vh-4rem)] bg-background">
+    <div className="h-full w-full overflow-auto bg-background">
       <div className="max-w-7xl mx-auto p-6 space-y-6">
         <div className="flex items-center justify-between">
           <h1 className="text-2xl font-bold tracking-tight">Historial de Facturas</h1>

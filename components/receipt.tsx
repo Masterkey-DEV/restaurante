@@ -166,6 +166,13 @@ const Receipt = forwardRef<ReceiptHandle, ReceiptData>(function Receipt(props, r
         <span className="tabular-nums">{formatCOP(inv.subtotal ?? total)}</span>
       </div>
 
+      {(inv.discount ?? 0) > 0 && (
+        <div className="flex justify-between items-center text-sm text-green-700">
+          <span>Descuento:</span>
+          <span className="tabular-nums">-{formatCOP(inv.discount)}</span>
+        </div>
+      )}
+
       <div className="flex justify-between items-center text-base font-bold">
         <span>TOTAL:</span>
         <span>{formatCOP(total)}</span>

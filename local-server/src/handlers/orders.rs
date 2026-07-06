@@ -86,12 +86,12 @@ pub async fn get_order(
     })).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
 
     let inv = db.query_row(
-        "SELECT id, order_id, invoice_number, customer_name, customer_document_type, customer_document_number, customer_email, customer_phone, customer_address, subtotal, iva, iva_total, total, status, created_at FROM invoices WHERE order_id = ?1",
+        "SELECT id, order_id, invoice_number, customer_name, customer_document_type, customer_document_number, customer_email, customer_phone, customer_address, subtotal, iva, iva_total, discount, total, status, created_at FROM invoices WHERE order_id = ?1",
         [&id], |row| Ok(Invoice {
             id: row.get(0)?, order_id: row.get(1)?, invoice_number: row.get(2)?, customer_name: row.get(3)?,
             customer_document_type: row.get(4)?, customer_document_number: row.get(5)?, customer_email: row.get(6)?,
             customer_phone: row.get(7)?, customer_address: row.get(8)?, subtotal: row.get(9)?,
-            iva: row.get(10)?, iva_total: row.get(11)?, total: row.get(12)?, status: row.get(13)?, created_at: row.get(14)?,
+            iva: row.get(10)?, iva_total: row.get(11)?, discount: row.get(12)?, total: row.get(13)?, status: row.get(14)?, created_at: row.get(15)?,
             invoice_items: None,
         }),
     ).ok();
@@ -504,18 +504,18 @@ fn create_auto_invoice(
     let exists: bool = db.query_row("SELECT COUNT(*) > 0 FROM invoices WHERE order_id = ?1", [order_id], |r| r.get(0)).unwrap_or(false);
     if exists { return; }
 
-    let (order_subtotal, order_iva, order_total): (f64, f64, f64) = db.query_row(
-        "SELECT subtotal, iva, total FROM orders WHERE id = ?1",
+    let (order_subtotal, order_iva, order_discount, order_total): (f64, f64, f64, f64) = db.query_row(
+        "SELECT subtotal, iva, discount, total FROM orders WHERE id = ?1",
         [order_id],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-    ).unwrap_or((0.0, 0.0, 0.0));
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+    ).unwrap_or((0.0, 0.0, 0.0, 0.0));
     let invoice_id = Database::generate_id();
     let invoice_num = format!("INV-{}", chrono::Utc::now().timestamp_millis());
 
     db.execute(
-        "INSERT INTO invoices (id, order_id, invoice_number, customer_name, customer_document_type, customer_document_number, customer_email, customer_phone, customer_address, subtotal, iva, iva_total, total, status, created_at) \
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,'emitida',?14)",
-        rusqlite::params![invoice_id, order_id, invoice_num, customer_name, customer_document_type, customer_document_number, customer_email, customer_phone, customer_address, order_subtotal, order_iva, order_iva, order_total, now],
+        "INSERT INTO invoices (id, order_id, invoice_number, customer_name, customer_document_type, customer_document_number, customer_email, customer_phone, customer_address, subtotal, iva, iva_total, discount, total, status, created_at) \
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,'emitida',?15)",
+        rusqlite::params![invoice_id, order_id, invoice_num, customer_name, customer_document_type, customer_document_number, customer_email, customer_phone, customer_address, order_subtotal, order_iva, order_iva, order_discount, order_total, now],
     ).ok();
 
     // Create invoice items

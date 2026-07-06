@@ -151,6 +151,7 @@ impl Database {
                 subtotal REAL NOT NULL DEFAULT 0,
                 iva REAL NOT NULL DEFAULT 0,
                 iva_total REAL NOT NULL DEFAULT 0,
+                discount REAL NOT NULL DEFAULT 0,
                 total REAL NOT NULL DEFAULT 0,
                 status TEXT NOT NULL DEFAULT 'emitida',
                 email_sent INTEGER NOT NULL DEFAULT 0,
@@ -318,6 +319,8 @@ impl Database {
         let _ = conn.execute("UPDATE config SET include_iva = 0", []);
         // Add ready_at to orders for kitchen timer
         let _ = conn.execute("ALTER TABLE orders ADD COLUMN ready_at TEXT", []);
+        // Add discount to invoices for receipt display
+        let _ = conn.execute("ALTER TABLE invoices ADD COLUMN discount REAL NOT NULL DEFAULT 0", []);
         drop(conn);
         self.seed_if_empty()?;
         Ok(())

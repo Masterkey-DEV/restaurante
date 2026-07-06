@@ -214,7 +214,7 @@ export default function CocinaPage() {
 
   if (loading && orders.length === 0) {
     return (
-      <div className="flex h-[calc(100vh-4rem)] items-center justify-center text-muted-foreground text-sm gap-2">
+      <div className="flex h-full w-full items-center justify-center text-muted-foreground text-sm gap-2">
         <Loader2 className="h-4 w-4 animate-spin" />
         Cargando órdenes...
       </div>
@@ -222,8 +222,8 @@ export default function CocinaPage() {
   }
 
   return (
-    <div className="p-6">
-      <div className="flex items-center justify-between mb-6 flex-wrap gap-2">
+    <div className="h-full w-full overflow-hidden flex flex-col p-4 md:p-6">
+      <div className="flex items-center justify-between mb-4 md:mb-6 flex-wrap gap-2 shrink-0">
         <div className="flex gap-2 flex-wrap">
           <button onClick={() => setSelectedTab("all")}
             className={cn("px-4 py-2 rounded-full text-sm font-medium transition-colors",
@@ -259,13 +259,14 @@ export default function CocinaPage() {
       </div>
 
       {error && (
-        <div className="flex items-center gap-2 mb-4 px-4 py-3 bg-destructive/10 border border-destructive/20 rounded-lg text-destructive text-sm">
+        <div className="flex items-center gap-2 mb-4 px-4 py-3 bg-destructive/10 border border-destructive/20 rounded-lg text-destructive text-sm shrink-0">
           <AlertCircle className="h-4 w-4 shrink-0" />
           {error}
         </div>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+      <div className="flex-1 overflow-auto min-h-0 -mx-4 px-4 md:-mx-6 md:px-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4">
         {filteredOrders.length === 0 ? (
           <div className="col-span-full flex flex-col items-center justify-center py-20 text-muted-foreground">
             <Package className="h-12 w-12 mb-2 opacity-30" />
@@ -367,6 +368,7 @@ export default function CocinaPage() {
         }}
         printerKey="kitchen"
       />
+      </div>
     </div>
   )
 }

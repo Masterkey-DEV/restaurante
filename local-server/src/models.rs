@@ -152,6 +152,7 @@ pub struct Invoice {
     pub subtotal: f64,
     pub iva: f64,
     pub iva_total: f64,
+    pub discount: f64,
     pub total: f64,
     pub status: String,
     pub created_at: String,

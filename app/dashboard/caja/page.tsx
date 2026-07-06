@@ -208,7 +208,7 @@ export default function CierreCajaPage() {
 
   if (loadingFetch) {
     return (
-      <div className="flex h-[calc(100vh-4rem)] items-center justify-center bg-zinc-950">
+      <div className="flex h-full w-full items-center justify-center bg-zinc-950">
         <div className="flex flex-col items-center gap-3">
           <Loader2 className="h-6 w-6 animate-spin text-zinc-400" />
           <p className="text-sm text-zinc-400">Consultando caja activa...</p>
@@ -219,7 +219,7 @@ export default function CierreCajaPage() {
 
   if (fetchError) {
     return (
-      <div className="flex h-[calc(100vh-4rem)] items-center justify-center bg-zinc-950 p-4">
+      <div className="flex h-full w-full items-center justify-center bg-zinc-950 p-4">
         <div className="flex flex-col items-center gap-4 text-center max-w-sm">
           <div className="inline-flex h-12 w-12 items-center justify-center rounded-full bg-zinc-800">
             <Wallet className="h-6 w-6 text-zinc-400" />
@@ -239,8 +239,8 @@ export default function CierreCajaPage() {
   if (!register) return null
 
   return (
-    <div className="min-h-[calc(100vh-4rem)] bg-zinc-950 flex flex-col items-center justify-center p-4">
-      <div className="w-full max-w-lg">
+    <div className="h-full w-full overflow-auto bg-zinc-950 flex flex-col items-center justify-center p-4">
+      <div className="w-full max-w-3xl">
         <Link
           href="/cajero"
           className="inline-flex items-center gap-1.5 text-xs text-zinc-500 hover:text-zinc-300 mb-4 transition-colors"

@@ -1387,7 +1387,7 @@ function ConfigPanel() {
   if (loading) return <div className="flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin" /></div>
 
   return (
-    <div className="max-w-2xl space-y-6">
+    <div className="w-full max-w-4xl space-y-6">
       <Card>
         <CardHeader><CardTitle>Datos del Negocio</CardTitle></CardHeader>
         <CardContent className="grid gap-4">

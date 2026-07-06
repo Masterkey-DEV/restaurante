@@ -33,7 +33,7 @@ export default function ReportsPage() {
 
   if (authLoading || user?.role !== "gerente") {
     return (
-      <div className="flex h-[calc(100vh-4rem)] items-center justify-center text-muted-foreground text-sm gap-2">
+      <div className="flex h-full w-full items-center justify-center text-muted-foreground text-sm gap-2">
         <Loader2 className="h-4 w-4 animate-spin" /> Cargando...
       </div>
     )
@@ -56,7 +56,7 @@ export default function ReportsPage() {
   const todayCount = sales?.count || 0
 
   return (
-    <div className="p-6 space-y-6">
+    <div className="h-full w-full overflow-auto p-4 md:p-6 space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <h1 className="text-2xl font-bold">Reportes de Ventas</h1>
         <div className="flex items-center gap-2">
