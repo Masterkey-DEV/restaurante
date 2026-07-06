@@ -706,10 +706,10 @@ function CajeroContent() {
               placeholder="Mesa #" min="1"
               className="w-20 h-7 text-xs text-center rounded-lg border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/50" />
           </div>
-          <div className="flex-1 overflow-y-auto flex flex-col min-h-0">
-            <div className="flex-1 px-4 py-3 min-h-[8rem]">
+          <div className="flex-1 overflow-y-auto overflow-x-hidden flex flex-col min-h-0 min-w-0">
+            <div className="shrink-0 min-w-0 px-4 py-3 min-h-[8rem]">
               {orderItems.length === 0 ? (
-                <div className="flex flex-col items-center justify-center h-full text-muted-foreground gap-2 py-10">
+                <div className="flex flex-col items-center justify-center min-h-[8rem] text-muted-foreground gap-2 py-10">
                   <UtensilsCrossed className="h-8 w-8 opacity-25" />
                   <p className="text-xs">Agrega productos a la orden</p>
                 </div>
@@ -723,10 +723,10 @@ function CajeroContent() {
                 </>
               )}
             </div>
-            <div className="border-t border-border p-5 space-y-5 shrink-0">
-            <div className="space-y-2">
-              <div className="flex justify-between text-sm text-muted-foreground"><span>Subtotal</span><span className="tabular-nums">{formatCOP(subtotal)}</span></div>
-              <div className="flex justify-between text-sm text-muted-foreground"><span>IVA</span><span className="tabular-nums">{formatCOP(iva)}</span></div>
+            <div className="shrink-0 min-w-0 border-t border-border p-5 space-y-5">
+            <div className="space-y-2 min-w-0">
+              <div className="flex justify-between gap-2 text-sm text-muted-foreground min-w-0"><span className="truncate">Subtotal</span><span className="tabular-nums shrink-0">{formatCOP(subtotal)}</span></div>
+              <div className="flex justify-between gap-2 text-sm text-muted-foreground min-w-0"><span className="truncate">IVA</span><span className="tabular-nums shrink-0">{formatCOP(iva)}</span></div>
               {!includeIva && (
                 <div className="text-xs text-amber-600 bg-amber-50 border border-amber-200 rounded px-2 py-1">IVA deshabilitado globalmente</div>
               )}
@@ -737,9 +737,9 @@ function CajeroContent() {
                   className="w-full h-8 px-2 text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/50" />
               </div>
               {discountAmount > 0 && (
-                <div className="flex justify-between text-sm text-green-600"><span>Descuento aplicado</span><span className="tabular-nums">-{formatCOP(discountAmount)}</span></div>
+                <div className="flex justify-between gap-2 text-sm text-green-600 min-w-0"><span className="truncate">Descuento aplicado</span><span className="tabular-nums shrink-0">-{formatCOP(discountAmount)}</span></div>
               )}
-              <div className="flex justify-between font-bold text-lg pt-2 border-t-2 border-border"><span>Total</span><span className="tabular-nums text-primary">{formatCOP(finalTotal)}</span></div>
+              <div className="flex justify-between gap-2 font-bold text-lg pt-2 border-t-2 border-border min-w-0"><span className="truncate">Total</span><span className="tabular-nums text-primary shrink-0">{formatCOP(finalTotal)}</span></div>
             </div>
 
             <div className="space-y-3">
