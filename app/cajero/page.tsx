@@ -706,23 +706,24 @@ function CajeroContent() {
               placeholder="Mesa #" min="1"
               className="w-20 h-7 text-xs text-center rounded-lg border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/50" />
           </div>
-          <div className="flex-1 overflow-auto px-4 py-3 min-h-[8rem]">
-            {orderItems.length === 0 ? (
-              <div className="flex flex-col items-center justify-center h-full text-muted-foreground gap-2 py-10">
-                <UtensilsCrossed className="h-8 w-8 opacity-25" />
-                <p className="text-xs">Agrega productos a la orden</p>
-              </div>
-            ) : (
-              <>
-                {orderItems.map((item) => (
-                  <OrderItemRow key={item.product.id} item={item} onUpdate={(delta) => updateQuantity(item.product.id, delta)}
-                    onNotesChange={(notes) => setOrderItems((prev) => prev.map((i) => i.product.id === item.product.id ? { ...i, notes } : i))} />
-                ))}
-                <div ref={orderEndRef} />
-              </>
-            )}
-          </div>
-          <div className="border-t border-border p-5 space-y-5 shrink-0">
+          <div className="flex-1 overflow-y-auto flex flex-col min-h-0">
+            <div className="flex-1 px-4 py-3 min-h-[8rem]">
+              {orderItems.length === 0 ? (
+                <div className="flex flex-col items-center justify-center h-full text-muted-foreground gap-2 py-10">
+                  <UtensilsCrossed className="h-8 w-8 opacity-25" />
+                  <p className="text-xs">Agrega productos a la orden</p>
+                </div>
+              ) : (
+                <>
+                  {orderItems.map((item) => (
+                    <OrderItemRow key={item.product.id} item={item} onUpdate={(delta) => updateQuantity(item.product.id, delta)}
+                      onNotesChange={(notes) => setOrderItems((prev) => prev.map((i) => i.product.id === item.product.id ? { ...i, notes } : i))} />
+                  ))}
+                  <div ref={orderEndRef} />
+                </>
+              )}
+            </div>
+            <div className="border-t border-border p-5 space-y-5 shrink-0">
             <div className="space-y-2">
               <div className="flex justify-between text-sm text-muted-foreground"><span>Subtotal</span><span className="tabular-nums">{formatCOP(subtotal)}</span></div>
               <div className="flex justify-between text-sm text-muted-foreground"><span>IVA</span><span className="tabular-nums">{formatCOP(iva)}</span></div>
@@ -816,6 +817,7 @@ function CajeroContent() {
                 <Printer className="h-4 w-4" /> Reimprimir comanda de cocina
               </button>
             )}
+          </div>
           </div>
         </div>
       </div>
