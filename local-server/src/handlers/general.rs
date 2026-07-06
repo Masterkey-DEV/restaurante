@@ -664,6 +664,10 @@ pub struct InvoiceQuery {
     pub status: Option<String>,
     pub search: Option<String>,
     pub order_id: Option<String>,
+    #[serde(rename = "sort_by")]
+    pub sort_by: Option<String>,
+    #[serde(rename = "sort_order")]
+    pub sort_order: Option<String>,
 }
 
 pub async fn get_invoices(
@@ -687,16 +691,99 @@ pub async fn get_invoices(
         return Ok(Json(json!(inv)));
     }
 
-    let mut stmt = db.prepare("SELECT id, order_id, invoice_number, customer_name, customer_document_type, customer_document_number, customer_email, customer_phone, customer_address, subtotal, iva, iva_total, total, status, created_at FROM invoices ORDER BY created_at DESC LIMIT 50").map_err(|e| err(&e))?;
-    let invoices: Vec<Invoice> = stmt.query_map([], |row| Ok(Invoice {
-        id: row.get(0)?, order_id: row.get(1)?, invoice_number: row.get(2)?, customer_name: row.get(3)?,
-        customer_document_type: row.get(4)?, customer_document_number: row.get(5)?, customer_email: row.get(6)?,
-        customer_phone: row.get(7)?, customer_address: row.get(8)?, subtotal: row.get(9)?,
-        iva: row.get(10)?, iva_total: row.get(11)?, total: row.get(12)?, status: row.get(13)?, created_at: row.get(14)?,
-        invoice_items: None,
-    })).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
-    let count = invoices.len();
-    Ok(Json(json!({ "data": invoices, "count": count })))
+    let page = q.page.unwrap_or(1).max(1);
+    let page_size = q.page_size.unwrap_or(50).min(200);
+    let offset = (page - 1) * page_size;
+
+    let mut conditions: Vec<String> = Vec::new();
+    let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
+
+    if let Some(ref status) = q.status {
+        conditions.push("i.status = ?".into());
+        params.push(Box::new(status.clone()));
+    }
+    if let Some(ref search) = q.search {
+        if !search.trim().is_empty() {
+            conditions.push("(i.invoice_number LIKE ? OR i.customer_name LIKE ? OR i.customer_document_number LIKE ?)".into());
+            let pattern = format!("%{}%", search.trim());
+            params.push(Box::new(pattern.clone()));
+            params.push(Box::new(pattern.clone()));
+            params.push(Box::new(pattern));
+        }
+    }
+
+    let where_clause = if conditions.is_empty() {
+        String::new()
+    } else {
+        format!("WHERE {}", conditions.join(" AND "))
+    };
+
+    let sort_col = match q.sort_by.as_deref().unwrap_or("created_at") {
+        "invoice_number" => "i.invoice_number",
+        "total" => "i.total",
+        "customer_name" => "i.customer_name",
+        "created_at" | _ => "i.created_at",
+    };
+    let sort_dir = if q.sort_order.as_deref() == Some("asc") { "ASC" } else { "DESC" };
+
+    let count_sql = format!("SELECT COUNT(*) FROM invoices i {}", where_clause);
+    let data_sql = format!(
+        "SELECT i.id, i.order_id, i.invoice_number, i.customer_name, i.customer_document_type, \
+         i.customer_document_number, i.customer_email, i.customer_phone, i.customer_address, \
+         i.subtotal, i.iva, i.iva_total, i.total, i.status, i.created_at, \
+         ot.table_id, t.table_number \
+         FROM invoices i \
+         LEFT JOIN order_tables ot ON ot.order_id = i.order_id \
+         LEFT JOIN tables t ON t.id = ot.table_id \
+         {} ORDER BY {} {} LIMIT ? OFFSET ?",
+        where_clause, sort_col, sort_dir
+    );
+
+    let total_count: i64 = {
+        let mut count_stmt = db.prepare(&count_sql).map_err(|e| err(&e))?;
+        let param_refs: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+        count_stmt.query_row(param_refs.as_slice(), |row| row.get(0)).unwrap_or(0)
+    };
+
+    let mut stmt = db.prepare(&data_sql).map_err(|e| err(&e))?;
+    let mut all_params: Vec<Box<dyn rusqlite::types::ToSql>> = params;
+    all_params.push(Box::new(page_size));
+    all_params.push(Box::new(offset));
+    let param_refs: Vec<&dyn rusqlite::types::ToSql> = all_params.iter().map(|p| p.as_ref()).collect();
+
+    #[derive(Debug)]
+    struct InvoiceRow {
+        id: String, order_id: String, invoice_number: String, customer_name: Option<String>,
+        customer_document_type: Option<String>, customer_document_number: Option<String>,
+        customer_email: Option<String>, customer_phone: Option<String>, customer_address: Option<String>,
+        subtotal: f64, iva: f64, iva_total: f64, total: f64, status: String, created_at: String,
+        table_id: Option<String>, table_number: Option<i64>,
+    }
+
+    let rows: Vec<InvoiceRow> = stmt.query_map(param_refs.as_slice(), |row| {
+        Ok(InvoiceRow {
+            id: row.get(0)?, order_id: row.get(1)?, invoice_number: row.get(2)?, customer_name: row.get(3)?,
+            customer_document_type: row.get(4)?, customer_document_number: row.get(5)?,
+            customer_email: row.get(6)?, customer_phone: row.get(7)?, customer_address: row.get(8)?,
+            subtotal: row.get(9)?, iva: row.get(10)?, iva_total: row.get(11)?, total: row.get(12)?,
+            status: row.get(13)?, created_at: row.get(14)?,
+            table_id: row.get::<_, Option<String>>(15)?, table_number: row.get(16)?,
+        })
+    }).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
+
+    let invoices: Vec<serde_json::Value> = rows.into_iter().map(|r| {
+        json!({
+            "id": r.id, "order_id": r.order_id, "invoice_number": r.invoice_number,
+            "customer_name": r.customer_name, "customer_document_type": r.customer_document_type,
+            "customer_document_number": r.customer_document_number, "customer_email": r.customer_email,
+            "customer_phone": r.customer_phone, "customer_address": r.customer_address,
+            "subtotal": r.subtotal, "iva": r.iva, "iva_total": r.iva_total, "total": r.total,
+            "status": r.status, "created_at": r.created_at,
+            "table_number": r.table_number,
+        })
+    }).collect();
+
+    Ok(Json(json!({ "data": invoices, "count": total_count })))
 }
 
 pub async fn get_invoice_by_id(

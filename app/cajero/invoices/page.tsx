@@ -23,7 +23,7 @@ const STATUS_COLORS: Record<string, string> = {
 }
 
 interface InvoiceRow extends Invoice {
-  orders?: { table_id?: string; tables?: { table_number?: number } }
+  table_number?: number
 }
 
 const PAGE_SIZE = 10
@@ -152,9 +152,9 @@ export default function InvoiceHistoryPage() {
                         {inv.customer_name || <span className="text-muted-foreground italic">Consumidor final</span>}
                       </td>
                       <td className="px-4 py-3 text-center">
-                        {inv.orders?.tables?.table_number ? (
+                        {inv.table_number ? (
                           <span className="inline-flex items-center justify-center h-6 w-6 rounded-full bg-muted text-xs font-bold">
-                            {inv.orders.tables.table_number}
+                            {inv.table_number}
                           </span>
                         ) : <span className="text-muted-foreground">—</span>}
                       </td>

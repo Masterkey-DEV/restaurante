@@ -34,7 +34,7 @@ const statusLabels: Record<TableStatus, string> = {
 }
 
 export default function TablesPage() {
-  const { tables, loading, refetch } = useTables()
+  const { tables, loading, error, refetch } = useTables()
   const [selectedTable, setSelectedTable] = useState<DisplayTable | null>(null)
   const [mergeOpen, setMergeOpen] = useState(false)
 
@@ -58,6 +58,16 @@ export default function TablesPage() {
       <div className="flex h-[calc(100vh-4rem)] items-center justify-center text-muted-foreground text-sm gap-2">
         <Loader2 className="h-4 w-4 animate-spin" />
         Cargando mesas...
+      </div>
+    )
+  }
+
+  if (error) {
+    return (
+      <div className="flex flex-col h-[calc(100vh-4rem)] items-center justify-center text-muted-foreground gap-3">
+        <p className="text-sm text-destructive font-medium">Error al cargar mesas</p>
+        <p className="text-xs">{error}</p>
+        <Button variant="outline" size="sm" onClick={refetch}>Reintentar</Button>
       </div>
     )
   }

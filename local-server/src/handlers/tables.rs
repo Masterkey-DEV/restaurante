@@ -17,7 +17,7 @@ pub async fn get_tables(
     Query(q): Query<TableQuery>,
 ) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
     let db = state.db.conn.lock().unwrap();
-    let mut stmt = db.prepare("SELECT id, table_number, capacity, status, active FROM tables ORDER BY table_number").map_err(|e| err(&e))?;
+    let mut stmt = db.prepare("SELECT id, table_number, capacity, status, active FROM tables WHERE active = 1 ORDER BY table_number").map_err(|e| err(&e))?;
     let tables: Vec<Table> = stmt.query_map([], |row| {
         Ok(Table { id: row.get(0)?, table_number: row.get(1)?, capacity: row.get(2)?, status: row.get(3)?, active: row.get(4)? })
     }).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();

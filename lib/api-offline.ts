@@ -372,6 +372,8 @@ export const apiOffline = {
     if (params?.pageSize) sp.set('pageSize', String(params.pageSize))
     if (params?.status) sp.set('status', params.status)
     if (params?.search) sp.set('search', params.search)
+    if (params?.sort_by) sp.set('sort_by', params.sort_by)
+    if (params?.sort_order) sp.set('sort_order', params.sort_order)
     await detectMode()
     if (isOnline()) {
       try { return await apiFetch<ApiListResponse<Invoice>>(`/invoices?${sp}`) } catch { await detectMode() }
