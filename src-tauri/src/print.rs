@@ -165,7 +165,7 @@ pub struct PrintResult {
 }
 
 impl PrintResult {
-    fn ok(message: impl Into<String>) -> Self {
+    pub fn ok(message: impl Into<String>) -> Self {
         Self { success: true, message: message.into() }
     }
 }
@@ -818,7 +818,7 @@ fn build_escpos(payload: &PrintPayload, whatsapp: Option<&DynamicImage>) -> Vec<
     buf
 }
 
-fn build_escpos_kitchen(payload: &KitchenPrintPayload) -> Vec<u8> {
+pub fn build_escpos_kitchen(payload: &KitchenPrintPayload) -> Vec<u8> {
     let width = payload.width_chars.unwrap_or(48) as usize;
     let mut buf = Vec::new();
 
