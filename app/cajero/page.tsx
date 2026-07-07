@@ -801,6 +801,9 @@ function CajeroContent() {
               )}
             </div>
 
+          </div>
+          </div>
+          <div className="shrink-0 border-t border-border p-4 space-y-3 min-w-0">
             <div className="grid grid-cols-2 gap-3">
               <button disabled={orderItems.length === 0 || savingDraft} onClick={handleSaveDraft}
                 className="flex items-center justify-center gap-2 py-3 rounded-lg border-2 border-border text-sm font-semibold hover:bg-muted transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
@@ -817,7 +820,6 @@ function CajeroContent() {
                 <Printer className="h-4 w-4" /> Reimprimir comanda de cocina
               </button>
             )}
-          </div>
           </div>
         </div>
       </div>
