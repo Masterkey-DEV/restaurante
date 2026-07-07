@@ -286,7 +286,9 @@ export const apiOffline = {
     const localOrder: CachedOrder = {
       id: localId, _synced: false, user_id: '',
       status: data.status || 'EN_COLA_COCINA', subtotal: data.subtotal || 0,
-      discount: data.discount || 0, iva: data.iva || 0, total: data.total || 0,
+      discount: data.discount || 0, iva: data.iva || 0,
+      delivery_fee: data.delivery_fee || 0, container_fee: data.container_fee || 0,
+      total: data.total || 0,
       notes: data.notes, table_id: data.table_id, table_ids: data.table_ids,
       items: data.items, order_items: [], created_at: new Date().toISOString(),
     }

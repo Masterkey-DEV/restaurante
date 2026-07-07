@@ -51,6 +51,12 @@ pub struct PrintPayload {
     #[serde(default = "default_zero_f64")]
     pub iva: f64,
     #[serde(default = "default_zero_f64")]
+    pub discount: f64,
+    #[serde(default = "default_zero_f64")]
+    pub delivery_fee: f64,
+    #[serde(default = "default_zero_f64")]
+    pub container_fee: f64,
+    #[serde(default = "default_zero_f64")]
     pub total: f64,
     #[serde(default = "default_empty_payments")]
     pub payments: Vec<PrintPayment>,
@@ -727,6 +733,27 @@ fn build_escpos(payload: &PrintPayload, whatsapp: Option<&DynamicImage>) -> Vec<
             "{} {}",
             pad_right("IVA", width - val_width - 1),
             pad_left(&fmt_money(payload.iva), val_width)
+        ));
+    }
+    if payload.discount > 0.0 {
+        line(&mut buf, &format!(
+            "{} {}",
+            pad_right("Descuento", width - val_width - 1),
+            pad_left(&format!("-{}", fmt_money(payload.discount)), val_width)
+        ));
+    }
+    if payload.delivery_fee > 0.0 {
+        line(&mut buf, &format!(
+            "{} {}",
+            pad_right("Domicilio", width - val_width - 1),
+            pad_left(&fmt_money(payload.delivery_fee), val_width)
+        ));
+    }
+    if payload.container_fee > 0.0 {
+        line(&mut buf, &format!(
+            "{} {}",
+            pad_right("Recipiente", width - val_width - 1),
+            pad_left(&fmt_money(payload.container_fee), val_width)
         ));
     }
     cmd(&mut buf, BOLD_ON);

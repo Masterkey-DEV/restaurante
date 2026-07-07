@@ -546,12 +546,12 @@ pub async fn get_reports_sales(
     let to = q.to.unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
 
     let mut stmt = db.prepare(
-        "SELECT id, user_id, status, subtotal, discount, iva, total, notes, created_at FROM orders WHERE status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO') AND created_at >= ?1 AND created_at <= ?2 ORDER BY created_at DESC"
+        "SELECT id, user_id, status, subtotal, discount, iva, delivery_fee, container_fee, total, notes, created_at FROM orders WHERE status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO') AND created_at >= ?1 AND created_at <= ?2 ORDER BY created_at DESC"
     ).map_err(|e| err(&e))?;
     let orders: Vec<Order> = stmt.query_map(rusqlite::params![from, to], |row| Ok(Order {
         id: row.get(0)?, user_id: row.get(1)?, status: row.get(2)?, subtotal: row.get(3)?,
-        discount: row.get(4)?, iva: row.get(5)?, total: row.get(6)?, notes: row.get(7)?,
-        created_at: row.get(8)?, table_id: None, table_ids: None, waiter_name: None, table_number: None, items: None,
+        discount: row.get(4)?, iva: row.get(5)?, delivery_fee: row.get(6)?, container_fee: row.get(7)?, total: row.get(8)?, notes: row.get(9)?,
+        created_at: row.get(10)?, table_id: None, table_ids: None, waiter_name: None, table_number: None, items: None,
     })).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
 
     let total: f64 = orders.iter().map(|o| o.total).sum();

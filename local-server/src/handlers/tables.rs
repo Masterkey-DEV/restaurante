@@ -36,14 +36,14 @@ pub async fn get_table(
 
     // Get active orders for this table
     let mut stmt = db.prepare(
-        "SELECT DISTINCT o.id, o.user_id, o.status, o.subtotal, o.discount, o.iva, o.total, o.notes, o.created_at \
+        "SELECT DISTINCT o.id, o.user_id, o.status, o.subtotal, o.discount, o.iva, o.delivery_fee, o.container_fee, o.total, o.notes, o.created_at \
          FROM orders o INNER JOIN order_tables ot ON ot.order_id = o.id WHERE ot.table_id = ?1 \
          AND o.status NOT IN ('FINALIZADO','CANCELADO','REEMBOLSADO')"
     ).map_err(|e| err(&e))?;
     let _orders: Vec<Order> = stmt.query_map([&id], |row| Ok(Order {
         id: row.get(0)?, user_id: row.get(1)?, status: row.get(2)?, subtotal: row.get(3)?,
-        discount: row.get(4)?, iva: row.get(5)?, total: row.get(6)?, notes: row.get(7)?,
-        created_at: row.get(8)?, table_id: None, table_ids: None, waiter_name: None, table_number: None, items: None,
+        discount: row.get(4)?, iva: row.get(5)?, delivery_fee: row.get(6)?, container_fee: row.get(7)?, total: row.get(8)?, notes: row.get(9)?,
+        created_at: row.get(10)?, table_id: None, table_ids: None, waiter_name: None, table_number: None, items: None,
     })).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
 
     Ok(Json(json!(table)))

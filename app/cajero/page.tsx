@@ -234,6 +234,8 @@ function CajeroContent() {
   const [additionalNotes, setAdditionalNotes] = useState("")
   const [accompaniments, setAccompaniments] = useState("")
   const [discount, setDiscount] = useState("")
+  const [deliveryFee, setDeliveryFee] = useState("")
+  const [containerFee, setContainerFee] = useState("")
   const [lastKitchenTicket, setLastKitchenTicket] = useState<null | KitchenPrintPayload>(null)
 
   useEffect(() => {
@@ -471,11 +473,15 @@ function CajeroContent() {
         notes: additionalNotes || undefined,
         items: orderItems.map((i) => ({ product_id: i.product.id, quantity: i.quantity, unit_price: i.product.price, notes: i.notes })),
         discount: discountAmount,
+        delivery_fee: deliveryFeeAmount,
+        container_fee: containerFeeAmount,
       })
       setOrderItems([])
       setAdditionalNotes("")
       setAccompaniments("")
       setDiscount("")
+      setDeliveryFee("")
+      setContainerFee("")
       toast.success("Orden guardada exitosamente")
     } catch (e: any) { toast.error(e.message || "Error al guardar orden") }
     finally { setSavingDraft(false) }
@@ -501,6 +507,8 @@ function CajeroContent() {
         notes: additionalNotes || undefined,
         items: orderItems.map((i) => ({ product_id: i.product.id, quantity: i.quantity, unit_price: i.product.price, notes: i.notes })),
         discount: discountAmount,
+        delivery_fee: deliveryFeeAmount,
+        container_fee: containerFeeAmount,
       })
       const hasCustomerData = !!invoiceData.clientName
 
@@ -545,6 +553,8 @@ function CajeroContent() {
       setAdditionalNotes("")
       setAccompaniments("")
       setDiscount("")
+      setDeliveryFee("")
+      setContainerFee("")
       setPaymentModalOpen(false)
       refreshLiveTotals()
       const change = (paymentResult as any)?.change || 0
@@ -566,7 +576,10 @@ function CajeroContent() {
     [orderItems, productIvaMap]
   )
   const discountAmount = Math.max(0, Number(discount) || 0)
-  const finalTotal = Math.max(0, total - discountAmount)
+  const deliveryFeeAmount = Math.max(0, Number(deliveryFee) || 0)
+  const containerFeeAmount = Math.max(0, Number(containerFee) || 0)
+  const feesTotal = deliveryFeeAmount + containerFeeAmount
+  const finalTotal = Math.max(0, total - discountAmount + feesTotal)
 
   if (registerOpen === null || productsLoading) {
     return <div className="flex h-full w-full items-center justify-center text-muted-foreground text-sm gap-2"><Loader2 className="h-4 w-4 animate-spin" />Cargando...</div>
@@ -738,6 +751,23 @@ function CajeroContent() {
               </div>
               {discountAmount > 0 && (
                 <div className="flex justify-between gap-2 text-sm text-green-600 min-w-0"><span className="truncate">Descuento aplicado</span><span className="tabular-nums shrink-0">-{formatCOP(discountAmount)}</span></div>
+              )}
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <label className="block text-xs font-medium text-muted-foreground">Domicilio ({CURRENCY})</label>
+                  <input type="number" min={0} value={deliveryFee} onChange={(e) => setDeliveryFee(e.target.value)}
+                    placeholder="0"
+                    className="w-full h-8 px-2 text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/50" />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-xs font-medium text-muted-foreground">Recipiente ({CURRENCY})</label>
+                  <input type="number" min={0} value={containerFee} onChange={(e) => setContainerFee(e.target.value)}
+                    placeholder="0"
+                    className="w-full h-8 px-2 text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/50" />
+                </div>
+              </div>
+              {feesTotal > 0 && (
+                <div className="flex justify-between gap-2 text-sm text-muted-foreground min-w-0"><span className="truncate">Domicilio + Recipiente</span><span className="tabular-nums shrink-0">{formatCOP(feesTotal)}</span></div>
               )}
               <div className="flex justify-between gap-2 font-bold text-lg pt-2 border-t-2 border-border min-w-0"><span className="truncate">Total</span><span className="tabular-nums text-primary shrink-0">{formatCOP(finalTotal)}</span></div>
             </div>

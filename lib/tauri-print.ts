@@ -30,6 +30,8 @@ export interface PrintPayload {
   subtotal: number
   iva: number
   discount: number
+  delivery_fee?: number
+  container_fee?: number
   total: number
   payments: { type: string; amount: number }[]
   change: number
@@ -171,6 +173,8 @@ export function buildPrintPayload(
     subtotal: sanitizeMoney(inv.subtotal ?? inv.total ?? 0),
     iva: sanitizeMoney(inv.iva_total ?? 0),
     discount: sanitizeMoney(inv.discount ?? 0),
+    delivery_fee: sanitizeMoney(data.order?.delivery_fee ?? 0),
+    container_fee: sanitizeMoney(data.order?.container_fee ?? 0),
     total: sanitizeMoney(inv.total ?? 0),
     payments: (data.payments || [])
       .filter((p) => p && typeof p.type === "string")

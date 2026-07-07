@@ -38,7 +38,7 @@ export interface TicketData {
     rango_desde?: string
     rango_hasta?: string
   }
-  order?: { table_number?: number | null; created_at?: string }
+  order?: { table_number?: number | null; created_at?: string; delivery_fee?: number; container_fee?: number }
   payments?: Payment[]
   change?: number
   config?: {
@@ -139,11 +139,15 @@ function buildTicketHTML(data: TicketData, paperSize: PaperSize = "80mm"): strin
     : ""
 
   const discountTotal = inv.discount ?? 0
+  const deliveryFee = order?.delivery_fee ?? 0
+  const containerFee = order?.container_fee ?? 0
   const taxRows = [
     `<div class="total-row"><span>Subtotal</span><span>${fmt(subtotal)}</span></div>`,
   ]
   if (ivaTotal > 0) taxRows.push(`<div class="total-row"><span>IVA (19%)</span><span>${fmt(ivaTotal)}</span></div>`)
   if (discountTotal > 0) taxRows.push(`<div class="total-row" style="color:#15803d"><span>Descuento</span><span>-${fmt(discountTotal)}</span></div>`)
+  if (deliveryFee > 0) taxRows.push(`<div class="total-row"><span>Domicilio</span><span>${fmt(deliveryFee)}</span></div>`)
+  if (containerFee > 0) taxRows.push(`<div class="total-row"><span>Recipiente</span><span>${fmt(containerFee)}</span></div>`)
   if (impoconsumo > 0) taxRows.push(`<div class="total-row"><span>Impoconsumo</span><span>${fmt(impoconsumo)}</span></div>`)
   if (impuestoBolsas > 0) taxRows.push(`<div class="total-row"><span>Imp. bolsas</span><span>${fmt(impuestoBolsas)}</span></div>`)
 

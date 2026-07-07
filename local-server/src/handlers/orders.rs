@@ -23,7 +23,7 @@ pub async fn get_orders(
 ) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
     let db = state.db.conn.lock().unwrap();
     let mut sql = String::from(
-        "SELECT o.id, o.user_id, o.status, o.subtotal, o.discount, o.iva, o.total, o.notes, o.created_at \
+        "SELECT o.id, o.user_id, o.status, o.subtotal, o.discount, o.iva, o.delivery_fee, o.container_fee, o.total, o.notes, o.created_at \
          FROM orders o WHERE 1=1"
     );
     if let Some(ref s) = q.status { sql.push_str(&format!(" AND o.status = '{}'", s)); }
@@ -35,8 +35,8 @@ pub async fn get_orders(
     let mut stmt = db.prepare(&sql).map_err(|e| err(&e))?;
     let orders: Vec<Order> = stmt.query_map([], |row| Ok(Order {
         id: row.get(0)?, user_id: row.get(1)?, status: row.get(2)?, subtotal: row.get(3)?,
-        discount: row.get(4)?, iva: row.get(5)?, total: row.get(6)?, notes: row.get(7)?,
-        created_at: row.get(8)?, table_id: None, table_ids: None,
+        discount: row.get(4)?, iva: row.get(5)?, delivery_fee: row.get(6)?, container_fee: row.get(7)?, total: row.get(8)?, notes: row.get(9)?,
+        created_at: row.get(10)?, table_id: None, table_ids: None,
         waiter_name: None, table_number: None, items: None,
     })).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
 
@@ -50,12 +50,12 @@ pub async fn get_order(
 ) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
     let db = state.db.conn.lock().unwrap();
     let order = db.query_row(
-        "SELECT o.id, o.user_id, o.status, o.subtotal, o.discount, o.iva, o.total, o.notes, o.created_at \
+        "SELECT o.id, o.user_id, o.status, o.subtotal, o.discount, o.iva, o.delivery_fee, o.container_fee, o.total, o.notes, o.created_at \
          FROM orders o WHERE o.id = ?1",
         [&id], |row| Ok(Order {
             id: row.get(0)?, user_id: row.get(1)?, status: row.get(2)?, subtotal: row.get(3)?,
-            discount: row.get(4)?, iva: row.get(5)?, total: row.get(6)?, notes: row.get(7)?,
-            created_at: row.get(8)?, table_id: None, table_ids: None,
+            discount: row.get(4)?, iva: row.get(5)?, delivery_fee: row.get(6)?, container_fee: row.get(7)?, total: row.get(8)?, notes: row.get(9)?,
+            created_at: row.get(10)?, table_id: None, table_ids: None,
             waiter_name: None, table_number: None, items: None,
         }),
     ).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Pedido no encontrado".into() })))?;
@@ -180,11 +180,13 @@ pub async fn create_order(
     let subtotal = req.subtotal.unwrap_or(0.0);
     let discount = req.discount.unwrap_or(0.0);
     let iva = req.iva.unwrap_or(0.0);
+    let delivery_fee = req.delivery_fee.unwrap_or(0.0);
+    let container_fee = req.container_fee.unwrap_or(0.0);
     let total = req.total.unwrap_or(0.0);
 
     db.execute(
-        "INSERT INTO orders (id, user_id, status, subtotal, discount, iva, total, notes, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-        rusqlite::params![order_id, user.user_id, status, subtotal, discount, iva, total, req.notes, now],
+        "INSERT INTO orders (id, user_id, status, subtotal, discount, iva, delivery_fee, container_fee, total, notes, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+        rusqlite::params![order_id, user.user_id, status, subtotal, discount, iva, delivery_fee, container_fee, total, req.notes, now],
     ).map_err(|e| err(&e))?;
 
     // Link tables
@@ -230,20 +232,20 @@ pub async fn create_order(
         }
         let real_subtotal = round_money(real_subtotal);
         let real_iva = round_money(real_iva);
-        let real_total = round_money(real_subtotal + real_iva - discount);
-        db.execute("UPDATE orders SET subtotal = ?1, iva = ?2, total = ?3 WHERE id = ?4",
-            rusqlite::params![real_subtotal, real_iva, real_total, order_id]).map_err(|e| err(&e))?;
+        let real_total = round_money(real_subtotal + real_iva - discount + delivery_fee + container_fee);
+        db.execute("UPDATE orders SET subtotal = ?1, iva = ?2, delivery_fee = ?3, container_fee = ?4, total = ?5 WHERE id = ?6",
+            rusqlite::params![real_subtotal, real_iva, delivery_fee, container_fee, real_total, order_id]).map_err(|e| err(&e))?;
     }
 
     broadcast_kitchen(&state, &format!("new_order:{}", order_id));
     broadcast_event(&state, "data_changed", "");
 
     let order = db.query_row(
-        "SELECT o.id, o.user_id, o.status, o.subtotal, o.discount, o.iva, o.total, o.notes, o.created_at FROM orders o WHERE o.id = ?1",
+        "SELECT o.id, o.user_id, o.status, o.subtotal, o.discount, o.iva, o.delivery_fee, o.container_fee, o.total, o.notes, o.created_at FROM orders o WHERE o.id = ?1",
         [&order_id], |row| Ok(Order {
             id: row.get(0)?, user_id: row.get(1)?, status: row.get(2)?, subtotal: row.get(3)?,
-            discount: row.get(4)?, iva: row.get(5)?, total: row.get(6)?, notes: row.get(7)?,
-            created_at: row.get(8)?, table_id: None, table_ids: None,
+            discount: row.get(4)?, iva: row.get(5)?, delivery_fee: row.get(6)?, container_fee: row.get(7)?, total: row.get(8)?, notes: row.get(9)?,
+            created_at: row.get(10)?, table_id: None, table_ids: None,
             waiter_name: None, table_number: None, items: None,
         }),
     ).map_err(|e| err(&e))?;
@@ -412,11 +414,11 @@ pub async fn update_order(
     require_role(&user, &["gerente", "cajero"])?;
     let db = state.db.conn.lock().unwrap();
     if let Some(v) = body.get("notes").and_then(|s| s.as_str()) { db.execute("UPDATE orders SET notes = ?1 WHERE id = ?2", [v, &id]).ok(); }
-    let order = db.query_row("SELECT o.id, o.user_id, o.status, o.subtotal, o.discount, o.iva, o.total, o.notes, o.created_at FROM orders o WHERE o.id = ?1",
+    let order = db.query_row("SELECT o.id, o.user_id, o.status, o.subtotal, o.discount, o.iva, o.delivery_fee, o.container_fee, o.total, o.notes, o.created_at FROM orders o WHERE o.id = ?1",
         [&id], |row| Ok(Order {
             id: row.get(0)?, user_id: row.get(1)?, status: row.get(2)?, subtotal: row.get(3)?,
-            discount: row.get(4)?, iva: row.get(5)?, total: row.get(6)?, notes: row.get(7)?,
-            created_at: row.get(8)?, table_id: None, table_ids: None, waiter_name: None, table_number: None, items: None,
+            discount: row.get(4)?, iva: row.get(5)?, delivery_fee: row.get(6)?, container_fee: row.get(7)?, total: row.get(8)?, notes: row.get(9)?,
+            created_at: row.get(10)?, table_id: None, table_ids: None, waiter_name: None, table_number: None, items: None,
         }),
     ).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Pedido no encontrado".into() })))?;
     Ok(Json(json!(order)))
@@ -435,11 +437,11 @@ pub async fn update_order_status(
     let new_values = json!({ "status": req.status, "notes": req.notes });
     log_audit(&db, Some(&user.user_id), "cambiar_estado", "orden", Some(&id), None, Some(&new_values.to_string()));
 
-    let order = db.query_row("SELECT o.id, o.user_id, o.status, o.subtotal, o.discount, o.iva, o.total, o.notes, o.created_at FROM orders o WHERE o.id = ?1",
+    let order = db.query_row("SELECT o.id, o.user_id, o.status, o.subtotal, o.discount, o.iva, o.delivery_fee, o.container_fee, o.total, o.notes, o.created_at FROM orders o WHERE o.id = ?1",
         [&id], |row| Ok(Order {
             id: row.get(0)?, user_id: row.get(1)?, status: row.get(2)?, subtotal: row.get(3)?,
-            discount: row.get(4)?, iva: row.get(5)?, total: row.get(6)?, notes: row.get(7)?,
-            created_at: row.get(8)?, table_id: None, table_ids: None, waiter_name: None, table_number: None, items: None,
+            discount: row.get(4)?, iva: row.get(5)?, delivery_fee: row.get(6)?, container_fee: row.get(7)?, total: row.get(8)?, notes: row.get(9)?,
+            created_at: row.get(10)?, table_id: None, table_ids: None, waiter_name: None, table_number: None, items: None,
         }),
     ).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Pedido no encontrado".into() })))?;
 

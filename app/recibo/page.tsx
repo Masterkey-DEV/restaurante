@@ -55,6 +55,8 @@ function ReciboContent() {
     table_number?: number | null
     notes?: string
     created_at?: string
+    delivery_fee?: number
+    container_fee?: number
     items?: { name: string; quantity: number; notes?: string }[]
   } | null>(null)
   const [config, setConfig] = useState<{ business_name: string; nit: string; address: string; phone: string; invoice_prefix: string; logo_path?: string } | null>(null)
@@ -83,6 +85,8 @@ function ReciboContent() {
               table_number: ord.tables?.table_number,
               notes: ord.notes,
               created_at: ord.created_at,
+              delivery_fee: ord.delivery_fee,
+              container_fee: ord.container_fee,
               items: ord.order_items?.map((oi) => ({
                 name: oi.products?.name || "Producto",
                 quantity: oi.quantity,

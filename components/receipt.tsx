@@ -43,6 +43,8 @@ interface ReceiptData {
   order?: {
     table_number?: number | null
     created_at?: string
+    delivery_fee?: number
+    container_fee?: number
   }
   payments?: { type: string; amount: number }[]
   change?: number
@@ -170,6 +172,20 @@ const Receipt = forwardRef<ReceiptHandle, ReceiptData>(function Receipt(props, r
         <div className="flex justify-between items-center text-sm text-green-700">
           <span>Descuento:</span>
           <span className="tabular-nums">-{formatCOP(inv.discount)}</span>
+        </div>
+      )}
+
+      {(props.order?.delivery_fee ?? 0) > 0 && (
+        <div className="flex justify-between items-center text-sm text-muted-foreground">
+          <span>Domicilio:</span>
+          <span className="tabular-nums">{formatCOP(props.order?.delivery_fee ?? 0)}</span>
+        </div>
+      )}
+
+      {(props.order?.container_fee ?? 0) > 0 && (
+        <div className="flex justify-between items-center text-sm text-muted-foreground">
+          <span>Recipiente:</span>
+          <span className="tabular-nums">{formatCOP(props.order?.container_fee ?? 0)}</span>
         </div>
       )}
 

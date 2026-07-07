@@ -82,6 +82,8 @@ export interface Order {
   subtotal: number
   discount: number
   iva: number
+  delivery_fee?: number
+  container_fee?: number
   total: number
   notes?: string
   items?: { product_id: string; quantity: number; unit_price: number; notes?: string; discount?: number }[]

@@ -77,6 +77,8 @@ impl Database {
                 subtotal REAL NOT NULL DEFAULT 0,
                 discount REAL NOT NULL DEFAULT 0,
                 iva REAL NOT NULL DEFAULT 0,
+                delivery_fee REAL NOT NULL DEFAULT 0,
+                container_fee REAL NOT NULL DEFAULT 0,
                 total REAL NOT NULL DEFAULT 0,
                 notes TEXT,
                 created_at TEXT NOT NULL,
@@ -321,6 +323,9 @@ impl Database {
         let _ = conn.execute("ALTER TABLE orders ADD COLUMN ready_at TEXT", []);
         // Add discount to invoices for receipt display
         let _ = conn.execute("ALTER TABLE invoices ADD COLUMN discount REAL NOT NULL DEFAULT 0", []);
+        // Add delivery and container fees to orders
+        let _ = conn.execute("ALTER TABLE orders ADD COLUMN delivery_fee REAL NOT NULL DEFAULT 0", []);
+        let _ = conn.execute("ALTER TABLE orders ADD COLUMN container_fee REAL NOT NULL DEFAULT 0", []);
         drop(conn);
         self.seed_if_empty()?;
         Ok(())
