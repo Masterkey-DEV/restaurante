@@ -518,9 +518,10 @@ function CajeroContent() {
       })
       const hasCustomerData = !!invoiceData.clientName
 
-      // Prepend tiquetera split when a subscription user is selected
+      // Prepend tiquetera split when a subscription user is selected,
+      // but avoid duplicating it if the caller already included it.
       let finalSplits = [...splits]
-      if (selectedTiquetera && tiqueteraCovered > 0) {
+      if (selectedTiquetera && tiqueteraCovered > 0 && !splits.some((s) => s.type === "tiquetera")) {
         finalSplits.unshift({
           type: "tiquetera",
           amount: tiqueteraCovered,

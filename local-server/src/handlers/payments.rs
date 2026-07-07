@@ -257,8 +257,10 @@ fn recalc_register(db: &rusqlite::Connection) {
         [], |r| Ok((r.get(0)?, r.get(1)?)),
     ).ok();
     if let Some((reg_id, initial)) = reg {
+        // Exclude tiquetera (prepaid meal plan) payments from cash register totals
+        // because they were already collected when the subscription was sold.
         let sales: f64 = db.query_row(
-            "SELECT COALESCE(SUM(o.total), 0) FROM orders o WHERE o.created_at >= (SELECT opened_at FROM cash_registers WHERE id = ?1) AND o.status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO')",
+            "SELECT COALESCE(SUM(p.amount), 0) FROM payments p WHERE p.created_at >= (SELECT opened_at FROM cash_registers WHERE id = ?1) AND p.type != 'tiquetera'",
             [&reg_id], |r| r.get(0),
         ).unwrap_or(0.0);
         let income: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM cash_register_movements WHERE cash_register_id = ?1 AND type = 'ingreso_manual'", [&reg_id], |r| r.get(0)).unwrap_or(0.0);

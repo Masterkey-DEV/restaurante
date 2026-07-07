@@ -74,7 +74,8 @@ pub async fn get_debug(
 
     match reg {
         Ok((reg_id, _user_id, initial, stored_sales, stored_mi, stored_me, _stored_expected, _status, opened_at)) => {
-            let sales: f64 = db.query_row("SELECT COALESCE(SUM(o.total),0) FROM orders o WHERE o.created_at >= ?1 AND o.status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO')", [&opened_at], |r| r.get(0)).unwrap_or(0.0);
+            // Exclude tiquetera (prepaid subscriptions) from cash register sales
+            let sales: f64 = db.query_row("SELECT COALESCE(SUM(p.amount),0) FROM payments p WHERE p.created_at >= ?1 AND p.type != 'tiquetera'", [&opened_at], |r| r.get(0)).unwrap_or(0.0);
             let income: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM cash_register_movements WHERE cash_register_id = ?1 AND type = 'ingreso_manual'", [&reg_id], |r| r.get(0)).unwrap_or(0.0);
             let expenses: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM cash_register_movements WHERE cash_register_id = ?1 AND type = 'egreso_manual'", [&reg_id], |r| r.get(0)).unwrap_or(0.0);
             let expected = initial + sales + income - expenses;
@@ -328,8 +329,9 @@ pub fn recalc_single(db: &rusqlite::Connection, reg_id: &str) {
         [reg_id], |r| Ok((r.get::<_, f64>(0)?, r.get::<_, String>(1)?)),
     );
     if let Ok((initial, opened_at)) = reg {
+        // Exclude tiquetera (prepaid subscriptions) from cash register sales
         let sales: f64 = db.query_row(
-            "SELECT COALESCE(SUM(o.total),0) FROM orders o WHERE o.created_at >= ?1 AND o.status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO')",
+            "SELECT COALESCE(SUM(p.amount),0) FROM payments p WHERE p.created_at >= ?1 AND p.type != 'tiquetera'",
             [&opened_at], |r| r.get(0),
         ).unwrap_or(0.0);
         let income: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM cash_register_movements WHERE cash_register_id = ?1 AND type = 'ingreso_manual'", [reg_id], |r| r.get(0)).unwrap_or(0.0);

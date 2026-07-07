@@ -110,8 +110,9 @@ pub async fn refresh_analytics(
     let date = q.date.unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%d").to_string());
 
     // Compute daily summary
+    // Exclude tiquetera (prepaid meal plans) from sales totals.
     let total_sales: f64 = db.query_row(
-        "SELECT COALESCE(SUM(p.amount),0) FROM payments p WHERE date(p.created_at) = ?1",
+        "SELECT COALESCE(SUM(p.amount),0) FROM payments p WHERE date(p.created_at) = ?1 AND p.type != 'tiquetera'",
         [&date], |r| r.get(0),
     ).unwrap_or(0.0);
 
@@ -139,7 +140,7 @@ pub async fn refresh_analytics(
     ).unwrap_or((0, 0.0));
 
     let other_data: (i64, f64) = db.query_row(
-        "SELECT COUNT(DISTINCT p.id), COALESCE(SUM(p.amount),0) FROM payments p WHERE date(p.created_at) = ?1 AND p.type NOT IN ('efectivo','tarjeta_debito','tarjeta_credito','transferencia')",
+        "SELECT COUNT(DISTINCT p.id), COALESCE(SUM(p.amount),0) FROM payments p WHERE date(p.created_at) = ?1 AND p.type NOT IN ('efectivo','tarjeta_debito','tarjeta_credito','transferencia','tiquetera')",
         [&date], |r| Ok((r.get(0)?, r.get(1)?)),
     ).unwrap_or((0, 0.0));
 
@@ -174,7 +175,7 @@ pub async fn refresh_analytics(
     for hour in 0..24 {
         let h_str = format!("{:02}", hour);
         let hour_sales: f64 = db.query_row(
-            "SELECT COALESCE(SUM(p.amount),0) FROM payments p WHERE date(p.created_at) = ?1 AND strftime('%H', p.created_at) = ?2",
+            "SELECT COALESCE(SUM(p.amount),0) FROM payments p WHERE date(p.created_at) = ?1 AND strftime('%H', p.created_at) = ?2 AND p.type != 'tiquetera'",
             [&date, &h_str], |r| r.get(0),
         ).unwrap_or(0.0);
 
