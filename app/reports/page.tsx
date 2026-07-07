@@ -42,8 +42,7 @@ export default function ReportsPage() {
   const handlePrint = () => {
     if (!sales || !cashierReport) return
     printReport({
-      from,
-      to,
+      date,
       total: sales.total,
       count: sales.count,
       cashiers: cashierReport.cashiers || [],

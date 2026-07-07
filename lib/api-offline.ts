@@ -84,6 +84,10 @@ async function cacheReport(key: string, data: any) {
   try { const db = getDB(); await db.reports.put({ id: key, data, cachedAt: new Date().toISOString() }) } catch {}
 }
 
+function reportCacheKey(prefix: string, from?: string, to?: string): string {
+  return `${prefix}:${from || 'all'}:${to || 'now'}`
+}
+
 export const apiOffline = {
   // ── Auth ────────────────────────────────────────────
   login: async (email: string, password: string): Promise<AuthResponse> => {
@@ -425,22 +429,35 @@ export const apiOffline = {
   getSalesReport: async (from?: string, to?: string): Promise<SalesReport> => {
     const sp = new URLSearchParams()
     if (from) sp.set('from', from); if (to) sp.set('to', to)
+    const cacheKey = reportCacheKey('sales', from, to)
     await detectMode()
     if (isOnline()) {
-      try { const res = await apiFetch<SalesReport>(`/reports/sales?${sp}`); await cacheReport('sales', res); return res } catch { await detectMode() }
+      try { const res = await apiFetch<SalesReport>(`/reports/sales?${sp}`); await cacheReport(cacheKey, res); return res } catch { await detectMode() }
     }
-    const db = getDB(); const cached = await db.reports.get('sales')
+    const db = getDB(); const cached = await db.reports.get(cacheKey)
     if (cached) return cached.data
     return { orders: [], total: 0, count: 0 }
   },
-  getSalesByCashier: (from?: string, to?: string) => {
+  getSalesByCashier: async (from?: string, to?: string): Promise<CashierReport> => {
     const sp = new URLSearchParams(); if (from) sp.set('from', from); if (to) sp.set('to', to)
-    return apiFetch<CashierReport>(`/reports/by-cashier?${sp}`)
+    const cacheKey = reportCacheKey('by-cashier', from, to)
+    await detectMode()
+    if (isOnline()) {
+      try { const res = await apiFetch<CashierReport>(`/reports/by-cashier?${sp}`); await cacheReport(cacheKey, res); return res } catch { await detectMode() }
+    }
+    const db = getDB(); const cached = await db.reports.get(cacheKey)
+    if (cached) return cached.data
+    return { cashiers: [], from: from || '', to: to || '' }
   },
   getTopProducts: async (from?: string, to?: string) => {
     const sp = new URLSearchParams(); if (from) sp.set('from', from); if (to) sp.set('to', to)
+    const cacheKey = reportCacheKey('top-products', from, to)
     await detectMode()
-    if (isOnline()) { try { return await apiFetch<any>(`/reports/top-products?${sp}`) } catch { await detectMode() } }
+    if (isOnline()) {
+      try { const res = await apiFetch<any>(`/reports/top-products?${sp}`); await cacheReport(cacheKey, res); return res } catch { await detectMode() }
+    }
+    const db = getDB(); const cached = await db.reports.get(cacheKey)
+    if (cached) return cached.data
     return { top: [], bottom: [] }
   },
   getProfitReport: (from?: string, to?: string) => {

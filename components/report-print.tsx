@@ -15,8 +15,7 @@ interface TopProduct {
 }
 
 interface ReportPrintData {
-  from: string
-  to: string
+  date: string
   total: number
   count: number
   cashiers: Cashier[]
@@ -24,8 +23,8 @@ interface ReportPrintData {
   config?: Partial<RestaurantConfig>
 }
 
-function fmtDate(iso: string) {
-  const d = new Date(iso)
+function fmtDate(dateStr: string) {
+  const d = new Date(`${dateStr}T00:00:00`)
   return d.toLocaleDateString("es-CO", { day: "2-digit", month: "2-digit", year: "numeric" })
 }
 
@@ -35,7 +34,7 @@ function fmtDateTime(iso: string) {
 }
 
 function buildReportHTML(data: ReportPrintData): string {
-  const { config, from, to, total, count, cashiers, topProducts } = data
+  const { config, date, total, count, cashiers, topProducts } = data
   const fmt = (v: number) => formatCOP(v)
 
   const rows = cashiers
@@ -85,7 +84,7 @@ function buildReportHTML(data: ReportPrintData): string {
   ${config?.phone ? `<div class="center">Tel: ${config.phone}</div>` : ""}
   <div class="hr"></div>
   <div class="center" style="font-weight:bold">REPORTE DE VENTAS</div>
-  <div class="center">${fmtDate(from)} ${from.slice(0, 10) !== to.slice(0, 10) ? "- " + fmtDate(to) : ""}</div>
+  <div class="center">${fmtDate(date)}</div>
   <div class="center" style="font-size:8pt">Impreso: ${fmtDateTime(new Date().toISOString())}</div>
   <div class="hr"></div>
 
