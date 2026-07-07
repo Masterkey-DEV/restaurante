@@ -894,3 +894,101 @@ fn build_test_escpos(printer_name: &str) -> Vec<u8> {
 
     buf
 }
+
+// -- Daily report ESC/POS ------------------------------------------------
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct DailyReportPayload {
+    pub date: String,
+    pub total: f64,
+    pub count: i64,
+    pub avg_ticket: f64,
+    pub cashiers: Vec<DailyCashierRow>,
+    pub top_products: Vec<DailyProductRow>,
+    pub business_name: String,
+    pub nit: String,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct DailyCashierRow {
+    pub name: String,
+    pub total: f64,
+    pub count: i64,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct DailyProductRow {
+    pub name: String,
+    pub quantity: i64,
+}
+
+pub fn build_report_escpos(data: &DailyReportPayload) -> Vec<u8> {
+    let width = 48;
+    let mut buf = Vec::new();
+    let val_w = 12;
+
+    cmd(&mut buf, INIT);
+    cmd(&mut buf, CP1252);
+
+    cmd(&mut buf, ALIGN_CENTER);
+    cmd(&mut buf, BOLD_ON);
+    line(&mut buf, &data.business_name);
+    cmd(&mut buf, BOLD_OFF);
+    line(&mut buf, &format!("NIT: {}", data.nit));
+    line(&mut buf, &"=".repeat(width));
+
+    cmd(&mut buf, BOLD_ON);
+    line(&mut buf, "REPORTE DE VENTAS");
+    cmd(&mut buf, BOLD_OFF);
+    if let Ok(d) = chrono::NaiveDate::parse_from_str(&data.date, "%Y-%m-%d") {
+        line(&mut buf, &d.format("%d/%m/%Y").to_string());
+    } else {
+        line(&mut buf, &data.date);
+    }
+    line(&mut buf, &"=".repeat(width));
+
+    cmd(&mut buf, ALIGN_LEFT);
+
+    // Totals
+    line(&mut buf, &format!("{} {}", pad_right("Total ventas", width - val_w - 1), pad_left(&fmt_money(data.total), val_w)));
+    line(&mut buf, &format!("{} {}", pad_right("Ordenes", width - val_w - 1), pad_left(&data.count.to_string(), val_w)));
+    if data.count > 0 {
+        line(&mut buf, &format!("{} {}", pad_right("Ticket promedio", width - val_w - 1), pad_left(&fmt_money(data.avg_ticket), val_w)));
+    }
+    line(&mut buf, &"-".repeat(width));
+
+    // Cashiers
+    if !data.cashiers.is_empty() {
+        cmd(&mut buf, BOLD_ON);
+        line(&mut buf, "VENTAS POR CAJERO");
+        cmd(&mut buf, BOLD_OFF);
+        for c in &data.cashiers {
+            let name = c.name.chars().take(18).collect::<String>();
+            let label = format!("{} ({} ord)", name, c.count);
+            let label_w = width - val_w - 1;
+            line(&mut buf, &format!("{} {}", pad_right(&label, label_w), pad_left(&fmt_money(c.total), val_w)));
+        }
+        line(&mut buf, &"-".repeat(width));
+    }
+
+    // Top products
+    if !data.top_products.is_empty() {
+        cmd(&mut buf, BOLD_ON);
+        line(&mut buf, "TOP PRODUCTOS");
+        cmd(&mut buf, BOLD_OFF);
+        for (i, p) in data.top_products.iter().enumerate() {
+            let name = p.name.chars().take(30).collect::<String>();
+            let label = format!("{}. {}", i + 1, name);
+            let lbl_w = width - 8;
+            line(&mut buf, &format!("{} {}", pad_right(&label, lbl_w), pad_left(&format!("x{}", p.quantity), 6)));
+        }
+        line(&mut buf, &"-".repeat(width));
+    }
+
+    cmd(&mut buf, ALIGN_CENTER);
+    line(&mut buf, &format!("Impreso: {}", chrono::Local::now().format("%d/%m/%Y %H:%M")));
+    cmd(&mut buf, &[0x1B, 0x64, 3]);
+    cmd(&mut buf, CUT);
+
+    buf
+}

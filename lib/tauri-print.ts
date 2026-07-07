@@ -226,4 +226,22 @@ export function fallbackBrowserPrint(data: TicketData, autoClose = true) {
   }
 }
 
+// ── Daily report ────────────────────────────────────────────────────────
+
+export interface DailyReportPayload {
+  date: string
+  total: number
+  count: number
+  avg_ticket: number
+  cashiers: { name: string; total: number; count: number }[]
+  top_products: { name: string; quantity: number }[]
+  business_name: string
+  nit: string
+}
+
+export async function printDailyReportNative(payload: DailyReportPayload): Promise<PrintResult> {
+  if (!isTauri()) throw new Error("No estás en la app de escritorio")
+  return getInvoke()<PrintResult>("print_daily_report", { payload })
+}
+
 

@@ -1,7 +1,8 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useState, useCallback } from "react"
 import { DollarSign, ShoppingCart, Users, Loader2, AlertCircle, RefreshCw, Printer, Calendar } from "lucide-react"
+import { toast } from "sonner"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { cn, todayLocal, localDayRange } from "@/lib/utils"
@@ -11,6 +12,11 @@ import { printReport } from "@/components/report-print"
 import { apiOffline as api } from "@/lib/api-offline"
 import type { RestaurantConfig } from "@/lib/types"
 import { useRouter } from "next/navigation"
+import {
+  isTauri,
+  printDailyReportNative,
+  type DailyReportPayload,
+} from "@/lib/tauri-print"
 
 export default function ReportsPage() {
   const router = useRouter()
@@ -39,8 +45,41 @@ export default function ReportsPage() {
     )
   }
 
-  const handlePrint = () => {
+  const buildDailyPayload = useCallback((): DailyReportPayload | null => {
+    if (!sales || !cashierReport) return null
+    const avgTicket = sales.count > 0 ? sales.total / sales.count : 0
+    return {
+      date,
+      total: sales.total,
+      count: sales.count,
+      avg_ticket: avgTicket,
+      cashiers: (cashierReport.cashiers || []).map((c) => ({ name: c.name, total: c.total, count: c.count })),
+      top_products: topProducts.slice(0, 5).map((p: any) => ({
+        name: (p.name || p[1]?.name || "").slice(0, 20),
+        quantity: p.quantity || p[1]?.quantity || 0,
+      })),
+      business_name: config?.business_name || "RestoPro",
+      nit: config?.nit || "",
+    }
+  }, [sales, cashierReport, topProducts, date, config])
+
+  const handlePrint = useCallback(async () => {
     if (!sales || !cashierReport) return
+
+    if (isTauri()) {
+      const payload = buildDailyPayload()
+      if (!payload) return
+      try {
+        const result = await printDailyReportNative(payload)
+        if (result.success) toast.success("Ticket impreso correctamente")
+        else toast.warning(result.message)
+      } catch (e: any) {
+        toast.error(e.message || "Error al imprimir")
+      }
+      return
+    }
+
+    // Fallback navegador: ventana HTML con popup
     printReport({
       date,
       total: sales.total,
@@ -49,7 +88,23 @@ export default function ReportsPage() {
       topProducts: topProducts.map((p: any) => ({ name: p.name || p[1]?.name, quantity: p.quantity || p[1]?.quantity })),
       config: config || undefined,
     })
-  }
+  }, [sales, cashierReport, topProducts, date, config, buildDailyPayload])
+
+  const handlePrintTicket = useCallback(async () => {
+    if (!isTauri()) {
+      toast.error("Este botón solo funciona en la app de escritorio")
+      return
+    }
+    const payload = buildDailyPayload()
+    if (!payload) return
+    try {
+      const result = await printDailyReportNative(payload)
+      if (result.success) toast.success("Ticket impreso correctamente")
+      else toast.warning(result.message)
+    } catch (e: any) {
+      toast.error(e.message || "Error al imprimir ticket")
+    }
+  }, [buildDailyPayload])
 
   const todayTotal = sales ? formatCurrency(sales.total) : "$0"
   const todayCount = sales?.count || 0
@@ -73,6 +128,9 @@ export default function ReportsPage() {
           </Button>
           <Button size="sm" onClick={handlePrint} disabled={!sales || !cashierReport || loading}>
             <Printer className="h-4 w-4 mr-1" /> Imprimir
+          </Button>
+          <Button variant="secondary" size="sm" onClick={handlePrintTicket} disabled={!sales || !cashierReport || loading}>
+            <Printer className="h-4 w-4 mr-1" /> Ticket
           </Button>
         </div>
       </div>
