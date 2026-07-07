@@ -46,7 +46,7 @@ interface ReceiptData {
     delivery_fee?: number
     container_fee?: number
   }
-  payments?: { type: string; amount: number }[]
+  payments?: { type: string; amount: number; reference?: string }[]
   change?: number
   config?: Pick<RestaurantConfig, "business_name" | "nit" | "address" | "phone" | "invoice_prefix" | "logo_path">
 }
@@ -201,7 +201,7 @@ const Receipt = forwardRef<ReceiptHandle, ReceiptData>(function Receipt(props, r
             <p className="font-bold mb-1">MEDIOS DE PAGO</p>
             {props.payments.map((p, idx) => (
               <div key={idx} className="flex justify-between items-center">
-                <span>{PAYMENT_LABELS[p.type] || p.type}</span>
+                <span>{PAYMENT_LABELS[p.type] || p.type}{p.reference ? ` - ${p.reference}` : ""}</span>
                 <span className="tabular-nums">{formatCOP(p.amount)}</span>
               </div>
             ))}

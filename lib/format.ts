@@ -12,6 +12,7 @@ export const PAYMENT_LABELS: Record<string, string> = {
   qr: "QR",
   nequi: "Nequi",
   daviplata: "Daviplata",
+  tiquetera: "Tiquetera",
 }
 
 export const FORMATO_NUMERO = new Intl.NumberFormat("es-CO", {

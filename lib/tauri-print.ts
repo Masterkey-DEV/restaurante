@@ -33,7 +33,7 @@ export interface PrintPayload {
   delivery_fee?: number
   container_fee?: number
   total: number
-  payments: { type: string; amount: number }[]
+  payments: { type: string; amount: number; reference?: string }[]
   change: number
   open_drawer?: boolean
   width_chars?: number
@@ -178,7 +178,7 @@ export function buildPrintPayload(
     total: sanitizeMoney(inv.total ?? 0),
     payments: (data.payments || [])
       .filter((p) => p && typeof p.type === "string")
-      .map((p) => ({ type: p.type, amount: sanitizeMoney(p.amount) })),
+      .map((p) => ({ type: p.type, amount: sanitizeMoney(p.amount), reference: p.reference })),
     change: sanitizeMoney(data.change),
     open_drawer: true,
     width_chars: widthChars,

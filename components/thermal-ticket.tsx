@@ -16,6 +16,7 @@ interface InvoiceItem {
 interface Payment {
   type: string
   amount: number
+  reference?: string
 }
 
 export interface TicketData {
@@ -113,7 +114,7 @@ function buildTicketHTML(data: TicketData, paperSize: PaperSize = "80mm"): strin
 
   const paymentHTML = (payments || []).map((p) =>
     `<div class="pay-row">
-  <span>${PAYMENT_LABELS[p.type] || p.type}</span>
+  <span>${PAYMENT_LABELS[p.type] || p.type}${p.reference ? ` - ${p.reference}` : ""}</span>
   <span>${fmt(p.amount)}</span>
 </div>`
   ).join("\n")

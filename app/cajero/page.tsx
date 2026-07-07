@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo, useRef, useCallback, memo } from "react"
 import { useSearchParams, useRouter } from "next/navigation"
-import { Search, Minus, Plus, Save, CreditCard, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, UtensilsCrossed, Loader2, DollarSign, LogOut, AlertTriangle, ArrowDownToLine, ArrowUpFromLine, X, WifiOff, Printer } from "lucide-react"
+import { Search, Minus, Plus, Save, CreditCard, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, UtensilsCrossed, Loader2, DollarSign, LogOut, AlertTriangle, ArrowDownToLine, ArrowUpFromLine, X, WifiOff, Printer, Ticket } from "lucide-react"
 import { toast } from "sonner"
 import { cn, resolveImageUrl } from "@/lib/utils"
 import { formatCOP, CURRENCY } from "@/lib/format"
@@ -18,6 +18,7 @@ import { Suspense } from "react"
 import { createRealtime } from "@/lib/realtime"
 import { getNetworkState } from "@/lib/network"
 import { isTauri, printKitchenOrderNative, type KitchenPrintPayload } from "@/lib/tauri-print"
+import type { TiqueteraUser } from "@/lib/types"
 
 interface ProductoDisplay {
   id: string
@@ -236,6 +237,8 @@ function CajeroContent() {
   const [discount, setDiscount] = useState("")
   const [deliveryFee, setDeliveryFee] = useState("")
   const [containerFee, setContainerFee] = useState("")
+  const [tiqueteraUsers, setTiqueteraUsers] = useState<TiqueteraUser[]>([])
+  const [selectedTiqueteraId, setSelectedTiqueteraId] = useState<string>("")
   const [lastKitchenTicket, setLastKitchenTicket] = useState<null | KitchenPrintPayload>(null)
 
   useEffect(() => {
@@ -332,6 +335,9 @@ function CajeroContent() {
           include_iva: cfg.include_iva ?? true,
         })
       }).catch((e) => { console.error('[Cajero] getConfig failed:', e) }),
+      api.getTiqueteraUsers(true).then((res) => {
+        setTiqueteraUsers(res.data || [])
+      }).catch((e) => { console.error('[Cajero] getTiqueteraUsers failed:', e) }),
     ])
 
     return () => {
@@ -497,7 +503,7 @@ function CajeroContent() {
     }
   }
 
-  const handleConfirmPayment = async (splits: { type: string; amount: number; reference?: string }[]) => {
+  const handleConfirmPayment = async (splits: { type: string; amount: number; reference?: string; tiquetera_user_id?: string }[]) => {
     if (orderItems.length === 0 || !user || splits.length === 0) return
     setProcessing(true)
     try {
@@ -512,9 +518,20 @@ function CajeroContent() {
       })
       const hasCustomerData = !!invoiceData.clientName
 
+      // Prepend tiquetera split when a subscription user is selected
+      let finalSplits = [...splits]
+      if (selectedTiquetera && tiqueteraCovered > 0) {
+        finalSplits.unshift({
+          type: "tiquetera",
+          amount: tiqueteraCovered,
+          reference: selectedTiquetera.name,
+          tiquetera_user_id: selectedTiquetera.id,
+        })
+      }
+
       const paymentResult = await api.createMixedPayment({
-        order_id: order.id, splits,
-        customer_name: hasCustomerData ? invoiceData.clientName : undefined,
+        order_id: order.id, splits: finalSplits,
+        customer_name: hasCustomerData ? invoiceData.clientName : (selectedTiquetera?.name || undefined),
         customer_document_type: hasCustomerData ? invoiceData.docType : undefined,
         customer_document_number: hasCustomerData ? invoiceData.docNumber : undefined,
         customer_email: invoiceData.clientEmail || undefined,
@@ -555,6 +572,7 @@ function CajeroContent() {
       setDiscount("")
       setDeliveryFee("")
       setContainerFee("")
+      setSelectedTiqueteraId("")
       setPaymentModalOpen(false)
       refreshLiveTotals()
       const change = (paymentResult as any)?.change || 0
@@ -580,6 +598,13 @@ function CajeroContent() {
   const containerFeeAmount = Math.max(0, Number(containerFee) || 0)
   const feesTotal = deliveryFeeAmount + containerFeeAmount
   const finalTotal = Math.max(0, total - discountAmount + feesTotal)
+
+  const selectedTiquetera = useMemo(() =>
+    tiqueteraUsers.find((u) => u.id === selectedTiqueteraId) || null,
+    [tiqueteraUsers, selectedTiqueteraId]
+  )
+  const tiqueteraCovered = selectedTiquetera ? Math.min(finalTotal, selectedTiquetera.meal_max_price) : 0
+  const tiqueteraRemaining = Math.max(0, finalTotal - tiqueteraCovered)
 
   if (registerOpen === null || productsLoading) {
     return <div className="flex h-full w-full items-center justify-center text-muted-foreground text-sm gap-2"><Loader2 className="h-4 w-4 animate-spin" />Cargando...</div>
@@ -769,6 +794,43 @@ function CajeroContent() {
               {feesTotal > 0 && (
                 <div className="flex justify-between gap-2 text-sm text-muted-foreground min-w-0"><span className="truncate">Domicilio + Recipiente</span><span className="tabular-nums shrink-0">{formatCOP(feesTotal)}</span></div>
               )}
+
+              <div className="space-y-1">
+                <label className="block text-xs font-medium text-muted-foreground">Tiquetera</label>
+                <select
+                  value={selectedTiqueteraId}
+                  onChange={(e) => setSelectedTiqueteraId(e.target.value)}
+                  className="w-full h-8 px-2 text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/50"
+                >
+                  <option value="">Sin tiquetera</option>
+                  {tiqueteraUsers.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.name} ({Math.max(0, u.meals_total - u.meals_used)} alm. disponibles)
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {selectedTiquetera && (
+                <div className="space-y-1 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-800">
+                  <div className="flex justify-between gap-2">
+                    <span>Cubre hasta:</span>
+                    <span className="font-semibold">{formatCOP(selectedTiquetera.meal_max_price)}</span>
+                  </div>
+                  {tiqueteraCovered > 0 && (
+                    <div className="flex justify-between gap-2">
+                      <span>Cubre esta orden:</span>
+                      <span className="font-semibold">{formatCOP(tiqueteraCovered)}</span>
+                    </div>
+                  )}
+                  {tiqueteraRemaining > 0 && (
+                    <div className="flex justify-between gap-2 text-destructive">
+                      <span>Falta por cobrar:</span>
+                      <span className="font-semibold">{formatCOP(tiqueteraRemaining)}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="flex justify-between gap-2 font-bold text-lg pt-2 border-t-2 border-border min-w-0"><span className="truncate">Total</span><span className="tabular-nums text-primary shrink-0">{formatCOP(finalTotal)}</span></div>
             </div>
 
@@ -839,10 +901,17 @@ function CajeroContent() {
                 className="flex items-center justify-center gap-2 py-3 rounded-lg border-2 border-border text-sm font-semibold hover:bg-muted transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
                 {savingDraft ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Guardar
               </button>
-              <button disabled={orderItems.length === 0} onClick={() => setPaymentModalOpen(true)}
-                className="flex items-center justify-center gap-2 py-3 rounded-lg bg-primary text-primary-foreground text-sm font-bold hover:bg-primary/90 active:scale-[0.98] transition-all disabled:opacity-40 disabled:cursor-not-allowed">
-                <CreditCard className="h-5 w-5" /> Pagar
-              </button>
+              {selectedTiquetera && tiqueteraRemaining === 0 ? (
+                <button disabled={orderItems.length === 0} onClick={() => handleConfirmPayment([{ type: "tiquetera", amount: tiqueteraCovered, reference: selectedTiquetera.name, tiquetera_user_id: selectedTiquetera.id }])}
+                  className="flex items-center justify-center gap-2 py-3 rounded-lg bg-primary text-primary-foreground text-sm font-bold hover:bg-primary/90 active:scale-[0.98] transition-all disabled:opacity-40 disabled:cursor-not-allowed">
+                  <Ticket className="h-5 w-5" /> Registrar almuerzo
+                </button>
+              ) : (
+                <button disabled={orderItems.length === 0} onClick={() => setPaymentModalOpen(true)}
+                  className="flex items-center justify-center gap-2 py-3 rounded-lg bg-primary text-primary-foreground text-sm font-bold hover:bg-primary/90 active:scale-[0.98] transition-all disabled:opacity-40 disabled:cursor-not-allowed">
+                  <CreditCard className="h-5 w-5" /> {selectedTiquetera ? `Cobrar diferencia` : "Pagar"}
+                </button>
+              )}
             </div>
             {lastKitchenTicket && (
               <button onClick={handleReprintKitchen}
@@ -853,7 +922,7 @@ function CajeroContent() {
           </div>
         </div>
       </div>
-      <MixedPaymentModal open={paymentModalOpen} onClose={() => setPaymentModalOpen(false)} total={finalTotal} onConfirm={handleConfirmPayment} processing={processing} isOffline={isOffline} />
+      <MixedPaymentModal open={paymentModalOpen} onClose={() => setPaymentModalOpen(false)} total={selectedTiquetera ? tiqueteraRemaining : finalTotal} onConfirm={handleConfirmPayment} processing={processing} isOffline={isOffline} />
     </>
   )
 }

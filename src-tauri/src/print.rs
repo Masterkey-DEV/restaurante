@@ -11,8 +11,11 @@ pub struct PrintPayment {
     pub r#type: String,
     #[serde(default = "default_zero_f64")]
     pub amount: f64,
+    #[serde(default = "default_empty_string")]
+    pub reference: String,
 }
 
+fn default_empty_string() -> String { "".into() }
 fn default_product() -> String { "Producto".into() }
 fn default_one() -> i32 { 1 }
 fn default_zero_f64() -> f64 { 0.0 }
@@ -771,7 +774,11 @@ fn build_escpos(payload: &PrintPayload, whatsapp: Option<&DynamicImage>) -> Vec<
         line(&mut buf, "MEDIOS DE PAGO");
         cmd(&mut buf, ALIGN_LEFT);
         for p in &payload.payments {
-            let label = payment_label(&p.r#type);
+            let mut label = payment_label(&p.r#type);
+            if !p.reference.is_empty() {
+                label.push_str(" - ");
+                label.push_str(&p.reference);
+            }
             let label_width = width - val_width - 1;
             let label_col = pad_right(&label, label_width);
             let val_col = pad_left(&fmt_money(p.amount), val_width);
