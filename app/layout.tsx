@@ -46,7 +46,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="es" className={`${geistSans.variable} ${geistMono.variable} bg-background`} suppressHydrationWarning>
-      <body className="font-sans antialiased h-screen w-screen overflow-hidden" suppressHydrationWarning>
+      <body className="font-sans antialiased h-dvh w-screen overflow-hidden" suppressHydrationWarning>
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
           <AuthProvider>
             <ConnectionNotifier />
