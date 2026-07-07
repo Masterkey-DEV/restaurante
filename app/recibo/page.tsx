@@ -18,6 +18,8 @@ import {
   buildPrintPayload,
   buildTicketData,
   fallbackBrowserPrint,
+  printKitchenOrderNative,
+  type KitchenPrintPayload,
 } from "@/lib/tauri-print"
 import type { Order } from "@/lib/types"
 
@@ -48,7 +50,13 @@ function ReciboContent() {
   const autoPrint = searchParams.get("autoPrint") === "true"
   const [invoice, setInvoice] = useState<FullInvoice | null>(null)
   const [payments, setPayments] = useState<Payment[]>([])
-  const [order, setOrder] = useState<{ table_number?: number | null } | null>(null)
+  const [order, setOrder] = useState<{
+    id?: string
+    table_number?: number | null
+    notes?: string
+    created_at?: string
+    items?: { name: string; quantity: number; notes?: string }[]
+  } | null>(null)
   const [config, setConfig] = useState<{ business_name: string; nit: string; address: string; phone: string; invoice_prefix: string; logo_path?: string } | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
@@ -70,7 +78,17 @@ function ReciboContent() {
           ])
           setPayments(pays || [])
           if (ord) {
-            setOrder({ table_number: ord.tables?.table_number })
+            setOrder({
+              id: ord.id,
+              table_number: ord.tables?.table_number,
+              notes: ord.notes,
+              created_at: ord.created_at,
+              items: ord.order_items?.map((oi) => ({
+                name: oi.products?.name || "Producto",
+                quantity: oi.quantity,
+                notes: oi.notes,
+              })),
+            })
             if (ord.order_items && inv.invoice_items) {
               for (const item of inv.invoice_items) {
                 if (!item.description) {
@@ -178,6 +196,28 @@ function ReciboContent() {
     doPrint()
   }, [doPrint])
 
+  const handlePrintKitchen = useCallback(async () => {
+    if (!invoice || !order) return
+    if (!isTauri()) {
+      toast.error("La impresión de cocina solo está disponible en la app de escritorio")
+      return
+    }
+    const payload: KitchenPrintPayload = {
+      order_number: order.id?.slice(0, 8).toUpperCase() || invoice.invoice_number,
+      created_at: order.created_at || invoice.created_at,
+      table_number: order.table_number ? String(order.table_number) : undefined,
+      customer_name: invoice.customer_name || undefined,
+      notes: order.notes,
+      items: order.items || [],
+    }
+    try {
+      await printKitchenOrderNative(payload)
+      toast.success("Comanda enviada a cocina")
+    } catch (e: any) {
+      toast.error(e.message || "Error al enviar comanda a cocina")
+    }
+  }, [invoice, order])
+
   if (loading) {
     return (
       <div className="flex h-full w-full items-center justify-center text-muted-foreground text-sm gap-2">
@@ -211,6 +251,11 @@ function ReciboContent() {
               Anular
             </button>
           )}
+          <button onClick={handlePrintKitchen}
+            className="flex items-center gap-1.5 px-4 py-2 border-2 border-amber-200 bg-amber-50 text-amber-800 rounded-lg text-sm font-semibold hover:bg-amber-100 transition-colors">
+            <Printer className="h-4 w-4" />
+            Cocina
+          </button>
           <button onClick={handlePrint}
             className="flex items-center gap-1.5 px-4 py-2 bg-primary text-primary-foreground rounded-lg text-sm font-semibold hover:bg-primary/90 transition-colors">
             <Printer className="h-4 w-4" />

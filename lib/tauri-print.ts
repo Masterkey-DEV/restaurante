@@ -77,10 +77,10 @@ export async function printInvoiceNative(payload: PrintPayload): Promise<PrintRe
 }
 
 export interface KitchenPrintPayload {
-  business_name: string
-  nit: string
-  address: string
-  phone: string
+  business_name?: string
+  nit?: string
+  address?: string
+  phone?: string
   order_number: string
   created_at: string
   table_number?: string | null
