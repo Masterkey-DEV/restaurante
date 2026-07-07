@@ -113,6 +113,29 @@ impl Database {
                 created_at TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS tiquetera_users (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                document TEXT,
+                monthly_fee REAL NOT NULL DEFAULT 0,
+                meals_total INTEGER NOT NULL DEFAULT 0,
+                meals_used INTEGER NOT NULL DEFAULT 0,
+                meal_max_price REAL NOT NULL DEFAULT 0,
+                start_date TEXT,
+                end_date TEXT,
+                active INTEGER NOT NULL DEFAULT 1,
+                notes TEXT,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS tiquetera_usages (
+                id TEXT PRIMARY KEY,
+                tiquetera_user_id TEXT NOT NULL REFERENCES tiquetera_users(id),
+                order_id TEXT REFERENCES orders(id),
+                meal_date TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS cash_registers (
                 id TEXT PRIMARY KEY,
                 user_id TEXT REFERENCES users(id),
@@ -307,6 +330,9 @@ impl Database {
             CREATE INDEX IF NOT EXISTS idx_invoices_order ON invoices(order_id);
             CREATE INDEX IF NOT EXISTS idx_inventory_product ON inventory(product_id);
             CREATE INDEX IF NOT EXISTS idx_order_tables_order ON order_tables(order_id);
+            CREATE INDEX IF NOT EXISTS idx_tiquetera_users_active ON tiquetera_users(active);
+            CREATE INDEX IF NOT EXISTS idx_tiquetera_usages_user ON tiquetera_usages(tiquetera_user_id);
+            CREATE INDEX IF NOT EXISTS idx_tiquetera_usages_order ON tiquetera_usages(order_id);
             CREATE INDEX IF NOT EXISTS idx_cash_registers_status ON cash_registers(status);
             CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id);
             CREATE INDEX IF NOT EXISTS idx_notifications_read ON notifications(read);
@@ -326,6 +352,12 @@ impl Database {
         // Add delivery and container fees to orders
         let _ = conn.execute("ALTER TABLE orders ADD COLUMN delivery_fee REAL NOT NULL DEFAULT 0", []);
         let _ = conn.execute("ALTER TABLE orders ADD COLUMN container_fee REAL NOT NULL DEFAULT 0", []);
+        // Add tiquetera (meal subscription) tables
+        let _ = conn.execute("CREATE TABLE IF NOT EXISTS tiquetera_users (id TEXT PRIMARY KEY, name TEXT NOT NULL, document TEXT, monthly_fee REAL NOT NULL DEFAULT 0, meals_total INTEGER NOT NULL DEFAULT 0, meals_used INTEGER NOT NULL DEFAULT 0, meal_max_price REAL NOT NULL DEFAULT 0, start_date TEXT, end_date TEXT, active INTEGER NOT NULL DEFAULT 1, notes TEXT, created_at TEXT NOT NULL)", []);
+        let _ = conn.execute("CREATE TABLE IF NOT EXISTS tiquetera_usages (id TEXT PRIMARY KEY, tiquetera_user_id TEXT NOT NULL REFERENCES tiquetera_users(id), order_id TEXT REFERENCES orders(id), meal_date TEXT NOT NULL, created_at TEXT NOT NULL)", []);
+        let _ = conn.execute("CREATE INDEX IF NOT EXISTS idx_tiquetera_users_active ON tiquetera_users(active)", []);
+        let _ = conn.execute("CREATE INDEX IF NOT EXISTS idx_tiquetera_usages_user ON tiquetera_usages(tiquetera_user_id)", []);
+        let _ = conn.execute("CREATE INDEX IF NOT EXISTS idx_tiquetera_usages_order ON tiquetera_usages(order_id)", []);
         drop(conn);
         self.seed_if_empty()?;
         Ok(())

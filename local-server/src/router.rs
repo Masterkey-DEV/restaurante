@@ -8,7 +8,7 @@ use tower_http::services::{ServeDir, ServeFile};
 
 use super::auth;
 use super::handlers::{
-    products, tables, orders, payments, kitchen, cash_register, general,
+    products, tables, orders, payments, tiquetera, kitchen, cash_register, general,
     reservations, notifications, audit, analytics, maintenance, upload, backup,
 };
 use super::ws;
@@ -80,6 +80,10 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/payments/mixed", post(payments::create_mixed_payment))
         .route("/api/payments/order/:order_id", get(payments::get_order_payments))
         .route("/api/payments", post(payments::create_payment))
+
+        // Tiquetera (meal subscriptions)
+        .route("/api/tiquetera/users", get(tiquetera::get_tiquetera_users).post(tiquetera::create_tiquetera_user))
+        .route("/api/tiquetera/users/:id", get(tiquetera::get_tiquetera_user).put(tiquetera::update_tiquetera_user).delete(tiquetera::delete_tiquetera_user))
 
         // Cash Register
         .route("/api/cash-register/debug", get(cash_register::get_debug))

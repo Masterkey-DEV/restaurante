@@ -112,6 +112,57 @@ pub struct Payment {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TiqueteraUser {
+    pub id: String,
+    pub name: String,
+    pub document: Option<String>,
+    pub monthly_fee: f64,
+    pub meals_total: i32,
+    pub meals_used: i32,
+    pub meal_max_price: f64,
+    pub start_date: Option<String>,
+    pub end_date: Option<String>,
+    pub active: bool,
+    pub notes: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TiqueteraUsage {
+    pub id: String,
+    pub tiquetera_user_id: String,
+    pub order_id: Option<String>,
+    pub meal_date: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateTiqueteraUserRequest {
+    pub name: String,
+    pub document: Option<String>,
+    pub monthly_fee: Option<f64>,
+    pub meals_total: Option<i32>,
+    pub meal_max_price: Option<f64>,
+    pub start_date: Option<String>,
+    pub end_date: Option<String>,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateTiqueteraUserRequest {
+    pub name: Option<String>,
+    pub document: Option<String>,
+    pub monthly_fee: Option<f64>,
+    pub meals_total: Option<i32>,
+    pub meals_used: Option<i32>,
+    pub meal_max_price: Option<f64>,
+    pub start_date: Option<String>,
+    pub end_date: Option<String>,
+    pub active: Option<bool>,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CashRegister {
     pub id: String,
     pub user_id: String,
@@ -438,6 +489,7 @@ pub struct PaymentSplit {
     pub payment_type: String,
     pub amount: f64,
     pub reference: Option<String>,
+    pub tiquetera_user_id: Option<String>,
 }
 
 #[derive(Debug, Serialize)]

@@ -3,6 +3,7 @@ pub mod tables;
 pub mod reservations;
 pub mod orders;
 pub mod payments;
+pub mod tiquetera;
 pub mod kitchen;
 pub mod cash_register;
 pub mod general;

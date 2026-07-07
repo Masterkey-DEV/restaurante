@@ -8,6 +8,7 @@ use crate::AppState;
 use super::notifications;
 use super::audit::log_audit;
 use crate::ws::{self, broadcast_event};
+use chrono::Utc;
 
 pub async fn get_order_payments(
     State(state): State<AppState>,
@@ -31,8 +32,14 @@ pub async fn create_payment(
     let id = Database::generate_id();
     let now = Database::now();
 
-    if req.amount <= 0.0 {
+    let is_tiquetera = req.payment_type.to_lowercase() == "tiquetera";
+    if req.amount <= 0.0 && !is_tiquetera {
         return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: "El monto del pago debe ser mayor a cero".into() })));
+    }
+
+    let tiquetera_user_id = req.reference.clone();
+    if is_tiquetera {
+        validate_tiquetera_user(&db, tiquetera_user_id.as_deref(), req.amount)?;
     }
 
     let order_total: f64 = db.query_row("SELECT total FROM orders WHERE id = ?1", [&req.order_id], |r| r.get(0)).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Pedido no encontrado".into() })))?;
@@ -48,6 +55,10 @@ pub async fn create_payment(
         "INSERT INTO payments (id, order_id, type, amount, reference, user_id, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
         rusqlite::params![id, req.order_id, req.payment_type, req.amount, req.reference, user.user_id, now],
     ).map_err(|e| err(&e))?;
+
+    if is_tiquetera {
+        record_tiquetera_usage(&db, tiquetera_user_id.as_deref().unwrap(), &req.order_id, &now)?;
+    }
 
     let new_values = json!({ "order_id": req.order_id, "type": req.payment_type, "amount": req.amount, "reference": req.reference });
     log_audit(&db, Some(&user.user_id), "pago", "orden", Some(&req.order_id), None, Some(&new_values.to_string()));
@@ -78,11 +89,27 @@ pub async fn create_mixed_payment(
 
     let order_total: f64 = db.query_row("SELECT total FROM orders WHERE id = ?1", [&req.order_id], |r| r.get(0)).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Pedido no encontrado".into() })))?;
     let paid_so_far: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM payments WHERE order_id = ?1", [&req.order_id], |r| r.get(0)).unwrap_or(0.0);
-    if req.splits.iter().any(|s| s.amount < 0.0) {
-        return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: "Los montos de pago no pueden ser negativos".into() })));
+
+    // Validate splits and tiquetera users
+    let mut has_non_zero = false;
+    for split in &req.splits {
+        let is_tiquetera = split.payment_type.to_lowercase() == "tiquetera";
+        if split.amount < 0.0 {
+            return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: "Los montos de pago no pueden ser negativos".into() })));
+        }
+        if is_tiquetera {
+            validate_tiquetera_user(&db, split.tiquetera_user_id.as_deref(), split.amount)?;
+        }
+        if split.amount > 0.0 {
+            has_non_zero = true;
+        }
     }
-    if req.splits.iter().all(|s| s.amount == 0.0) {
+    if !has_non_zero && !req.splits.iter().any(|s| s.payment_type.to_lowercase() == "tiquetera" && s.amount >= 0.0) {
         return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: "Debe ingresar al menos un pago".into() })));
+    }
+    // Pure tiquetera with zero amount is not a valid payment
+    if req.splits.iter().all(|s| s.amount == 0.0) {
+        return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: "Debe ingresar al menos un pago con monto mayor a cero".into() })));
     }
 
     let split_total: f64 = req.splits.iter().map(|s| s.amount).sum();
@@ -105,7 +132,16 @@ pub async fn create_mixed_payment(
         "INSERT INTO payments (id, order_id, type, amount, reference, user_id, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
         rusqlite::params![id, req.order_id, split.payment_type, split.amount, split.reference, user.user_id, now],
     ).map_err(|e| err(&e))?;
-    payments.push(Payment { id, order_id: req.order_id.clone(), payment_type: split.payment_type.clone(), amount: split.amount, reference: split.reference.clone(), user_id: user.user_id.clone(), created_at: now.clone() });
+        payments.push(Payment { id, order_id: req.order_id.clone(), payment_type: split.payment_type.clone(), amount: split.amount, reference: split.reference.clone(), user_id: user.user_id.clone(), created_at: now.clone() });
+    }
+
+    // Record tiquetera usages after successful payment insertions
+    for split in &req.splits {
+        if split.payment_type.to_lowercase() == "tiquetera" && split.amount > 0.0 {
+            if let Some(ref tid) = split.tiquetera_user_id {
+                record_tiquetera_usage(&db, tid, &req.order_id, &now)?;
+            }
+        }
     }
 
     let new_values = json!({ "order_id": req.order_id, "change": change, "splits": req.splits });
@@ -212,6 +248,55 @@ fn recalc_register(db: &rusqlite::Connection) {
         db.execute("UPDATE cash_registers SET total_sales = ?1, total_manual_income = ?2, total_manual_expenses = ?3, expected_cash = ?4 WHERE id = ?5",
             rusqlite::params![sales, income, expenses, expected, reg_id]).ok();
     }
+}
+
+fn validate_tiquetera_user(
+    db: &rusqlite::Connection,
+    tiquetera_user_id: Option<&str>,
+    amount: f64,
+) -> Result<(), (axum::http::StatusCode, Json<ErrorResponse>)> {
+    let tid = tiquetera_user_id.ok_or((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: "Debe seleccionar un usuario de tiquetera".into() })))?;
+
+    let user: (String, i32, i32, f64, i32) = db.query_row(
+        "SELECT name, meals_total, meals_used, meal_max_price, active FROM tiquetera_users WHERE id = ?1",
+        [tid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+    ).map_err(|_| (axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: "Usuario de tiquetera no encontrado".into() })))?;
+
+    if user.4 == 0 {
+        return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: format!("El usuario de tiquetera '{}' está inactivo", user.0) })));
+    }
+    if user.1 <= 0 {
+        return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: format!("El usuario de tiquetera '{}' no tiene un plan activo", user.0) })));
+    }
+    if user.2 >= user.1 {
+        return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: format!("El usuario de tiquetera '{}' ya consumió todos sus almuerzos ({} / {})", user.0, user.2, user.1) })));
+    }
+    if user.3 <= 0.0 {
+        return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: format!("El usuario de tiquetera '{}' no tiene un valor máximo por almuerzo configurado", user.0) })));
+    }
+    if amount > user.3 {
+        return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: format!("El monto de tiquetera (${:.0}) supera el máximo por almuerzo (${:.0})", amount, user.3) })));
+    }
+    Ok(())
+}
+
+fn record_tiquetera_usage(
+    db: &rusqlite::Connection,
+    tiquetera_user_id: &str,
+    order_id: &str,
+    now: &str,
+) -> Result<(), (axum::http::StatusCode, Json<ErrorResponse>)> {
+    let usage_id = Database::generate_id();
+    let meal_date = Utc::now().to_rfc3339();
+    db.execute(
+        "UPDATE tiquetera_users SET meals_used = meals_used + 1 WHERE id = ?1",
+        [tiquetera_user_id],
+    ).map_err(|e| err(&e))?;
+    db.execute(
+        "INSERT INTO tiquetera_usages (id, tiquetera_user_id, order_id, meal_date, created_at) VALUES (?1,?2,?3,?4,?5)",
+        rusqlite::params![usage_id, tiquetera_user_id, order_id, meal_date, now],
+    ).map_err(|e| err(&e))?;
+    Ok(())
 }
 
 fn err(e: &rusqlite::Error) -> (axum::http::StatusCode, Json<ErrorResponse>) {

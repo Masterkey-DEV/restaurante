@@ -5,7 +5,7 @@ import { getActiveApiUrl as getActiveApiUrlFromNetwork, getNetworkState, detectM
 import { addToQueue } from './sync'
 import type {
   Product, Category, Table, InventoryItem, RecipeIngredient, Supplier,
-  RestaurantConfig, Order, Payment, Invoice, AppUser, CashRegister,
+  RestaurantConfig, Order, Payment, TiqueteraUser, TiqueteraUsage, Invoice, AppUser, CashRegister,
   DashboardData, SalesReport, CashierReport, ApiListResponse, AuthResponse, UserProfile,
 } from '@/lib/types'
 
@@ -349,7 +349,7 @@ export const apiOffline = {
   },
 
   createMixedPayment: async (data: {
-    order_id: string; splits: { type: string; amount: number; reference?: string }[]
+    order_id: string; splits: { type: string; amount: number; reference?: string; tiquetera_user_id?: string }[]
     customer_name?: string; customer_document_type?: string; customer_document_number?: string
     customer_email?: string; customer_phone?: string; customer_address?: string
   }): Promise<{ payments: Payment[]; change: number }> => {
@@ -370,6 +370,13 @@ export const apiOffline = {
     await addToQueue({ operation: 'create', entity: 'payment', entityId: data.order_id, payload: data })
     return { payments, change: 0 }
   },
+
+  // ── Tiquetera (meal subscriptions) ──────────────────
+  getTiqueteraUsers: (activeOnly = false) => apiFetch<ApiListResponse<TiqueteraUser>>(`/tiquetera/users?active_only=${activeOnly}`),
+  getTiqueteraUser: (id: string) => apiFetch<{ user: TiqueteraUser; usages: TiqueteraUsage[] }>(`/tiquetera/users/${id}`),
+  createTiqueteraUser: (data: Partial<TiqueteraUser>) => apiFetch<TiqueteraUser>('/tiquetera/users', { method: 'POST', body: JSON.stringify(data) }),
+  updateTiqueteraUser: (id: string, data: Partial<TiqueteraUser>) => apiFetch<TiqueteraUser>(`/tiquetera/users/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  deleteTiqueteraUser: (id: string) => apiFetch<{ success: boolean }>(`/tiquetera/users/${id}`, { method: 'DELETE' }),
 
   // ── Invoices ────────────────────────────────────────
   getInvoices: async (params?: any): Promise<ApiListResponse<Invoice>> => {

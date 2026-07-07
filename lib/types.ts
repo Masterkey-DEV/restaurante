@@ -276,6 +276,29 @@ export interface Payment {
   created_at: string
 }
 
+export interface TiqueteraUser {
+  id: string
+  name: string
+  document?: string
+  monthly_fee: number
+  meals_total: number
+  meals_used: number
+  meal_max_price: number
+  start_date?: string
+  end_date?: string
+  active: boolean
+  notes?: string
+  created_at: string
+}
+
+export interface TiqueteraUsage {
+  id: string
+  tiquetera_user_id: string
+  order_id?: string
+  meal_date: string
+  created_at: string
+}
+
 export interface Invoice {
   id: string
   order_id: string
