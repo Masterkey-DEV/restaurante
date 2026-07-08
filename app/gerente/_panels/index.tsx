@@ -6,7 +6,7 @@ import {
   Plus, Pencil, Trash2, Loader2, Search, AlertTriangle, DollarSign, ShoppingCart,
   TrendingUp, TrendingDown, Hash, CheckCircle2, XCircle, Clock, Eye, EyeOff, Ban, ChevronDown, ChevronUp,
   FileText, CreditCard, Calendar, PieChart, Activity, Layers,
-  Receipt, ArrowDownToLine, ArrowUpFromLine, Printer, Ticket,
+  Receipt, ArrowDownToLine, ArrowUpFromLine, Printer, Ticket, ArrowUpDown, RefreshCw,
 } from "lucide-react"
 import { apiOffline as api, getActiveApiUrl } from "@/lib/api-offline"
 import { cn, resolveImageUrl, todayLocal, localDayRange } from "@/lib/utils"
@@ -629,7 +629,9 @@ function InventarioPanel() {
   const [items, setItems] = useState<any[]>([])
   const [products, setProducts] = useState<Product[]>([])
   const [suppliers, setSuppliers] = useState<any[]>([])
+  const [movements, setMovements] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
+  const [movementsLoading, setMovementsLoading] = useState(false)
   const [search, setSearch] = useState("")
   const [open, setOpen] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
@@ -637,16 +639,21 @@ function InventarioPanel() {
   const [saving, setSaving] = useState(false)
   const [form, setForm] = useState({ stock_current: "", stock_minimum: "", cost: "", unit_of_measure: "" })
   const [createForm, setCreateForm] = useState({ product_id: "", stock_current: "0", stock_minimum: "0", cost: "0", unit_of_measure: "unidad", supplier_id: "" })
+  const [movementOpen, setMovementOpen] = useState(false)
+  const [movementItem, setMovementItem] = useState<any>(null)
+  const [movementForm, setMovementForm] = useState({ type: "compra", quantity: "", observation: "" })
 
   const loadData = async () => {
     setLoading(true)
+    setMovementsLoading(true)
     try {
-      const [inv, prods, sups] = await Promise.all([api.getInventory(), api.getProducts(), api.getSuppliers()])
+      const [inv, prods, sups, movs] = await Promise.all([api.getInventory(), api.getProducts(), api.getSuppliers(), api.getMovements()])
       setItems(inv)
       setProducts(prods.data || [])
       setSuppliers(sups || [])
-    } catch (_) {}
-    finally { setLoading(false) }
+      setMovements(movs.data || [])
+    } catch (e: any) { toast.error(e.message || "Error al cargar inventario") }
+    finally { setLoading(false); setMovementsLoading(false) }
   }
 
   useEffect(() => { loadData() }, [])
@@ -705,6 +712,34 @@ function InventarioPanel() {
     finally { setSaving(false) }
   }
 
+  const openMovement = (item: any) => {
+    setMovementItem(item)
+    setMovementForm({ type: "compra", quantity: "", observation: "" })
+    setMovementOpen(true)
+  }
+
+  const handleMovement = async () => {
+    if (!movementItem) return
+    const qty = Number(movementForm.quantity)
+    if (!qty || qty <= 0) {
+      toast.error("La cantidad debe ser mayor a cero")
+      return
+    }
+    setSaving(true)
+    try {
+      await api.createMovement({
+        product_id: movementItem.product_id,
+        movement_type: movementForm.type,
+        quantity: qty,
+        observation: movementForm.observation || undefined,
+      })
+      toast.success("Movimiento registrado")
+      setMovementOpen(false)
+      await loadData()
+    } catch (e: any) { toast.error(e.message || "Error al registrar movimiento") }
+    finally { setSaving(false) }
+  }
+
   const filtered = items.filter((i) =>
     (i.products?.name || "").toLowerCase().includes(search.toLowerCase())
   )
@@ -712,10 +747,13 @@ function InventarioPanel() {
   if (loading) return <div className="flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin" /></div>
 
   return (
-    <div>
+    <div className="space-y-6">
       <div className="flex items-center justify-between mb-4">
         <Input placeholder="Buscar en inventario..." value={search} onChange={(e) => setSearch(e.target.value)} className="max-w-xs" />
         <div className="flex items-center gap-3">
+          <Button variant="outline" size="sm" onClick={loadData} disabled={loading}>
+            <RefreshCw className={cn("h-4 w-4 mr-1", loading && "animate-spin")} />Refrescar
+          </Button>
           <span className="text-sm text-muted-foreground">{items.length} insumos</span>
           <Button size="sm" onClick={openCreate}><Plus className="h-4 w-4 mr-1" />Agregar a inventario</Button>
         </div>
@@ -745,13 +783,53 @@ function InventarioPanel() {
                   <td className="p-3 text-center">{formatCurrency(Number(item.cost))}</td>
                   <td className="p-3 text-center text-muted-foreground">{item.unit_of_measure}</td>
                   <td className="p-3 text-center">
-                    <Button variant="ghost" size="icon" onClick={() => openEdit(item)}><Pencil className="h-4 w-4" /></Button>
+                    <Button variant="ghost" size="icon" title="Registrar movimiento" onClick={() => openMovement(item)}><ArrowUpDown className="h-4 w-4" /></Button>
+                    <Button variant="ghost" size="icon" title="Editar" onClick={() => openEdit(item)}><Pencil className="h-4 w-4" /></Button>
                   </td>
                 </tr>
               )
             })}
           </tbody>
         </table>
+      </div>
+
+      <div className="bg-card rounded-lg border overflow-hidden">
+        <div className="flex items-center justify-between p-4 border-b">
+          <h3 className="text-sm font-medium">Historial de movimientos</h3>
+          {movementsLoading && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
+        </div>
+        {movements.length === 0 ? (
+          <div className="p-8 text-center text-sm text-muted-foreground">No hay movimientos registrados</div>
+        ) : (
+          <div className="max-h-80 overflow-auto">
+            <table className="w-full">
+              <thead className="bg-muted/50 sticky top-0"><tr className="border-b">
+                <th className="text-left p-3 text-xs font-medium text-muted-foreground">Fecha</th>
+                <th className="text-left p-3 text-xs font-medium text-muted-foreground">Producto</th>
+                <th className="text-left p-3 text-xs font-medium text-muted-foreground">Tipo</th>
+                <th className="text-center p-3 text-xs font-medium text-muted-foreground">Cantidad</th>
+                <th className="text-center p-3 text-xs font-medium text-muted-foreground">Stock</th>
+                <th className="text-left p-3 text-xs font-medium text-muted-foreground">Observación</th>
+              </tr></thead>
+              <tbody>
+                {movements.map((m) => (
+                  <tr key={m.id} className="border-b last:border-0">
+                    <td className="p-3 text-xs text-muted-foreground">{new Date(m.created_at).toLocaleString("es-CO", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}</td>
+                    <td className="p-3 text-xs">{m.product_name || m.products?.name || "—"}</td>
+                    <td className="p-3 text-xs">
+                      <Badge variant={m.movement_type === "compra" ? "default" : m.movement_type === "venta" ? "destructive" : "outline"} className="text-[10px]">
+                        {m.movement_type === "compra" ? "Compra" : m.movement_type === "venta" ? "Venta" : "Ajuste"}
+                      </Badge>
+                    </td>
+                    <td className="p-3 text-center text-xs">{m.quantity}</td>
+                    <td className="p-3 text-center text-xs text-muted-foreground">{m.stock_before} → {m.stock_after}</td>
+                    <td className="p-3 text-xs text-muted-foreground">{m.observation || "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       <Dialog open={open} onOpenChange={setOpen}>
@@ -794,7 +872,12 @@ function InventarioPanel() {
               {(() => {
                 const availableProducts = products.filter((p) => !items.some((i) => i.product_id === p.id))
                 if (availableProducts.length === 0) {
-                  return <div className="text-sm text-muted-foreground py-2">No hay productos disponibles para agregar.</div>
+                  return (
+                    <div className="rounded-lg border border-dashed p-4 text-center">
+                      <p className="text-sm text-muted-foreground mb-2">No hay productos disponibles para agregar.</p>
+                      <p className="text-xs text-muted-foreground">Crea un producto primero en la pestaña <strong>Productos</strong>.</p>
+                    </div>
+                  )
                 }
                 return (
                   <Select value={createForm.product_id} onValueChange={(v) => setCreateForm((f) => ({ ...f, product_id: v }))}>
@@ -840,6 +923,41 @@ function InventarioPanel() {
             <DialogClose asChild><Button variant="outline">Cancelar</Button></DialogClose>
             <Button onClick={handleCreate} disabled={saving || !createForm.product_id}>
               {saving ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Guardando...</> : "Agregar"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={movementOpen} onOpenChange={setMovementOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Registrar movimiento</DialogTitle>
+            <DialogDescription>{movementItem?.products?.name || ""} — Stock actual: {movementItem?.stock_current || 0} {movementItem?.unit_of_measure || ""}</DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-3 mt-2">
+            <Label className="space-y-1 text-sm"><span>Tipo de movimiento</span>
+              <Select value={movementForm.type} onValueChange={(v) => setMovementForm((f) => ({ ...f, type: v }))}>
+                <SelectTrigger>
+                  <SelectValue placeholder="Seleccionar tipo" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="compra">Compra / Entrada</SelectItem>
+                  <SelectItem value="salida">Salida</SelectItem>
+                  <SelectItem value="ajuste">Ajuste</SelectItem>
+                </SelectContent>
+              </Select>
+            </Label>
+            <Label className="space-y-1 text-sm"><span>Cantidad</span>
+              <Input type="number" min="0" step="0.01" value={movementForm.quantity} onChange={(e) => setMovementForm((f) => ({ ...f, quantity: e.target.value }))} />
+            </Label>
+            <Label className="space-y-1 text-sm"><span>Observación (opcional)</span>
+              <Input value={movementForm.observation} onChange={(e) => setMovementForm((f) => ({ ...f, observation: e.target.value }))} placeholder="Ej: Compra semanal, merma, ajuste físico..." />
+            </Label>
+          </div>
+          <DialogFooter>
+            <DialogClose asChild><Button variant="outline">Cancelar</Button></DialogClose>
+            <Button onClick={handleMovement} disabled={saving || !movementForm.quantity || Number(movementForm.quantity) <= 0}>
+              {saving ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Guardando...</> : "Registrar"}
             </Button>
           </DialogFooter>
         </DialogContent>
