@@ -6,30 +6,10 @@ import { apiOffline as api } from "@/lib/api-offline"
 import type { CashRegister } from "@/lib/types"
 import { formatCOP } from "@/lib/format"
 import { cn } from "@/lib/utils"
-import { Loader2, ArrowLeft, Lock, Calculator, Wallet, Coins, AlertTriangle, RefreshCw, ClipboardList, FileText } from "lucide-react"
+import { Loader2, ArrowLeft, Lock, Calculator, Wallet, Coins, AlertTriangle, RefreshCw, ClipboardList, FileText, RotateCcw } from "lucide-react"
 import Link from "next/link"
 import { createRealtime } from "@/lib/realtime"
 import { getNetworkState } from "@/lib/network"
-
-interface PendingOrder {
-  id: string
-  status: string
-  total: number
-  created_at: string
-  notes?: string
-  tables?: { table_number: number }
-  order_tables?: { table_id: string; tables?: { table_number: number } }[]
-  order_items?: { id: string; product_id: string; quantity: number; unit_price: number; notes?: string; products?: { name: string } }[]
-}
-
-const ORDER_STATUS_LABELS: Record<string, string> = {
-  GENERADO: "Generado",
-  PAGADO: "Pagado",
-  EN_COLA_COCINA: "En cocina",
-  EN_PREPARACION: "En preparación",
-  LISTO: "Listo",
-  ENTREGADO: "Entregado",
-}
 
 export default function CierreCajaPage() {
   const router = useRouter()
@@ -42,9 +22,7 @@ export default function CierreCajaPage() {
   const [submitError, setSubmitError] = useState("")
   const [refreshing, setRefreshing] = useState(false)
   const [liveConnected, setLiveConnected] = useState(false)
-  const [pendingOrders, setPendingOrders] = useState<PendingOrder[]>([])
-  const [loadingOrders, setLoadingOrders] = useState(true)
-  const [orderActions, setOrderActions] = useState<Record<string, string>>({})
+  const [pendingCount, setPendingCount] = useState(0)
   const realtimeRef = useRef<any>(null)
 
   const fetchRegister = () => {
@@ -66,25 +44,16 @@ export default function CierreCajaPage() {
       .finally(() => { setLoadingFetch(false); setRefreshing(false) })
   }
 
-  const fetchPendingOrders = () => {
-    setLoadingOrders(true)
+  const fetchPendingCount = () => {
     api.getPendingOrders()
-      .then((orders) => {
-        setPendingOrders(orders || [])
-        const defaultActions: Record<string, string> = {}
-        for (const o of orders || []) {
-          defaultActions[o.id] = "dejar"
-        }
-        setOrderActions(defaultActions)
-      })
+      .then((orders) => setPendingCount((orders || []).length))
       .catch(() => {})
-      .finally(() => setLoadingOrders(false))
   }
 
   useEffect(() => {
     setLoadingFetch(true)
     fetchRegister()
-    fetchPendingOrders()
+    fetchPendingCount()
     let mounted = true
 
     const initRealtime = async () => {
@@ -167,19 +136,6 @@ export default function CierreCajaPage() {
   const faltante = useMemo(() => (diferencia < 0 ? Math.abs(diferencia) : 0), [diferencia])
   const cuadrado = diferencia === 0 && montoContado !== ""
 
-  const getTableNumbers = (order: PendingOrder): string => {
-    const nums: number[] = []
-    if (order.tables?.table_number) nums.push(order.tables.table_number)
-    if (order.order_tables) {
-      for (const ot of order.order_tables) {
-        if (ot.tables?.table_number && !nums.includes(ot.tables.table_number)) {
-          nums.push(ot.tables.table_number)
-        }
-      }
-    }
-    return nums.length > 0 ? nums.join(", ") : "—"
-  }
-
   const handleSubmit = async () => {
     if (!register) return
     if (montoContado === "" || isNaN(Number(montoContado))) {
@@ -189,14 +145,9 @@ export default function CierreCajaPage() {
     setSubmitting(true)
     setSubmitError("")
     try {
-      const actions = Object.entries(orderActions)
-        .filter(([, action]) => action !== "dejar")
-        .map(([order_id, action]) => ({ order_id, action }))
-
       await api.closeRegister(register.id, {
         counted_cash: contadoNum,
         observations: observaciones.trim() || undefined,
-        order_actions: actions.length > 0 ? actions : undefined,
       })
       router.push("/cajero")
     } catch (e: any) {
@@ -325,71 +276,20 @@ export default function CierreCajaPage() {
               </p>
             </div>
 
-            {/* Pedidos Pendientes */}
-            {loadingOrders ? (
-              <div className="flex items-center justify-center py-3 text-zinc-500 text-xs gap-2">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                Consultando pedidos pendientes...
-              </div>
-            ) : pendingOrders.length > 0 ? (
-              <div>
-                <div className="flex items-center gap-1.5 mb-3">
-                  <ClipboardList className="h-4 w-4 text-amber-400" />
-                  <span className="text-xs font-medium text-amber-400">Pedidos Pendientes ({pendingOrders.length})</span>
+            {/* Resumen de reset */}
+            <div className="bg-zinc-800/30 border border-zinc-700/50 rounded-xl px-4 py-3.5">
+              <div className="flex items-start gap-2.5">
+                <div className="shrink-0 mt-0.5">
+                  <RotateCcw className="h-4 w-4 text-amber-400" />
                 </div>
-                <div className="space-y-3 max-h-56 overflow-y-auto pr-1 scrollbar-thin">
-                  {pendingOrders.map((order) => {
-                    const tableNums = getTableNumbers(order)
-                    return (
-                      <div key={order.id} className="bg-zinc-800/50 border border-zinc-700/50 rounded-lg px-3.5 py-3">
-                        <div className="flex items-start justify-between gap-3 mb-2">
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center gap-2">
-                              <span className="text-xs font-semibold text-white">
-                                Mesa {tableNums}
-                              </span>
-                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-700 text-zinc-300">
-                                {ORDER_STATUS_LABELS[order.status] || order.status}
-                              </span>
-                            </div>
-                            <div className="text-[11px] text-zinc-500 mt-0.5">
-                              {order.order_items?.slice(0, 4).map((item, idx) => (
-                                <span key={item.id || idx}>
-                                  {item.quantity}x {item.products?.name || "Producto"}{idx < Math.min((order.order_items?.length || 0), 4) - 1 ? ", " : ""}
-                                </span>
-                              ))}
-                              {(order.order_items?.length || 0) > 4 && (
-                                <span className="text-zinc-600"> +{order.order_items!.length - 4} más</span>
-                              )}
-                            </div>
-                            {order.notes && (
-                              <p className="text-[10px] text-zinc-600 mt-0.5 truncate">Nota: {order.notes}</p>
-                            )}
-                          </div>
-                          <span className="text-sm font-bold text-white tabular-nums shrink-0">
-                            {formatCOP(Number(order.total))}
-                          </span>
-                        </div>
-                        <select
-                          value={orderActions[order.id] || "dejar"}
-                          onChange={(e) => setOrderActions((prev) => ({ ...prev, [order.id]: e.target.value }))}
-                          className="w-full h-8 px-2.5 text-xs rounded-lg border border-zinc-700 bg-zinc-800 text-zinc-300 focus:outline-none focus:ring-1 focus:ring-amber-500/50"
-                        >
-                          <option value="dejar">Dejar como está</option>
-                          <option value="FINALIZADO">Finalizar pedido</option>
-                          <option value="CANCELADO">Cancelar pedido</option>
-                        </select>
-                      </div>
-                    )
-                  })}
+                <div>
+                  <p className="text-sm font-medium text-amber-400">Reinicio automático del turno</p>
+                  <p className="text-xs text-zinc-400 mt-1">
+                    Al cerrar la caja, {pendingCount > 0 ? `${pendingCount} pedido${pendingCount !== 1 ? "s" : ""} pendiente${pendingCount !== 1 ? "s" : ""} se finalizarán automáticamente` : "no hay pedidos pendientes"} y todas las mesas se liberarán para el próximo turno.
+                  </p>
                 </div>
               </div>
-            ) : (
-              <div className="flex items-center gap-2 py-2 text-zinc-600 text-xs">
-                <FileText className="h-3.5 w-3.5" />
-                No hay pedidos pendientes
-              </div>
-            )}
+            </div>
 
             {/* Monto Contado */}
             <div>

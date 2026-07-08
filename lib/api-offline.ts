@@ -248,7 +248,7 @@ export const apiOffline = {
     await addToQueue({ operation: 'create', entity: 'cash_register_open', entityId: localRegister.id, payload: data })
     return localRegister
   },
-  closeRegister: async (id: string, data: { counted_cash: number; observations?: string; order_actions?: { order_id: string; action: string }[] }): Promise<CashRegister> => {
+  closeRegister: async (id: string, data: { counted_cash: number; observations?: string }): Promise<CashRegister> => {
     await detectMode()
     if (isOnline()) {
       try { return await apiFetch<CashRegister>(`/cash-register/close/${id}`, { method: 'POST', body: JSON.stringify(data) }) } catch { await detectMode() }

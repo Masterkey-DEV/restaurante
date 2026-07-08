@@ -523,13 +523,6 @@ pub struct OpenRegisterRequest {
 pub struct CloseRegisterRequest {
     pub counted_cash: f64,
     pub observations: Option<String>,
-    pub order_actions: Option<Vec<OrderAction>>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct OrderAction {
-    pub order_id: String,
-    pub action: String,
 }
 
 #[derive(Debug, Deserialize)]

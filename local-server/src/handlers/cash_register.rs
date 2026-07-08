@@ -226,18 +226,15 @@ pub async fn close_register(
     let (current_expected, _opened_at) = reg;
     let diff = req.counted_cash - current_expected;
 
-    // Process order actions
-    if let Some(ref actions) = req.order_actions {
-        for action in actions {
-            if ["FINALIZADO", "CANCELADO"].contains(&action.action.as_str()) {
-                db.execute("UPDATE orders SET status = ?1 WHERE id = ?2", [&action.action, &action.order_id]).ok();
-            }
-        }
-    }
-
-    // Reset tables that don't have active orders
+    // Finalize all pending orders so the next shift starts fresh
     db.execute(
-        "UPDATE tables SET status = 'libre' WHERE status != 'fuera_servicio' AND id NOT IN (SELECT DISTINCT ot.table_id FROM order_tables ot INNER JOIN orders o ON o.id = ot.order_id WHERE o.status IN ('EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','GENERADO'))",
+        "UPDATE orders SET status = 'FINALIZADO' WHERE status NOT IN ('FINALIZADO','CANCELADO','REEMBOLSADO')",
+        [],
+    ).ok();
+
+    // Free all tables (except out of service) for the next shift
+    db.execute(
+        "UPDATE tables SET status = 'libre' WHERE status != 'fuera_servicio'",
         [],
     ).ok();
 
