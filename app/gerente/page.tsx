@@ -29,15 +29,15 @@ const PersonalPanel = dynamic(() => import("./_panels").then((m) => ({ default: 
 const ConfigPanel = dynamic(() => import("./_panels").then((m) => ({ default: m.ConfigPanel })), { ssr: false })
 const ReportesPanel = dynamic(() => import("./_panels").then((m) => ({ default: m.ReportesPanel })), { ssr: false })
 
-const PANELS: Record<Tab, React.ComponentType> = {
-  dashboard: DashboardPanel,
-  productos: ProductosPanel,
+const PANELS: Record<Tab, React.ComponentType<{ setTab?: (tab: string) => void }>> = {
+  dashboard: DashboardPanel as unknown as React.ComponentType<{ setTab?: (tab: string) => void }>,
+  productos: ProductosPanel as unknown as React.ComponentType<{ setTab?: (tab: string) => void }>,
   inventario: InventarioPanel,
-  recetas: RecetasPanel,
-  mesas: MesasPanel,
-  personal: PersonalPanel,
-  config: ConfigPanel,
-  reportes: ReportesPanel,
+  recetas: RecetasPanel as unknown as React.ComponentType<{ setTab?: (tab: string) => void }>,
+  mesas: MesasPanel as unknown as React.ComponentType<{ setTab?: (tab: string) => void }>,
+  personal: PersonalPanel as unknown as React.ComponentType<{ setTab?: (tab: string) => void }>,
+  config: ConfigPanel as unknown as React.ComponentType<{ setTab?: (tab: string) => void }>,
+  reportes: ReportesPanel as unknown as React.ComponentType<{ setTab?: (tab: string) => void }>,
 }
 
 export default function GerentePage() {
@@ -60,7 +60,7 @@ export default function GerentePage() {
         })}
       </div>
       <div className="flex-1 overflow-auto min-h-0 -mx-4 px-4 md:-mx-6 md:px-6">
-        <ActivePanel />
+        <ActivePanel setTab={(t) => setTab(t as Tab)} />
       </div>
     </div>
   )

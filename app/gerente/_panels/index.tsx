@@ -625,7 +625,7 @@ function ProductosPanel() {
 // ============================================================
 // 3. INVENTARIO
 // ============================================================
-function InventarioPanel() {
+function InventarioPanel({ setTab }: { setTab?: (tab: string) => void }) {
   const [items, setItems] = useState<any[]>([])
   const [products, setProducts] = useState<Product[]>([])
   const [suppliers, setSuppliers] = useState<any[]>([])
@@ -870,26 +870,47 @@ function InventarioPanel() {
           <div className="grid gap-3 mt-2">
             <Label className="space-y-1 text-sm"><span>Producto</span>
               {(() => {
-                const availableProducts = products.filter((p) => !items.some((i) => i.product_id === p.id))
-                if (availableProducts.length === 0) {
+                const productInventoryMap = new Map(products.map((p) => [p.id, items.find((i) => i.product_id === p.id)]))
+                const availableCount = Array.from(productInventoryMap.values()).filter((i) => !i).length
+                if (products.length === 0) {
                   return (
-                    <div className="rounded-lg border border-dashed p-4 text-center">
-                      <p className="text-sm text-muted-foreground mb-2">No hay productos disponibles para agregar.</p>
-                      <p className="text-xs text-muted-foreground">Crea un producto primero en la pestaña <strong>Productos</strong>.</p>
+                    <div className="rounded-lg border border-dashed p-4 text-center space-y-2">
+                      <p className="text-sm text-muted-foreground">No tienes productos creados.</p>
+                      <Button variant="outline" size="sm" onClick={() => { setCreateOpen(false); setTab?.("productos") }}>Ir a Productos</Button>
+                    </div>
+                  )
+                }
+                if (availableCount === 0) {
+                  return (
+                    <div className="rounded-lg border border-dashed p-4 text-center space-y-2">
+                      <p className="text-sm text-muted-foreground mb-1">Todos los productos ({products.length}) ya tienen inventario.</p>
+                      <p className="text-xs text-muted-foreground">Crea un producto nuevo para agregarlo al inventario.</p>
+                      <Button variant="outline" size="sm" onClick={() => { setCreateOpen(false); setTab?.("productos") }}>Ir a Productos</Button>
                     </div>
                   )
                 }
                 return (
-                  <Select value={createForm.product_id} onValueChange={(v) => setCreateForm((f) => ({ ...f, product_id: v }))}>
-                    <SelectTrigger>
-                      <SelectValue placeholder="Seleccionar producto" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {availableProducts.map((p) => (
-                        <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <>
+                    <p className="text-xs text-muted-foreground">{availableCount} disponible{availableCount !== 1 ? "s" : ""} de {products.length} productos</p>
+                    <Select value={createForm.product_id} onValueChange={(v) => setCreateForm((f) => ({ ...f, product_id: v }))}>
+                      <SelectTrigger>
+                        <SelectValue placeholder="Seleccionar producto" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {products.map((p) => {
+                          const existing = productInventoryMap.get(p.id)
+                          return existing ? (
+                            <SelectItem key={p.id} value={p.id} disabled className="opacity-50 cursor-not-allowed">
+                              <span className="line-through">{p.name}</span>
+                              <span className="ml-2 text-xs text-muted-foreground">(Ya en inventario)</span>
+                            </SelectItem>
+                          ) : (
+                            <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
+                          )
+                        })}
+                      </SelectContent>
+                    </Select>
+                  </>
                 )
               })()}
             </Label>
