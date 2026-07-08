@@ -2,13 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import { apiOffline } from '@/lib/api-offline'
-import type { CashierReport } from '@/lib/types'
-
-interface SalesReport {
-  orders: any[]
-  total: number
-  count: number
-}
+import type { CashierReport, SalesReport } from '@/lib/types'
 
 export function useReports(from?: string, to?: string) {
   const [sales, setSales] = useState<SalesReport | null>(null)

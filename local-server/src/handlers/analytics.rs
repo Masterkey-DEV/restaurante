@@ -118,7 +118,8 @@ pub async fn refresh_analytics(
 
     let total_orders: i64 = db.query_row(
         "SELECT COUNT(DISTINCT o.id) FROM orders o \
-         INNER JOIN payments p ON p.order_id = o.id WHERE date(p.created_at) = ?1",
+         INNER JOIN payments p ON p.order_id = o.id WHERE date(p.created_at) = ?1 \
+         AND EXISTS (SELECT 1 FROM payments p2 WHERE p2.order_id = o.id AND p2.type != 'tiquetera')",
         [&date], |r| r.get(0),
     ).unwrap_or(0);
 
@@ -181,7 +182,8 @@ pub async fn refresh_analytics(
 
         let hour_count: i64 = db.query_row(
             "SELECT COUNT(DISTINCT o.id) FROM orders o \
-             INNER JOIN payments p ON p.order_id = o.id WHERE date(p.created_at) = ?1 AND strftime('%H', p.created_at) = ?2",
+             INNER JOIN payments p ON p.order_id = o.id WHERE date(p.created_at) = ?1 AND strftime('%H', p.created_at) = ?2 \
+             AND EXISTS (SELECT 1 FROM payments p2 WHERE p2.order_id = o.id AND p2.type != 'tiquetera')",
             [&date, &h_str], |r| r.get(0),
         ).unwrap_or(0);
 

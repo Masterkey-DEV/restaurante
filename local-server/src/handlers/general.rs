@@ -96,19 +96,20 @@ pub async fn get_dashboard(
     let has_range = !from.is_empty() && !to.is_empty();
     const STATUS_FILTER: &str = "status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO')";
 
-    // total_sales excludes tiquetera (prepaid meal plans)
-    let (total_sales, order_count): (f64, i64) = if has_range {
+    // Tiquetera orders are prepaid monthly subscriptions; exclude them from normal sales totals.
+    const TIQ_ONLY: &str = "EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type = 'tiquetera') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type != 'tiquetera')";
+    let (total_sales, order_count, tiquetera_count, tiquetera_total): (f64, i64, i64, f64) = if has_range {
         db.query_row(
-            &format!("SELECT COALESCE(SUM(o.total - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.order_id = o.id AND p.type = 'tiquetera'), 0)), 0), COUNT(*) FROM orders o WHERE o.{} AND o.created_at >= ?1 AND o.created_at <= ?2", STATUS_FILTER),
+            &format!("SELECT COALESCE(SUM(CASE WHEN NOT ({TIQ_ONLY}) THEN o.total ELSE 0 END), 0), COUNT(*), COUNT(CASE WHEN {TIQ_ONLY} THEN 1 ELSE NULL END), COALESCE(SUM(CASE WHEN {TIQ_ONLY} THEN o.total ELSE 0 END), 0) FROM orders o WHERE o.{} AND o.created_at >= ?1 AND o.created_at <= ?2", STATUS_FILTER),
             [&from, &to],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        ).unwrap_or((0.0, 0))
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        ).unwrap_or((0.0, 0, 0, 0.0))
     } else {
         db.query_row(
-            &format!("SELECT COALESCE(SUM(o.total - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.order_id = o.id AND p.type = 'tiquetera'), 0)), 0), COUNT(*) FROM orders o WHERE o.{}", STATUS_FILTER),
+            &format!("SELECT COALESCE(SUM(CASE WHEN NOT ({TIQ_ONLY}) THEN o.total ELSE 0 END), 0), COUNT(*), COUNT(CASE WHEN {TIQ_ONLY} THEN 1 ELSE NULL END), COALESCE(SUM(CASE WHEN {TIQ_ONLY} THEN o.total ELSE 0 END), 0) FROM orders o WHERE o.{}", STATUS_FILTER),
             [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        ).unwrap_or((0.0, 0))
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        ).unwrap_or((0.0, 0, 0, 0.0))
     };
 
     let (total_expenses, total_income): (f64, f64) = if has_range {
@@ -168,8 +169,8 @@ pub async fn get_dashboard(
 
     let now = chrono::Utc::now().to_rfc3339();
     Ok(Json(json!({
-        "totalSales": total_sales, "orderCount": order_count, "totalExpenses": total_expenses,
-        "totalManualIncome": total_income, "freeTables": free, "occupiedTables": occupied,
+        "totalSales": total_sales, "orderCount": order_count, "tiqueteraOrders": tiquetera_count, "tiqueteraTotal": tiquetera_total,
+        "totalExpenses": total_expenses, "totalManualIncome": total_income, "freeTables": free, "occupiedTables": occupied,
         "totalTables": total_t, "lowStock": low_stock, "pendingInvoices": [],
         "from": if has_range { &from } else { &now }, "to": if has_range { &to } else { &now },
         "paymentBreakdown": { "cash": cash, "card": card, "transfer": transfer, "other": other, "tiquetera": 0 },
@@ -546,23 +547,23 @@ pub async fn get_reports_sales(
     let from = q.from.unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%dT00:00:00Z").to_string());
     let to = q.to.unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
 
+    // Tiquetera orders are prepaid monthly subscriptions; show them separately from real sales.
+    const TIQ_ONLY: &str = "EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type = 'tiquetera') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type != 'tiquetera')";
     let mut stmt = db.prepare(
-        "SELECT id, user_id, status, subtotal, discount, iva, delivery_fee, container_fee, total, notes, created_at FROM orders WHERE status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO') AND created_at >= ?1 AND created_at <= ?2 ORDER BY created_at DESC"
+        &format!("SELECT id, user_id, status, subtotal, discount, iva, delivery_fee, container_fee, total, notes, created_at, CASE WHEN {TIQ_ONLY} THEN 1 ELSE 0 END AS is_tiquetera FROM orders o WHERE status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO') AND created_at >= ?1 AND created_at <= ?2 ORDER BY created_at DESC")
     ).map_err(|e| err(&e))?;
-    let orders: Vec<Order> = stmt.query_map(rusqlite::params![from, to], |row| Ok(Order {
+    let rows: Vec<(Order, i32)> = stmt.query_map(rusqlite::params![from, to], |row| Ok((Order {
         id: row.get(0)?, user_id: row.get(1)?, status: row.get(2)?, subtotal: row.get(3)?,
         discount: row.get(4)?, iva: row.get(5)?, delivery_fee: row.get(6)?, container_fee: row.get(7)?, total: row.get(8)?, notes: row.get(9)?,
         created_at: row.get(10)?, table_id: None, table_ids: None, waiter_name: None, table_number: None, items: None,
-    })).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
+    }, row.get(11)?))).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
+    let orders: Vec<Order> = rows.iter().map(|(o, _)| o.clone()).collect();
 
-    let total: f64 = orders.iter().map(|o| o.total).sum();
-    // Exclude tiquetera (prepaid subscriptions) from the report total
-    let tiquetera_total: f64 = db.query_row(
-        "SELECT COALESCE(SUM(amount),0) FROM payments WHERE type = 'tiquetera' AND created_at >= ?1 AND created_at <= ?2",
-        rusqlite::params![from, to], |r| r.get(0)
-    ).unwrap_or(0.0);
-    let count = orders.len() as i64;
-    Ok(Json(json!({ "orders": orders, "total": total - tiquetera_total, "count": count, "from": from, "to": to })))
+    let total: f64 = rows.iter().filter(|(_, t)| *t == 0).map(|(o, _)| o.total).sum();
+    let tiquetera_total: f64 = rows.iter().filter(|(_, t)| *t == 1).map(|(o, _)| o.total).sum();
+    let count = rows.iter().filter(|(_, t)| *t == 0).count() as i64;
+    let tiquetera_count = rows.iter().filter(|(_, t)| *t == 1).count() as i64;
+    Ok(Json(json!({ "orders": orders, "total": total, "count": count, "tiqueteraCount": tiquetera_count, "tiqueteraTotal": tiquetera_total, "from": from, "to": to })))
 }
 
 pub async fn get_reports_by_cashier(
@@ -573,12 +574,14 @@ pub async fn get_reports_by_cashier(
     let from = q.from.unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%dT00:00:00Z").to_string());
     let to = q.to.unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
 
+    // Exclude orders that were paid entirely with tiquetera (prepaid subscriptions).
+    const TIQ_ONLY: &str = "EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type = 'tiquetera') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type != 'tiquetera')";
     let mut stmt = db.prepare(
-        "SELECT o.user_id, COALESCE(u.name, o.user_id), \
-         SUM(o.total - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.order_id = o.id AND p.type = 'tiquetera'), 0)), COUNT(*) \
+        &format!("SELECT o.user_id, COALESCE(u.name, o.user_id), \
+         SUM(CASE WHEN NOT ({TIQ_ONLY}) THEN o.total ELSE 0 END), COUNT(CASE WHEN NOT ({TIQ_ONLY}) THEN 1 ELSE NULL END) \
          FROM orders o LEFT JOIN users u ON o.user_id = u.id \
          WHERE o.status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO') \
-         AND o.created_at >= ?1 AND o.created_at <= ?2 GROUP BY o.user_id"
+         AND o.created_at >= ?1 AND o.created_at <= ?2 GROUP BY o.user_id")
     ).map_err(|e| err(&e))?;
     let rows: Vec<(String, String, f64, i64)> = stmt.query_map(rusqlite::params![from, to], |row| {
         Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
@@ -625,11 +628,12 @@ pub async fn get_reports_profit(
     let from = q.from.unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%dT00:00:00Z").to_string());
     let to = q.to.unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
 
-    // Exclude tiquetera (prepaid subscriptions) from sales totals
+    // Exclude orders that were paid entirely with tiquetera (prepaid subscriptions) from profit.
+    const TIQ_ONLY: &str = "EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type = 'tiquetera') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type != 'tiquetera')";
     let total_sales: f64 = db.query_row(
-        "SELECT COALESCE(SUM(o.total - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.order_id = o.id AND p.type = 'tiquetera'), 0)), 0) \
+        &format!("SELECT COALESCE(SUM(CASE WHEN NOT ({TIQ_ONLY}) THEN o.total ELSE 0 END), 0) \
          FROM orders o WHERE o.status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO') \
-         AND o.created_at >= ?1 AND o.created_at <= ?2",
+         AND o.created_at >= ?1 AND o.created_at <= ?2"),
         rusqlite::params![from, to], |r| r.get(0)
     ).unwrap_or(0.0);
     let cost_of_sales: f64 = db.query_row("SELECT COALESCE(SUM(im.quantity * i.cost),0) FROM inventory_movements im JOIN inventory i ON im.product_id = i.product_id WHERE im.type = 'venta' AND im.created_at >= ?1 AND im.created_at <= ?2", rusqlite::params![from, to], |r| r.get(0)).unwrap_or(0.0);

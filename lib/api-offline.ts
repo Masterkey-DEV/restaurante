@@ -445,7 +445,7 @@ export const apiOffline = {
     }
     const db = getDB(); const cached = await db.reports.get(cacheKey)
     if (cached) return cached.data
-    return { orders: [], total: 0, count: 0 }
+    return { orders: [], total: 0, count: 0, tiqueteraCount: 0, tiqueteraTotal: 0 }
   },
   getSalesByCashier: async (from?: string, to?: string): Promise<CashierReport> => {
     const sp = new URLSearchParams(); if (from) sp.set('from', from); if (to) sp.set('to', to)
@@ -540,7 +540,7 @@ export const apiOffline = {
     }
     const db = getDB(); const cached = await db.dashboard.get('current')
     if (cached) return cached
-    return { totalSales: 0, orderCount: 0, totalExpenses: 0, totalManualIncome: 0, freeTables: 0, occupiedTables: 0, totalTables: 0, lowStock: [], pendingInvoices: [], from: new Date().toISOString(), to: new Date().toISOString() }
+    return { totalSales: 0, orderCount: 0, tiqueteraOrders: 0, tiqueteraTotal: 0, totalExpenses: 0, totalManualIncome: 0, freeTables: 0, occupiedTables: 0, totalTables: 0, lowStock: [], pendingInvoices: [], from: new Date().toISOString(), to: new Date().toISOString() }
   },
   getDashboardAnalytics: (from: string, to: string) => {
     return apiFetch<DashboardData>(`/dashboard?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`)

@@ -6,7 +6,7 @@ import {
   Plus, Pencil, Trash2, Loader2, Search, AlertTriangle, DollarSign, ShoppingCart,
   TrendingUp, TrendingDown, Hash, CheckCircle2, XCircle, Clock, Eye, EyeOff, Ban, ChevronDown, ChevronUp,
   FileText, CreditCard, Calendar, PieChart, Activity, Layers,
-  Receipt, ArrowDownToLine, ArrowUpFromLine, Printer,
+  Receipt, ArrowDownToLine, ArrowUpFromLine, Printer, Ticket,
 } from "lucide-react"
 import { apiOffline as api, getActiveApiUrl } from "@/lib/api-offline"
 import { cn, resolveImageUrl, todayLocal, localDayRange } from "@/lib/utils"
@@ -153,6 +153,16 @@ function DashboardPanel() {
           <CardContent>
             <div className="text-xl font-bold">{formatCurrency(data.orderCount > 0 ? data.totalSales / data.orderCount : 0)}</div>
             {trends && <TrendBadge trend={trends.avgTicket} />}
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">Almuerzos Tiquetera</CardTitle></CardHeader>
+          <CardContent>
+            <div className="text-xl font-bold flex items-center gap-2 text-amber-500">
+              <Ticket className="h-4 w-4" />
+              {data.tiqueteraOrders || 0}
+            </div>
+            <p className="text-xs text-muted-foreground mt-1">{formatCurrency(data.tiqueteraTotal || 0)} consumidos</p>
           </CardContent>
         </Card>
         <Card>

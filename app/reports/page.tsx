@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useState, useCallback } from "react"
-import { DollarSign, ShoppingCart, Users, Loader2, AlertCircle, RefreshCw, Printer, Calendar } from "lucide-react"
+import { DollarSign, ShoppingCart, Users, Loader2, AlertCircle, RefreshCw, Printer, Calendar, Ticket } from "lucide-react"
 import { toast } from "sonner"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -142,7 +142,7 @@ export default function ReportsPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">Ventas del Día</CardTitle>
@@ -170,6 +170,17 @@ export default function ReportsPage() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">{todayCount > 0 ? formatCurrency(sales!.total / todayCount) : "$0"}</div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground">Tiquetera</CardTitle>
+            <Ticket className="h-4 w-4 text-amber-500" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold text-amber-500">{sales?.tiqueteraCount || 0}</div>
+            <p className="text-xs text-muted-foreground">{formatCurrency(sales?.tiqueteraTotal || 0)} consumidos</p>
           </CardContent>
         </Card>
 

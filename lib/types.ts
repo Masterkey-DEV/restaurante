@@ -177,6 +177,8 @@ export interface DashboardData {
   id?: string
   totalSales: number
   orderCount: number
+  tiqueteraOrders: number
+  tiqueteraTotal: number
   totalExpenses: number
   totalManualIncome: number
   freeTables: number
@@ -197,6 +199,7 @@ export interface DashboardData {
     card: number
     transfer: number
     other: number
+    tiquetera: number
   }
   dailySummary?: AnalyticsDailySummary
   previousDailySummary?: AnalyticsDailySummary
@@ -340,6 +343,8 @@ export interface SalesReport {
   orders: Order[]
   total: number
   count: number
+  tiqueteraCount: number
+  tiqueteraTotal: number
 }
 
 export interface CashierReportItem {
