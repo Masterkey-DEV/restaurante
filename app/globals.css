@@ -46,6 +46,13 @@
   --blue: oklch(0.55 0.15 250);
   --pink: oklch(0.85 0.08 15);
   --green-light: oklch(0.92 0.05 160);
+
+  /* Z-index tokens */
+  --z-dropdown: 90;
+  --z-popover: 90;
+  --z-overlay: 70;
+  --z-modal: 80;
+  --z-toast: 9999;
 }
 
 .dark {
