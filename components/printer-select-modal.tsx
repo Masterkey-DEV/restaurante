@@ -2,12 +2,14 @@
 
 import { useEffect, useState } from "react"
 import { Printer, Loader2, Wifi, Usb } from "lucide-react"
+import { toast } from "sonner"
 import {
   getPrinters,
   getDefaultPrinter,
   setDefaultPrinter,
   getKitchenPrinter,
   setKitchenPrinter,
+  testKitchenPrinter,
   type PrinterConfig,
 } from "@/lib/tauri-print"
 
@@ -26,6 +28,7 @@ export default function PrinterSelectModal({ open, onSelected, onClose, printerK
   const [port, setPort] = useState("9100")
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [testing, setTesting] = useState(false)
 
   const isKitchen = printerKey === "kitchen"
   const title = isKitchen ? "Configurar impresora de cocina" : "Seleccionar impresora"
@@ -71,6 +74,29 @@ export default function PrinterSelectModal({ open, onSelected, onClose, printerK
 
     load()
   }, [open, isKitchen])
+
+  const handleTest = async () => {
+    if (!isKitchen || mode !== "tcp") return
+    const portNum = Number(port)
+    if (!ip.trim() || !portNum || portNum <= 0 || portNum > 65535) {
+      toast.error("Ingresá una IP y puerto válidos")
+      return
+    }
+    setTesting(true)
+    try {
+      const config: PrinterConfig = { type: "tcp", ip: ip.trim(), port: portNum }
+      const result = await testKitchenPrinter(config)
+      if (result.success) {
+        toast.success(result.message || "Conexión exitosa")
+      } else {
+        toast.warning(result.message || "No se pudo conectar")
+      }
+    } catch (e: any) {
+      toast.error(e.message || "Error al probar conexión")
+    } finally {
+      setTesting(false)
+    }
+  }
 
   const handleSave = async () => {
     setSaving(true)
@@ -158,6 +184,15 @@ export default function PrinterSelectModal({ open, onSelected, onClose, printerK
                 className="w-full h-9 px-3 text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/50"
               />
             </div>
+            <button
+              type="button"
+              onClick={handleTest}
+              disabled={testing || !ip.trim() || !port}
+              className="w-full py-2 rounded-lg border border-primary text-primary text-sm font-medium hover:bg-primary/5 transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+            >
+              {testing && <Loader2 className="h-4 w-4 animate-spin" />}
+              Probar conexión
+            </button>
           </div>
         ) : printers.length === 0 ? (
           <p className="text-sm text-muted-foreground py-6 text-center">

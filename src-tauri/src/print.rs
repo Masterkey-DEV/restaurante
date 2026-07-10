@@ -417,6 +417,28 @@ pub fn dispatch_print(config: &PrinterConfig, data: &[u8]) -> Result<PrintResult
     }
 }
 
+pub fn test_printer_config(config: &PrinterConfig) -> Result<PrintResult, String> {
+    match config {
+        PrinterConfig::Usb { name } => {
+            if name.is_empty() {
+                return Err("El nombre de la impresora USB no puede estar vacío".into());
+            }
+            Ok(PrintResult::ok(format!("Impresora USB '{}' seleccionada", name)))
+        }
+        PrinterConfig::Tcp { ip, port } => {
+            use std::net::TcpStream;
+            use std::time::Duration;
+
+            let addr = format!("{}:{}", ip, port);
+            let socket_addr = addr.parse().map_err(|e| format!("Dirección inválida {}: {}", addr, e))?;
+            let stream = TcpStream::connect_timeout(&socket_addr, Duration::from_secs(3))
+                .map_err(|e| format!("No se pudo conectar a {}: {}", addr, e))?;
+            drop(stream);
+            Ok(PrintResult::ok(format!("Conexión exitosa a {}", addr)))
+        }
+    }
+}
+
 pub fn print_invoice(app: &AppHandle, payload: PrintPayload) -> Result<PrintResult, String> {
     let printer = read_default(app)?.ok_or("No hay impresora configurada. Seleccioná una primero.")?;
     eprintln!("[print] Impresora por defecto: {printer}");

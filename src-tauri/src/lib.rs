@@ -30,6 +30,11 @@ fn set_kitchen_printer(app: tauri::AppHandle, config: print::PrinterConfig) -> R
 }
 
 #[tauri::command]
+fn test_kitchen_printer(config: print::PrinterConfig) -> Result<print::PrintResult, String> {
+    print::test_printer_config(&config)
+}
+
+#[tauri::command]
 fn print_invoice(app: tauri::AppHandle, payload: print::PrintPayload) -> Result<print::PrintResult, String> {
     print::print_invoice(&app, payload)
 }
@@ -93,6 +98,7 @@ pub fn run() {
             set_default_printer,
             get_kitchen_printer,
             set_kitchen_printer,
+            test_kitchen_printer,
             print_invoice,
             print_kitchen_order,
             print_test_page,

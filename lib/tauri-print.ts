@@ -68,6 +68,11 @@ export async function setKitchenPrinter(config: PrinterConfig): Promise<void> {
   return getInvoke()("set_kitchen_printer", { config })
 }
 
+export async function testKitchenPrinter(config: PrinterConfig): Promise<PrintResult> {
+  if (!isTauri()) throw new Error("No estás en la app de escritorio")
+  return getInvoke()<PrintResult>("test_kitchen_printer", { config })
+}
+
 export interface PrintResult {
   success: boolean
   message: string
