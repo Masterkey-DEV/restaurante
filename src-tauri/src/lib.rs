@@ -37,13 +37,8 @@ fn print_invoice(app: tauri::AppHandle, payload: print::PrintPayload) -> Result<
 #[tauri::command]
 fn print_kitchen_order(app: tauri::AppHandle, payload: print::KitchenPrintPayload) -> Result<print::PrintResult, String> {
     let config = print::read_kitchen_config(&app)?.ok_or("No hay impresora de cocina configurada.")?;
-    tauri::async_runtime::spawn(async move {
-        let data = print::build_escpos_kitchen(&payload);
-        if let Err(e) = print::dispatch_print(&config, &data) {
-            eprintln!("[print] Error impresión cocina: {}", e);
-        }
-    });
-    Ok(print::PrintResult::ok("Comanda enviada a cocina"))
+    let data = print::build_escpos_kitchen(&payload);
+    print::dispatch_print(&config, &data)
 }
 
 #[tauri::command]

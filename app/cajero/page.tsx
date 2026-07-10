@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/button"
 import { Suspense } from "react"
 import { createRealtime } from "@/lib/realtime"
 import { getNetworkState } from "@/lib/network"
-import { isTauri, printKitchenOrderNative, type KitchenPrintPayload } from "@/lib/tauri-print"
+import { isTauri, printKitchenOrderNative, getKitchenPrinter, type KitchenPrintPayload, type PrinterConfig } from "@/lib/tauri-print"
 import type { TiqueteraUser } from "@/lib/types"
 
 interface ProductoDisplay {
@@ -496,8 +496,17 @@ function CajeroContent() {
   const handleReprintKitchen = async () => {
     if (!lastKitchenTicket) return
     try {
-      await printKitchenOrderNative(lastKitchenTicket)
-      toast.success("Comanda reenviada a cocina")
+      const kitchenConfig = await getKitchenPrinter()
+      if (!kitchenConfig) {
+        toast.warning("No hay impresora de cocina configurada. Configurala en la pantalla de Cocina.")
+        return
+      }
+      const result = await printKitchenOrderNative(lastKitchenTicket)
+      if (result.success) {
+        toast.success("Comanda reenviada a cocina")
+      } else {
+        toast.warning(result.message || "La comanda no se pudo imprimir")
+      }
     } catch (e: any) {
       toast.error(e.message || "Error al reimprimir comanda")
     }
@@ -564,7 +573,21 @@ function CajeroContent() {
       }
       setLastKitchenTicket(kitchenPayload)
       if (isTauri()) {
-        printKitchenOrderNative(kitchenPayload).catch((e) => console.error("[Cajero] Error enviando a cocina:", e))
+        try {
+          const kitchenConfig = await getKitchenPrinter()
+          if (!kitchenConfig) {
+            toast.warning("No hay impresora de cocina configurada. Configurala en la pantalla de Cocina.")
+          } else {
+            const result = await printKitchenOrderNative(kitchenPayload)
+            if (result.success) {
+              toast.success(result.message || "Comanda enviada a cocina")
+            } else {
+              toast.warning(result.message || "La comanda no se pudo imprimir")
+            }
+          }
+        } catch (e: any) {
+          toast.error(e.message || "Error al enviar comanda a cocina")
+        }
       }
 
       setOrderItems([])

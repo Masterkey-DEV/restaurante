@@ -14,6 +14,7 @@ import PrinterSelectModal from "@/components/printer-select-modal"
 import {
   isTauri,
   getDefaultPrinter,
+  getKitchenPrinter,
   printInvoiceNative,
   buildPrintPayload,
   buildTicketData,
@@ -215,8 +216,17 @@ function ReciboContent() {
       items: order.items || [],
     }
     try {
-      await printKitchenOrderNative(payload)
-      toast.success("Comanda enviada a cocina")
+      const kitchenConfig = await getKitchenPrinter()
+      if (!kitchenConfig) {
+        toast.warning("No hay impresora de cocina configurada. Configurala en la pantalla de Cocina.")
+        return
+      }
+      const result = await printKitchenOrderNative(payload)
+      if (result.success) {
+        toast.success("Comanda enviada a cocina")
+      } else {
+        toast.warning(result.message || "La comanda no se pudo imprimir")
+      }
     } catch (e: any) {
       toast.error(e.message || "Error al enviar comanda a cocina")
     }
