@@ -95,6 +95,13 @@ fn read_printer(app: &AppHandle, key: &str) -> Result<Option<String>, String> {
     }
 }
 
+fn write_config_atomic(path: &std::path::Path, cfg: &serde_json::Value) -> Result<(), String> {
+    let contents = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
+    let temp_path = path.with_extension("tmp");
+    std::fs::write(&temp_path, contents).map_err(|e| format!("No se pudo escribir config temporal: {e}"))?;
+    std::fs::rename(&temp_path, path).map_err(|e| format!("No se pudo guardar la config: {e}"))
+}
+
 fn save_printer(app: &AppHandle, key: &str, name: &str) -> Result<(), String> {
     let path = config_path(app)?;
     let mut cfg: serde_json::Value = if path.exists() {
@@ -106,7 +113,7 @@ fn save_printer(app: &AppHandle, key: &str, name: &str) -> Result<(), String> {
         serde_json::json!({})
     };
     cfg[key] = serde_json::Value::String(name.to_string());
-    std::fs::write(&path, cfg.to_string()).map_err(|e| e.to_string())
+    write_config_atomic(&path, &cfg)
 }
 
 pub fn read_default(app: &AppHandle) -> Result<Option<String>, String> {
@@ -148,7 +155,7 @@ fn save_printer_config(app: &AppHandle, key: &str, config: &PrinterConfig) -> Re
         serde_json::json!({})
     };
     cfg[key] = serde_json::to_value(config).map_err(|e| e.to_string())?;
-    std::fs::write(&path, cfg.to_string()).map_err(|e| e.to_string())
+    write_config_atomic(&path, &cfg)
 }
 
 pub fn read_kitchen_config(app: &AppHandle) -> Result<Option<PrinterConfig>, String> {
@@ -401,7 +408,8 @@ pub fn print_raw_tcp(ip: &str, port: u16, data: &[u8]) -> Result<PrintResult, St
     use std::time::Duration;
 
     let addr = format!("{}:{}", ip, port);
-    let mut stream = TcpStream::connect(&addr).map_err(|e| {
+    let socket_addr = addr.parse().map_err(|e| format!("Dirección inválida {}: {}", addr, e))?;
+    let mut stream = TcpStream::connect_timeout(&socket_addr, Duration::from_secs(8)).map_err(|e| {
         format!("No se pudo conectar a la impresora de cocina en {}: {}", addr, e)
     })?;
     stream.set_write_timeout(Some(Duration::from_secs(5))).ok();

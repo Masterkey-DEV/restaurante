@@ -104,19 +104,31 @@ export default function PrinterSelectModal({ open, onSelected, onClose, printerK
       if (isKitchen) {
         if (mode === "tcp") {
           const portNum = Number(port)
-          if (!ip.trim() || !portNum || portNum <= 0 || portNum > 65535) return
+          if (!ip.trim() || !portNum || portNum <= 0 || portNum > 65535) {
+            toast.error("Ingresá una IP y puerto válidos")
+            return
+          }
           const config: PrinterConfig = { type: "tcp", ip: ip.trim(), port: portNum }
           await setKitchenPrinter(config)
         } else {
-          if (!usbPrinter) return
+          if (!usbPrinter) {
+            toast.error("Seleccioná una impresora USB")
+            return
+          }
           const config: PrinterConfig = { type: "usb", name: usbPrinter }
           await setKitchenPrinter(config)
         }
       } else {
-        if (!usbPrinter) return
+        if (!usbPrinter) {
+          toast.error("Seleccioná una impresora USB")
+          return
+        }
         await setDefaultPrinter(usbPrinter)
       }
+      toast.success("Impresora guardada correctamente")
       onSelected()
+    } catch (e: any) {
+      toast.error(e.message || "No se pudo guardar la impresora")
     } finally {
       setSaving(false)
     }
