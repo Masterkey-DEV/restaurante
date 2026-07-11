@@ -545,6 +545,8 @@ const ALIGN_LEFT: &[u8] = &[0x1B, 0x61, 0];
 const ALIGN_CENTER: &[u8] = &[0x1B, 0x61, 1];
 const BOLD_ON: &[u8] = &[0x1B, 0x45, 1];
 const BOLD_OFF: &[u8] = &[0x1B, 0x45, 0];
+const TEXT_LARGE: &[u8] = &[0x1B, 0x21, 0x30]; // ESC ! — doble alto + doble ancho
+const TEXT_NORMAL: &[u8] = &[0x1B, 0x21, 0x00]; // ESC ! — tamaño normal
 const CUT: &[u8] = &[0x1D, 0x56, 0x01]; // partial cut
 const OPEN_DRAWER: &[u8] = &[0x1B, 0x70, 0x00, 0x40, 0x40]; // ESC p m t1 t2 (pin 2)
 const LF: u8 = 0x0A;
@@ -901,11 +903,13 @@ fn build_escpos(payload: &PrintPayload, whatsapp: Option<&DynamicImage>) -> Vec<
 }
 
 pub fn build_escpos_kitchen(payload: &KitchenPrintPayload) -> Vec<u8> {
-    let width = payload.width_chars.unwrap_or(48) as usize;
+    // Letra grande (doble ancho) reduce a la mitad los caracteres por línea.
+    let width = (payload.width_chars.unwrap_or(48) as usize) / 2;
     let mut buf = Vec::new();
 
     cmd(&mut buf, INIT);
     cmd(&mut buf, CP1252);
+    cmd(&mut buf, TEXT_LARGE);
 
     cmd(&mut buf, ALIGN_CENTER);
     cmd(&mut buf, BOLD_ON);
@@ -971,7 +975,8 @@ pub fn build_escpos_kitchen(payload: &KitchenPrintPayload) -> Vec<u8> {
     line(&mut buf, &"*".repeat(width));
     cmd(&mut buf, BOLD_OFF);
 
-    cmd(&mut buf, &[0x1B, 0x64, 3]);
+    cmd(&mut buf, TEXT_NORMAL);
+    cmd(&mut buf, &[0x1B, 0x64, 5]);
     cmd(&mut buf, CUT);
 
     buf
