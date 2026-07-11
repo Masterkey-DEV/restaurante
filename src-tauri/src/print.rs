@@ -201,7 +201,7 @@ impl PrintResult {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(tag = "type")]
+#[serde(tag = "type", rename_all = "lowercase")]
 pub enum PrinterConfig {
     Usb { name: String },
     Tcp { ip: String, port: u16 },

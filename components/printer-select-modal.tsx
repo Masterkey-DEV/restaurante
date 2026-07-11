@@ -23,7 +23,7 @@ interface Props {
 
 export default function PrinterSelectModal({ open, onSelected, onClose, printerKey = "default" }: Props) {
   const [printers, setPrinters] = useState<string[]>([])
-  const [mode, setMode] = useState<"usb" | "tcp">("usb")
+  const [mode, setMode] = useState<"usb" | "tcp">(() => (printerKey === "kitchen" ? "tcp" : "usb"))
   const [usbPrinter, setUsbPrinter] = useState("")
   const [ip, setIp] = useState("192.168.1.100")
   const [port, setPort] = useState("9100")
