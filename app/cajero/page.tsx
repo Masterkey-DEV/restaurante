@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/button"
 import { Suspense } from "react"
 import { createRealtime } from "@/lib/realtime"
 import { getNetworkState } from "@/lib/network"
-import { isTauri, printKitchenOrderNative, getKitchenPrinter, type KitchenPrintPayload, type PrinterConfig } from "@/lib/tauri-print"
+import { isTauri, printKitchenOrderNative, getKitchenPrinter, tauriErrorMessage, type KitchenPrintPayload, type PrinterConfig } from "@/lib/tauri-print"
 import type { TiqueteraUser } from "@/lib/types"
 
 interface ProductoDisplay {
@@ -508,7 +508,7 @@ function CajeroContent() {
         toast.warning(result.message || "La comanda no se pudo imprimir")
       }
     } catch (e: any) {
-      toast.error(e.message || "Error al reimprimir comanda")
+      toast.error(tauriErrorMessage(e) || "Error al reimprimir comanda")
     }
   }
 
@@ -586,7 +586,7 @@ function CajeroContent() {
             }
           }
         } catch (e: any) {
-          toast.error(e.message || "Error al enviar comanda a cocina")
+          toast.error(tauriErrorMessage(e) || "Error al enviar comanda a cocina")
         }
       }
 

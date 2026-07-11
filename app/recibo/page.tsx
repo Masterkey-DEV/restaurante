@@ -20,6 +20,7 @@ import {
   buildTicketData,
   fallbackBrowserPrint,
   printKitchenOrderNative,
+  tauriErrorMessage,
   type KitchenPrintPayload,
 } from "@/lib/tauri-print"
 import type { Order } from "@/lib/types"
@@ -181,7 +182,7 @@ function ReciboContent() {
           fallbackBrowserPrint(ticketData)
         }
       } catch (e: any) {
-        const msg = e.message || "Error al imprimir"
+        const msg = tauriErrorMessage(e) || "Error al imprimir"
         if (printingToast !== undefined) toast.dismiss(printingToast)
         toast.error(msg)
         // Fallback: abrir el ticket en una ventana del navegador para imprimir con cualquier impresora.
@@ -228,7 +229,7 @@ function ReciboContent() {
         toast.warning(result.message || "La comanda no se pudo imprimir")
       }
     } catch (e: any) {
-      toast.error(e.message || "Error al enviar comanda a cocina")
+      toast.error(tauriErrorMessage(e) || "Error al enviar comanda a cocina")
     }
   }, [invoice, order])
 

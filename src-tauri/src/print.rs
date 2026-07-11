@@ -77,9 +77,19 @@ fn config_path(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app
         .path()
         .app_config_dir()
-        .map_err(|e| format!("No se pudo obtener config dir: {e}"))?;
-    std::fs::create_dir_all(&dir).map_err(|e| format!("No se pudo crear config dir: {e}"))?;
-    Ok(dir.join(CONFIG_FILE))
+        .map_err(|e| {
+            let msg = format!("No se pudo obtener config dir: {e}");
+            eprintln!("[print] {}", msg);
+            msg
+        })?;
+    std::fs::create_dir_all(&dir).map_err(|e| {
+        let msg = format!("No se pudo crear config dir: {e}");
+        eprintln!("[print] {}", msg);
+        msg
+    })?;
+    let path = dir.join(CONFIG_FILE);
+    eprintln!("[print] config_path = {}", path.display());
+    Ok(path)
 }
 
 fn read_printer(app: &AppHandle, key: &str) -> Result<Option<String>, String> {
@@ -96,10 +106,22 @@ fn read_printer(app: &AppHandle, key: &str) -> Result<Option<String>, String> {
 }
 
 fn write_config_atomic(path: &std::path::Path, cfg: &serde_json::Value) -> Result<(), String> {
-    let contents = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
+    let contents = serde_json::to_string_pretty(cfg).map_err(|e| {
+        let msg = format!("No se pudo serializar config: {e}");
+        eprintln!("[print] {}", msg);
+        msg
+    })?;
     let temp_path = path.with_extension("tmp");
-    std::fs::write(&temp_path, contents).map_err(|e| format!("No se pudo escribir config temporal: {e}"))?;
-    std::fs::rename(&temp_path, path).map_err(|e| format!("No se pudo guardar la config: {e}"))
+    std::fs::write(&temp_path, contents).map_err(|e| {
+        let msg = format!("No se pudo escribir config temporal: {e}");
+        eprintln!("[print] {}", msg);
+        msg
+    })?;
+    std::fs::rename(&temp_path, path).map_err(|e| {
+        let msg = format!("No se pudo guardar la config: {e}");
+        eprintln!("[print] {}", msg);
+        msg
+    })
 }
 
 fn save_printer(app: &AppHandle, key: &str, name: &str) -> Result<(), String> {
@@ -408,13 +430,29 @@ pub fn print_raw_tcp(ip: &str, port: u16, data: &[u8]) -> Result<PrintResult, St
     use std::time::Duration;
 
     let addr = format!("{}:{}", ip, port);
-    let socket_addr = addr.parse().map_err(|e| format!("Dirección inválida {}: {}", addr, e))?;
+    eprintln!("[print] Conectando a {} ({} bytes)", addr, data.len());
+    let socket_addr = addr.parse().map_err(|e| {
+        let msg = format!("Dirección inválida {}: {}", addr, e);
+        eprintln!("[print] {}", msg);
+        msg
+    })?;
     let mut stream = TcpStream::connect_timeout(&socket_addr, Duration::from_secs(8)).map_err(|e| {
-        format!("No se pudo conectar a la impresora de cocina en {}: {}", addr, e)
+        let msg = format!("No se pudo conectar a la impresora de cocina en {}: {}", addr, e);
+        eprintln!("[print] {}", msg);
+        msg
     })?;
     stream.set_write_timeout(Some(Duration::from_secs(5))).ok();
-    stream.write_all(data).map_err(|e| format!("Error enviando datos a {}: {}", addr, e))?;
-    stream.flush().map_err(|e| format!("Error al enviar ticket a {}: {}", addr, e))?;
+    stream.write_all(data).map_err(|e| {
+        let msg = format!("Error enviando datos a {}: {}", addr, e);
+        eprintln!("[print] {}", msg);
+        msg
+    })?;
+    stream.flush().map_err(|e| {
+        let msg = format!("Error al enviar ticket a {}: {}", addr, e);
+        eprintln!("[print] {}", msg);
+        msg
+    })?;
+    eprintln!("[print] Ticket enviado a {}", addr);
     Ok(PrintResult::ok("Ticket enviado por red"))
 }
 
@@ -438,10 +476,20 @@ pub fn test_printer_config(config: &PrinterConfig) -> Result<PrintResult, String
             use std::time::Duration;
 
             let addr = format!("{}:{}", ip, port);
-            let socket_addr = addr.parse().map_err(|e| format!("Dirección inválida {}: {}", addr, e))?;
+            eprintln!("[print] Probando conexión a {}", addr);
+            let socket_addr = addr.parse().map_err(|e| {
+                let msg = format!("Dirección inválida {}: {}", addr, e);
+                eprintln!("[print] {}", msg);
+                msg
+            })?;
             let stream = TcpStream::connect_timeout(&socket_addr, Duration::from_secs(3))
-                .map_err(|e| format!("No se pudo conectar a {}: {}", addr, e))?;
+                .map_err(|e| {
+                    let msg = format!("No se pudo conectar a {}: {}", addr, e);
+                    eprintln!("[print] {}", msg);
+                    msg
+                })?;
             drop(stream);
+            eprintln!("[print] Conexión exitosa a {}", addr);
             Ok(PrintResult::ok(format!("Conexión exitosa a {}", addr)))
         }
     }

@@ -10,6 +10,7 @@ import {
   getKitchenPrinter,
   setKitchenPrinter,
   testKitchenPrinter,
+  tauriErrorMessage,
   type PrinterConfig,
 } from "@/lib/tauri-print"
 
@@ -92,7 +93,7 @@ export default function PrinterSelectModal({ open, onSelected, onClose, printerK
         toast.warning(result.message || "No se pudo conectar")
       }
     } catch (e: any) {
-      toast.error(e.message || "Error al probar conexión")
+      toast.error(tauriErrorMessage(e) || "Error al probar conexión")
     } finally {
       setTesting(false)
     }
@@ -128,7 +129,7 @@ export default function PrinterSelectModal({ open, onSelected, onClose, printerK
       toast.success("Impresora guardada correctamente")
       onSelected()
     } catch (e: any) {
-      toast.error(e.message || "No se pudo guardar la impresora")
+      toast.error(tauriErrorMessage(e) || "No se pudo guardar la impresora")
     } finally {
       setSaving(false)
     }

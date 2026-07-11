@@ -43,6 +43,12 @@ export function isTauri(): boolean {
   return typeof window !== "undefined" && "__TAURI__" in window
 }
 
+export function tauriErrorMessage(e: unknown): string {
+  if (typeof e === "string") return e
+  if (e instanceof Error) return e.message
+  return String(e || "Error desconocido")
+}
+
 export async function getPrinters(): Promise<string[]> {
   if (!isTauri()) return []
   return getInvoke()<string[]>("get_printers")
