@@ -269,6 +269,26 @@ function CajeroContent() {
     }).catch((e) => { console.error('[Cajero] getConfig failed:', e) })
   }, [])
 
+  const updateRegisterState = (reg: any) => {
+    setRegisterId(reg.id)
+    const init = Number(reg.initial_amount ?? 0)
+    const sales = Number(reg.total_sales ?? 0)
+    const inc = Number(reg.total_manual_income ?? 0)
+    const exp = Number(reg.total_manual_expenses ?? 0)
+    setLiveExpect(init + sales + inc - exp)
+    const openedAt = new Date(reg.opened_at)
+    const hoursOpen = (Date.now() - openedAt.getTime()) / (1000 * 60 * 60)
+    setStaleRegisterWarning(hoursOpen > 24)
+  }
+
+  const handleRegisterClosed = () => {
+    setRegisterOpen(false)
+    setRegisterId(null)
+    setShowOpenRegister(true)
+    setStaleRegisterWarning(false)
+    setLiveExpect(null)
+  }
+
   const initRealtime = async () => {
     try {
       const { mode } = getNetworkState()
@@ -277,6 +297,10 @@ function CajeroContent() {
       realtime.on("data_changed", () => {
         refetchProducts({ silent: true })
         refreshConfig()
+      })
+      realtime.on("register_closed", () => {
+        handleRegisterClosed()
+        toast.info("La caja fue cerrada desde otro dispositivo")
       })
     } catch (e) {
       console.warn("Realtime setup failed, falling back to polling", e)
@@ -290,13 +314,15 @@ function CajeroContent() {
       const res = await realtimeRef.current.subscribe(channel)
       if (!res.ok) return
       realtimeRef.current.off("totals_changed")
-      realtimeRef.current.on("totals_changed", (payload: any) => {
-        const p = payload?.payload || payload
-        const init = Number(p.initial_amount ?? 0)
-        const sales = Number(p.total_sales ?? 0)
-        const inc = Number(p.total_manual_income ?? 0)
-        const exp = Number(p.total_manual_expenses ?? 0)
-        setLiveExpect(init + sales + inc - exp)
+      realtimeRef.current.on("totals_changed", () => {
+        api.getCurrentRegister().then((reg) => {
+          if (reg && reg.status === 'abierta') {
+            updateRegisterState(reg)
+          } else if (reg && reg.status !== 'abierta') {
+            handleRegisterClosed()
+            toast.info("La caja fue cerrada")
+          }
+        }).catch((e) => console.error('[Cajero] totals_changed refresh failed:', e))
       })
     } catch {}
   }
@@ -309,18 +335,14 @@ function CajeroContent() {
         if (reg) {
           setRegisterOpen(true)
           setRegisterId(reg.id)
-          const init = Number(reg.initial_amount ?? 0)
-          const sales = Number(reg.total_sales ?? 0)
-          const inc = Number(reg.total_manual_income ?? 0)
-          const exp = Number(reg.total_manual_expenses ?? 0)
-          setLiveExpect(init + sales + inc - exp)
+          updateRegisterState(reg)
           subscribeRegisterChannel(reg.id)
-          const openedAt = new Date(reg.opened_at)
-          const hoursOpen = (Date.now() - openedAt.getTime()) / (1000 * 60 * 60)
-          if (hoursOpen > 24) setStaleRegisterWarning(true)
         }
         else { setRegisterOpen(false); setShowOpenRegister(true) }
-      }).catch((e) => { console.error('[Cajero] getCurrentRegister failed:', e); setRegisterOpen(false) }),
+      }).catch((e) => {
+        console.error('[Cajero] getCurrentRegister failed:', e)
+        toast.error('No se pudo verificar el estado de la caja. Reintentando...')
+      }),
       api.getTables().then((res) => {
         const map: Record<number, string> = {}
         for (const t of res.data) map[t.table_number] = t.id
@@ -401,10 +423,10 @@ function CajeroContent() {
     setOpeningRegister(true)
     try {
       const reg = await api.openRegister({ initial_amount: amount })
-      setRegisterId(reg.id)
       setRegisterOpen(true)
       setShowOpenRegister(false)
-      setStaleRegisterWarning(false)
+      updateRegisterState(reg)
+      subscribeRegisterChannel(reg.id)
       toast.success("Caja abierta exitosamente")
     } catch (e: any) { toast.error(e.message || "Error al abrir caja") }
     finally { setOpeningRegister(false) }
@@ -415,11 +437,7 @@ function CajeroContent() {
     try {
       const result = await api.autoCloseRegisters()
       toast.success(result.message)
-      setRegisterOpen(false)
-      setRegisterId(null)
-      setShowOpenRegister(true)
-      setStaleRegisterWarning(false)
-      setLiveExpect(null)
+      handleRegisterClosed()
     } catch (e: any) { toast.error(e.message || "Error al cerrar cajas vencidas") }
     finally { setClosingStale(false) }
   }
@@ -572,22 +590,22 @@ function CajeroContent() {
         items: orderItems.map((i) => ({ name: i.product.name, quantity: i.quantity, notes: i.notes })),
       }
       setLastKitchenTicket(kitchenPayload)
+      // Imprimir comanda en segundo plano para no congelar la app si la impresora no responde
       if (isTauri()) {
-        try {
-          const kitchenConfig = await getKitchenPrinter()
-          if (!kitchenConfig) {
-            toast.warning("No hay impresora de cocina configurada. Configurala en la pantalla de Cocina.")
-          } else {
-            const result = await printKitchenOrderNative(kitchenPayload)
-            if (result.success) {
-              toast.success(result.message || "Comanda enviada a cocina")
-            } else {
-              toast.warning(result.message || "La comanda no se pudo imprimir")
+        setTimeout(() => {
+          getKitchenPrinter().then((kitchenConfig) => {
+            if (!kitchenConfig) {
+              toast.warning("No hay impresora de cocina configurada. Configurala en la pantalla de Cocina.")
+              return
             }
-          }
-        } catch (e: any) {
-          toast.error(tauriErrorMessage(e) || "Error al enviar comanda a cocina")
-        }
+            printKitchenOrderNative(kitchenPayload)
+              .then((result) => {
+                if (result.success) toast.success(result.message || "Comanda enviada a cocina")
+                else toast.warning(result.message || "La comanda no se pudo imprimir")
+              })
+              .catch((e) => toast.error(tauriErrorMessage(e) || "Error al enviar comanda a cocina"))
+          })
+        }, 0)
       }
 
       setOrderItems([])

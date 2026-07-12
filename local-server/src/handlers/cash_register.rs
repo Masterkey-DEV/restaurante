@@ -223,18 +223,18 @@ pub async fn close_register(
         [&id], |r| Ok((r.get::<_, f64>(0)?, r.get::<_, String>(1)?)),
     ).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Caja no encontrada o ya cerrada".into() })))?;
 
-    let (current_expected, _opened_at) = reg;
+    let (current_expected, opened_at) = reg;
     let diff = req.counted_cash - current_expected;
 
-    // Finalize all pending orders so the next shift starts fresh
+    // Finalize pending orders from this shift so the next shift starts fresh
     db.execute(
-        "UPDATE orders SET status = 'FINALIZADO' WHERE status NOT IN ('FINALIZADO','CANCELADO','REEMBOLSADO')",
-        [],
+        "UPDATE orders SET status = 'FINALIZADO' WHERE status NOT IN ('FINALIZADO','CANCELADO','REEMBOLSADO') AND created_at >= ?1",
+        [&opened_at],
     ).ok();
 
-    // Free all tables (except out of service) for the next shift
+    // Free tables that have no active pending orders
     db.execute(
-        "UPDATE tables SET status = 'libre' WHERE status != 'fuera_servicio'",
+        "UPDATE tables SET status = 'libre' WHERE status != 'fuera_servicio' AND id NOT IN (SELECT DISTINCT table_id FROM orders WHERE status NOT IN ('FINALIZADO','CANCELADO','REEMBOLSADO') AND table_id IS NOT NULL)",
         [],
     ).ok();
 
@@ -247,6 +247,7 @@ pub async fn close_register(
     log_audit(&db, Some(&user.user_id), "cerrar", "caja", Some(&id), None, Some(&new_values.to_string()));
 
     broadcast_register(&state, &id);
+    broadcast_event(&state, "register_closed", &id);
     broadcast_event(&state, "data_changed", "");
 
     let updated = db.query_row(
@@ -309,11 +310,31 @@ pub async fn auto_close(
     let mut closed = Vec::new();
     for sid in &stale_ids {
         recalc_single(&db, sid);
-        let expected: f64 = db.query_row("SELECT expected_cash FROM cash_registers WHERE id = ?1", [sid], |r| r.get(0)).unwrap_or(0.0);
+        let (expected, opened_at): (f64, String) = db.query_row(
+            "SELECT expected_cash, opened_at FROM cash_registers WHERE id = ?1",
+            [sid],
+            |r| Ok((r.get::<_, f64>(0)?, r.get::<_, String>(1)?)),
+        ).unwrap_or((0.0, now.clone()));
+
+        // Finalize pending orders from this stale shift
+        db.execute(
+            "UPDATE orders SET status = 'FINALIZADO' WHERE status NOT IN ('FINALIZADO','CANCELADO','REEMBOLSADO') AND created_at >= ?1",
+            [&opened_at],
+        ).ok();
+
+        // Free tables with no active pending orders
+        db.execute(
+            "UPDATE tables SET status = 'libre' WHERE status != 'fuera_servicio' AND id NOT IN (SELECT DISTINCT table_id FROM orders WHERE status NOT IN ('FINALIZADO','CANCELADO','REEMBOLSADO') AND table_id IS NOT NULL)",
+            [],
+        ).ok();
+
         db.execute(
             "UPDATE cash_registers SET status = 'cerrada', closed_at = ?1, counted_cash = 0, difference = ?2, observations = '[CIERRE AUTOMATICO]', auto_closed = 1 WHERE id = ?3",
             rusqlite::params![now, -expected, sid],
         ).ok();
+
+        broadcast_register(&state, sid);
+        broadcast_event(&state, "register_closed", sid);
         closed.push(sid.clone());
     }
 

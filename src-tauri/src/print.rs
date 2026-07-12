@@ -436,7 +436,7 @@ pub fn print_raw_tcp(ip: &str, port: u16, data: &[u8]) -> Result<PrintResult, St
         eprintln!("[print] {}", msg);
         msg
     })?;
-    let mut stream = TcpStream::connect_timeout(&socket_addr, Duration::from_secs(8)).map_err(|e| {
+    let mut stream = TcpStream::connect_timeout(&socket_addr, Duration::from_secs(5)).map_err(|e| {
         let msg = format!("No se pudo conectar a la impresora de cocina en {}: {}", addr, e);
         eprintln!("[print] {}", msg);
         msg

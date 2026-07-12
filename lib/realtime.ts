@@ -48,8 +48,14 @@ function createLocalWebSocket(onModeChange?: (mode: ConnectionMode) => void): Re
           if (cbs) cbs.forEach(cb => cb({ type: 'order_updated', orderId: data.split(':')[1] }))
         }
         if (data.startsWith('totals_changed:')) {
+          const regId = data.split(':')[1] || ''
           const cbs = listeners.get('totals_changed')
-          if (cbs) cbs.forEach(cb => cb({}))
+          if (cbs) cbs.forEach(cb => cb({ regId }))
+        }
+        if (data.startsWith('register_closed:')) {
+          const regId = data.split(':')[1] || ''
+          const cbs = listeners.get('register_closed')
+          if (cbs) cbs.forEach(cb => cb({ regId }))
         }
         if (data.startsWith('data_changed')) {
           const cbs = listeners.get('data_changed')
