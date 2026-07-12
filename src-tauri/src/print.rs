@@ -192,11 +192,17 @@ pub fn save_kitchen_config(app: &AppHandle, config: &PrinterConfig) -> Result<()
 pub struct PrintResult {
     pub success: bool,
     pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paper: Option<String>,
 }
 
 impl PrintResult {
     pub fn ok(message: impl Into<String>) -> Self {
-        Self { success: true, message: message.into() }
+        Self { success: true, message: message.into(), paper: None }
+    }
+
+    pub fn ok_with_paper(message: impl Into<String>, paper: impl Into<String>) -> Self {
+        Self { success: true, message: message.into(), paper: Some(paper.into()) }
     }
 }
 
@@ -437,23 +443,89 @@ pub fn print_raw_tcp(ip: &str, port: u16, data: &[u8]) -> Result<PrintResult, St
         msg
     })?;
     let mut stream = TcpStream::connect_timeout(&socket_addr, Duration::from_secs(5)).map_err(|e| {
-        let msg = format!("No se pudo conectar a la impresora de cocina en {}: {}", addr, e);
-        eprintln!("[print] {}", msg);
-        msg
+        eprintln!("[print] Impresora de cocina apagada o desconectada: {} -> {}", addr, e);
+        "Impresora de cocina apagada o desconectada".to_string()
     })?;
     stream.set_write_timeout(Some(Duration::from_secs(5))).ok();
     stream.write_all(data).map_err(|e| {
-        let msg = format!("Error enviando datos a {}: {}", addr, e);
-        eprintln!("[print] {}", msg);
-        msg
+        eprintln!("[print] No se pudo enviar la comanda a cocina {}: {}", addr, e);
+        "No se pudo enviar la comanda a cocina. Verificar la impresora.".to_string()
     })?;
     stream.flush().map_err(|e| {
-        let msg = format!("Error al enviar ticket a {}: {}", addr, e);
-        eprintln!("[print] {}", msg);
-        msg
+        eprintln!("[print] La impresora de cocina no respondió {}: {}", addr, e);
+        "La impresora de cocina no respondió".to_string()
     })?;
-    eprintln!("[print] Ticket enviado a {}", addr);
-    Ok(PrintResult::ok("Ticket enviado por red"))
+
+    // Intentar consultar estado del papel (DLE EOT 4). Si la impresora no responde,
+    // devolvemos éxito sin información de papel.
+    let paper = check_printer_paper_from_stream(&mut stream, &addr);
+    eprintln!("[print] Ticket enviado a {} (papel: {:?})", addr, paper);
+
+    match paper.as_deref() {
+        Some("out") => Ok(PrintResult {
+            success: true,
+            message: "Comanda enviada a cocina".into(),
+            paper: Some("out".into()),
+        }),
+        Some("low") => Ok(PrintResult::ok_with_paper("Comanda enviada a cocina", "low")),
+        Some("ok") => Ok(PrintResult::ok_with_paper("Comanda impresa correctamente en cocina", "ok")),
+        _ => Ok(PrintResult::ok("Comanda impresa correctamente en cocina")),
+    }
+}
+
+fn check_printer_paper_from_stream(stream: &mut std::net::TcpStream, addr: &str) -> Option<String> {
+    use std::io::{Read, Write};
+    use std::time::Duration;
+
+    // DLE EOT 4 — Real-time paper sensor status
+    let status_cmd: &[u8] = &[0x10, 0x04, 0x04];
+    stream.set_read_timeout(Some(Duration::from_millis(800))).ok();
+    if let Err(e) = stream.write_all(status_cmd) {
+        eprintln!("[print] No se pudo consultar estado de papel {}: {}", addr, e);
+        return None;
+    }
+    if let Err(e) = stream.flush() {
+        eprintln!("[print] No se pudo consultar estado de papel {}: {}", addr, e);
+        return None;
+    }
+
+    let mut buf = [0u8; 1];
+    match stream.read(&mut buf) {
+        Ok(1) => {
+            let byte = buf[0];
+            eprintln!("[print] Estado de papel {}: byte=0x{:02x}", addr, byte);
+            // Bits comunes de estado de papel:
+            // 0x20 (bit 5) = paper end (sin papel)
+            // 0x04 (bit 2) = paper near end (poco papel)
+            if byte & 0x20 != 0 {
+                Some("out".into())
+            } else if byte & 0x04 != 0 {
+                Some("low".into())
+            } else {
+                Some("ok".into())
+            }
+        }
+        Ok(n) => {
+            eprintln!("[print] Respuesta inesperada de estado de papel {}: {} bytes", addr, n);
+            None
+        }
+        Err(e) => {
+            eprintln!("[print] Timeout consultando estado de papel {}: {}", addr, e);
+            None
+        }
+    }
+}
+
+pub fn check_printer_paper_tcp(ip: &str, port: u16) -> Result<Option<String>, String> {
+    use std::net::TcpStream;
+    use std::time::Duration;
+
+    let addr = format!("{}:{}", ip, port);
+    let socket_addr = addr.parse().map_err(|e| format!("Dirección inválida {}: {}", addr, e))?;
+    let mut stream = TcpStream::connect_timeout(&socket_addr, Duration::from_secs(2)).map_err(|e| {
+        format!("No se pudo conectar a {}: {}", addr, e)
+    })?;
+    Ok(check_printer_paper_from_stream(&mut stream, &addr))
 }
 
 pub fn dispatch_print(config: &PrinterConfig, data: &[u8]) -> Result<PrintResult, String> {

@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/button"
 import { Suspense } from "react"
 import { createRealtime } from "@/lib/realtime"
 import { getNetworkState } from "@/lib/network"
-import { isTauri, printKitchenOrderNative, getKitchenPrinter, tauriErrorMessage, type KitchenPrintPayload, type PrinterConfig } from "@/lib/tauri-print"
+import { isTauri, printKitchenOrderNative, getKitchenPrinter, checkKitchenPrinterStatus, tauriErrorMessage, type KitchenPrintPayload, type PrinterConfig } from "@/lib/tauri-print"
 import type { TiqueteraUser } from "@/lib/types"
 
 interface ProductoDisplay {
@@ -600,8 +600,17 @@ function CajeroContent() {
             }
             printKitchenOrderNative(kitchenPayload)
               .then((result) => {
-                if (result.success) toast.success(result.message || "Comanda enviada a cocina")
-                else toast.warning(result.message || "La comanda no se pudo imprimir")
+                if (!result.success) {
+                  toast.warning(result.message || "La comanda no se pudo imprimir")
+                  return
+                }
+                if (result.paper === "out") {
+                  toast.warning("Comanda enviada pero la impresora de cocina NO TIENE PAPEL")
+                } else if (result.paper === "low") {
+                  toast.warning("Comanda impresa. La impresora de cocina tiene poco papel")
+                } else {
+                  toast.success(result.message || "Comanda impresa correctamente en cocina")
+                }
               })
               .catch((e) => toast.error(tauriErrorMessage(e) || "Error al enviar comanda a cocina"))
           })

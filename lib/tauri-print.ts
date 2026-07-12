@@ -79,9 +79,15 @@ export async function testKitchenPrinter(config: PrinterConfig): Promise<PrintRe
   return getInvoke()<PrintResult>("test_kitchen_printer", { config })
 }
 
+export async function checkKitchenPrinterStatus(): Promise<string | null> {
+  if (!isTauri()) return null
+  return getInvoke()<string | null>("check_kitchen_printer_status")
+}
+
 export interface PrintResult {
   success: boolean
   message: string
+  paper?: "ok" | "low" | "out" | null
 }
 
 export async function printInvoiceNative(payload: PrintPayload): Promise<PrintResult> {

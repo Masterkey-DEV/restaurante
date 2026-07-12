@@ -47,6 +47,15 @@ fn print_kitchen_order(app: tauri::AppHandle, payload: print::KitchenPrintPayloa
 }
 
 #[tauri::command]
+fn check_kitchen_printer_status(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let config = print::read_kitchen_config(&app)?.ok_or("No hay impresora de cocina configurada.")?;
+    match config {
+        print::PrinterConfig::Tcp { ip, port } => print::check_printer_paper_tcp(&ip, port),
+        print::PrinterConfig::Usb { .. } => Ok(None),
+    }
+}
+
+#[tauri::command]
 fn print_test_page(app: tauri::AppHandle, printer_name: Option<String>) -> Result<print::PrintResult, String> {
     print::print_test_page(&app, printer_name)
 }
@@ -99,6 +108,7 @@ pub fn run() {
             get_kitchen_printer,
             set_kitchen_printer,
             test_kitchen_printer,
+            check_kitchen_printer_status,
             print_invoice,
             print_kitchen_order,
             print_test_page,
