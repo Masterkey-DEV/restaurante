@@ -53,19 +53,29 @@ export default function ReportsPage() {
   const buildDailyPayload = useCallback((): DailyReportPayload | null => {
     if (!sales || !cashierReport) return null
     const avgTicket = sales.count > 0 ? sales.total / sales.count : 0
-    return {
+    const safeTop = topProducts.slice(0, 5).map((p: any) => {
+      const prod = Array.isArray(p) && p.length > 1 ? p[1] : p
+      return {
+        name: String(prod?.name || "").slice(0, 20),
+        quantity: Number(prod?.quantity || 0),
+      }
+    })
+    const payload: DailyReportPayload = {
       date,
-      total: sales.total,
-      count: sales.count,
+      total: Number(sales.total || 0),
+      count: Number(sales.count || 0),
       avg_ticket: avgTicket,
-      cashiers: (cashierReport.cashiers || []).map((c) => ({ name: c.name, total: c.total, count: c.count })),
-      top_products: topProducts.slice(0, 5).map((p: any) => ({
-        name: (p.name || p[1]?.name || "").slice(0, 20),
-        quantity: p.quantity || p[1]?.quantity || 0,
+      cashiers: (cashierReport.cashiers || []).map((c) => ({
+        name: String(c.name || ""),
+        total: Number(c.total || 0),
+        count: Number(c.count || 0),
       })),
+      top_products: safeTop,
       business_name: config?.business_name || "RestoPro",
       nit: config?.nit || "",
     }
+    console.log("[Reports] buildDailyPayload:", payload)
+    return payload
   }, [sales, cashierReport, topProducts, date, config])
 
   const handlePrint = useCallback(async () => {
@@ -74,6 +84,11 @@ export default function ReportsPage() {
     if (isTauri()) {
       const payload = buildDailyPayload()
       if (!payload) return
+      if (payload.total === 0 && payload.count === 0) {
+        toast.warning("No hay ventas para imprimir en la fecha seleccionada")
+        return
+      }
+      console.log("[Reports] handlePrint Tauri payload:", payload)
       try {
         const result = await printDailyReportNative(payload)
         if (result.success) toast.success("Ticket impreso correctamente")
@@ -85,12 +100,17 @@ export default function ReportsPage() {
     }
 
     // Fallback navegador: ventana HTML con popup
+    const browserTop = topProducts.map((p: any) => {
+      const prod = Array.isArray(p) && p.length > 1 ? p[1] : p
+      return { name: prod?.name, quantity: prod?.quantity }
+    })
+    console.log("[Reports] handlePrint browser data:", { date, total: sales.total, count: sales.count, cashiers: cashierReport.cashiers, topProducts: browserTop })
     printReport({
       date,
       total: sales.total,
       count: sales.count,
       cashiers: cashierReport.cashiers || [],
-      topProducts: topProducts.map((p: any) => ({ name: p.name || p[1]?.name, quantity: p.quantity || p[1]?.quantity })),
+      topProducts: browserTop,
       config: config || undefined,
     })
   }, [sales, cashierReport, topProducts, date, config, buildDailyPayload])
@@ -102,6 +122,11 @@ export default function ReportsPage() {
     }
     const payload = buildDailyPayload()
     if (!payload) return
+    if (payload.total === 0 && payload.count === 0) {
+      toast.warning("No hay ventas para imprimir en la fecha seleccionada")
+      return
+    }
+    console.log("[Reports] handlePrintTicket payload:", payload)
     try {
       const result = await printDailyReportNative(payload)
       if (result.success) toast.success("Ticket impreso correctamente")

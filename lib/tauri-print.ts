@@ -264,6 +264,10 @@ export interface DailyReportPayload {
 
 export async function printDailyReportNative(payload: DailyReportPayload): Promise<PrintResult> {
   if (!isTauri()) throw new Error("No estás en la app de escritorio")
+  if (!payload || typeof payload.total !== "number" || typeof payload.count !== "number") {
+    throw new Error("Datos del reporte incompletos. Verificá que haya ventas en la fecha seleccionada.")
+  }
+  console.log("[tauri-print] printDailyReportNative payload:", payload)
   return getInvoke()<PrintResult>("print_daily_report", { payload })
 }
 
