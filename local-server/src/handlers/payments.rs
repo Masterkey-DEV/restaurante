@@ -7,6 +7,7 @@ use crate::db::Database;
 use crate::AppState;
 use super::notifications;
 use super::audit::log_audit;
+use super::cash_register::recalc_single;
 use crate::ws::{self, broadcast_event};
 use chrono::Utc;
 
@@ -78,7 +79,7 @@ pub async fn create_payment(
         create_invoice(&db, &req.order_id, &now, &req.customer_name, &req.customer_document_type, &req.customer_document_number, &req.customer_email, &req.customer_phone, &req.customer_address);
     }
 
-    recalc_register(&db);
+    recalc_single(&db, None);
     ws::broadcast_register(&state, "");
     broadcast_event(&state, "data_changed", "");
 
@@ -173,7 +174,7 @@ pub async fn create_mixed_payment(
         create_invoice(&db, &req.order_id, &now, &req.customer_name, &req.customer_document_type, &req.customer_document_number, &req.customer_email, &req.customer_phone, &req.customer_address);
     }
 
-    recalc_register(&db);
+    recalc_single(&db, None);
     ws::broadcast_register(&state, "");
     broadcast_event(&state, "data_changed", "");
 
@@ -248,26 +249,6 @@ fn create_invoice(
             "INSERT INTO invoice_items (id, invoice_id, product_id, description, quantity, unit_price, iva_percentage, iva_amount, subtotal) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
             rusqlite::params![ii_id, invoice_id, pid, pname.as_deref().unwrap_or("Producto"), qty, price, iva_pct, 0.0, amt],
         ).ok();
-    }
-}
-
-fn recalc_register(db: &rusqlite::Connection) {
-    let reg: Option<(String, f64)> = db.query_row(
-        "SELECT id, initial_amount FROM cash_registers WHERE status = 'abierta' LIMIT 1",
-        [], |r| Ok((r.get(0)?, r.get(1)?)),
-    ).ok();
-    if let Some((reg_id, initial)) = reg {
-        // Exclude tiquetera (prepaid meal plan) payments from cash register totals
-        // because they were already collected when the subscription was sold.
-        let sales: f64 = db.query_row(
-            "SELECT COALESCE(SUM(p.amount), 0) FROM payments p WHERE p.created_at >= (SELECT opened_at FROM cash_registers WHERE id = ?1) AND p.type != 'tiquetera'",
-            [&reg_id], |r| r.get(0),
-        ).unwrap_or(0.0);
-        let income: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM cash_register_movements WHERE cash_register_id = ?1 AND type = 'ingreso_manual'", [&reg_id], |r| r.get(0)).unwrap_or(0.0);
-        let expenses: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM cash_register_movements WHERE cash_register_id = ?1 AND type = 'egreso_manual'", [&reg_id], |r| r.get(0)).unwrap_or(0.0);
-        let expected = initial + sales + income - expenses;
-        db.execute("UPDATE cash_registers SET total_sales = ?1, total_manual_income = ?2, total_manual_expenses = ?3, expected_cash = ?4 WHERE id = ?5",
-            rusqlite::params![sales, income, expenses, expected, reg_id]).ok();
     }
 }
 

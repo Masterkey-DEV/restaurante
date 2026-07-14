@@ -33,7 +33,7 @@ pub async fn get_current_register(
     match reg {
         Ok(r) => {
             // Recalculate for freshness
-            recalc_single(&db, &r.id);
+            recalc_single(&db, Some(&r.id));
             let updated = db.query_row(
                 "SELECT id, user_id, initial_amount, total_sales, total_manual_expenses, total_manual_income, expected_cash, counted_cash, difference, status, opened_at, closed_at, observations FROM cash_registers WHERE id = ?1",
                 [&r.id], |row| Ok(CashRegister {
@@ -131,7 +131,7 @@ pub async fn get_register_history(
 
     for r in &mut registers {
         if r.status == "abierta" {
-            recalc_single(&db, &r.id);
+            recalc_single(&db, Some(&r.id));
         }
     }
 
@@ -228,7 +228,7 @@ pub async fn close_register(
 
     // Finalize pending orders from this shift so the next shift starts fresh
     db.execute(
-        "UPDATE orders SET status = 'FINALIZADO' WHERE status NOT IN ('FINALIZADO','CANCELADO','REEMBOLSADO') AND created_at >= ?1",
+        "UPDATE orders SET status = 'FINALIZADO' WHERE status NOT IN ('FINALIZADO','CANCELADO','REEMBOLSADO','GENERADO') AND created_at >= ?1",
         [&opened_at],
     ).ok();
 
@@ -287,7 +287,7 @@ pub async fn create_movement(
         rusqlite::params![movement_id, reg_id, user.user_id, req.movement_type, req.amount, req.description, now],
     ).map_err(|e| err(&e))?;
 
-    recalc_single(&db, &reg_id);
+    recalc_single(&db, Some(&reg_id));
 
     broadcast_register(&state, &reg_id);
     broadcast_event(&state, "data_changed", "");
@@ -309,7 +309,7 @@ pub async fn auto_close(
 
     let mut closed = Vec::new();
     for sid in &stale_ids {
-        recalc_single(&db, sid);
+        recalc_single(&db, Some(sid));
         let (expected, opened_at): (f64, String) = db.query_row(
             "SELECT expected_cash, opened_at FROM cash_registers WHERE id = ?1",
             [sid],
@@ -318,7 +318,7 @@ pub async fn auto_close(
 
         // Finalize pending orders from this stale shift
         db.execute(
-            "UPDATE orders SET status = 'FINALIZADO' WHERE status NOT IN ('FINALIZADO','CANCELADO','REEMBOLSADO') AND created_at >= ?1",
+            "UPDATE orders SET status = 'FINALIZADO' WHERE status NOT IN ('FINALIZADO','CANCELADO','REEMBOLSADO','GENERADO') AND created_at >= ?1",
             [&opened_at],
         ).ok();
 
@@ -341,22 +341,28 @@ pub async fn auto_close(
     Ok(Json(json!({ "closed": closed, "message": format!("{} caja(s) cerrada(s) automáticamente", closed.len()) })))
 }
 
-pub fn recalc_single(db: &rusqlite::Connection, reg_id: &str) {
-    let reg = db.query_row(
-        "SELECT initial_amount, opened_at FROM cash_registers WHERE id = ?1",
-        [reg_id], |r| Ok((r.get::<_, f64>(0)?, r.get::<_, String>(1)?)),
-    );
-    if let Ok((initial, opened_at)) = reg {
+pub fn recalc_single(db: &rusqlite::Connection, reg_id: Option<&str>) {
+    let reg = match reg_id {
+        Some(id) => db.query_row(
+            "SELECT initial_amount, opened_at FROM cash_registers WHERE id = ?1",
+            [id], |r| Ok((r.get::<_, f64>(0)?, r.get::<_, String>(1)?, id.to_string())),
+        ),
+        None => db.query_row(
+            "SELECT initial_amount, opened_at, id FROM cash_registers WHERE status = 'abierta' LIMIT 1",
+            [], |r| Ok((r.get::<_, f64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
+        ),
+    };
+    if let Ok((initial, opened_at, id)) = reg {
         // Exclude tiquetera (prepaid subscriptions) from cash register sales
         let sales: f64 = db.query_row(
             "SELECT COALESCE(SUM(p.amount),0) FROM payments p WHERE p.created_at >= ?1 AND p.type != 'tiquetera'",
             [&opened_at], |r| r.get(0),
         ).unwrap_or(0.0);
-        let income: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM cash_register_movements WHERE cash_register_id = ?1 AND type = 'ingreso_manual'", [reg_id], |r| r.get(0)).unwrap_or(0.0);
-        let expenses: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM cash_register_movements WHERE cash_register_id = ?1 AND type = 'egreso_manual'", [reg_id], |r| r.get(0)).unwrap_or(0.0);
+        let income: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM cash_register_movements WHERE cash_register_id = ?1 AND type = 'ingreso_manual'", [&id], |r| r.get(0)).unwrap_or(0.0);
+        let expenses: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM cash_register_movements WHERE cash_register_id = ?1 AND type = 'egreso_manual'", [&id], |r| r.get(0)).unwrap_or(0.0);
         let expected = initial + sales + income - expenses;
         db.execute("UPDATE cash_registers SET total_sales = ?1, total_manual_income = ?2, total_manual_expenses = ?3, expected_cash = ?4 WHERE id = ?5",
-            rusqlite::params![sales, income, expenses, expected, reg_id]).ok();
+            rusqlite::params![sales, income, expenses, expected, id]).ok();
     }
 }
 

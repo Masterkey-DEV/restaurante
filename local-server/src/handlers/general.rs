@@ -939,7 +939,7 @@ pub async fn create_credit_note(
         rusqlite::params![movement_id, reg_id, user.user_id, "egreso_manual", req.total, description, now],
     ).map_err(|e| err(&e))?;
 
-    recalc_single(&db, &reg_id);
+    recalc_single(&db, Some(&reg_id));
 
     // Audit log for administrators.
     let old_values = json!({ "status": "emitida", "invoice_number": invoice_number });

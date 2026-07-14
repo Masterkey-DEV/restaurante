@@ -7,6 +7,9 @@ use crate::models::*;
 use crate::db::Database;
 use crate::AppState;
 
+const STATUS_FILTER: &str = "status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO')";
+const TIQ_ONLY: &str = "EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type = 'tiquetera') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type != 'tiquetera')";
+
 #[derive(Deserialize)]
 pub struct AnalyticsQuery {
     pub date: Option<String>,
@@ -110,38 +113,43 @@ pub async fn refresh_analytics(
     let date = q.date.unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%d").to_string());
 
     // Compute daily summary
-    // Exclude tiquetera (prepaid meal plans) from sales totals.
+    // Use orders.created_at and orders.total as single source of truth (same as reports).
+    // Exclude tiquetera-only (prepaid meal plans) and non-valid statuses.
     let total_sales: f64 = db.query_row(
-        "SELECT COALESCE(SUM(p.amount),0) FROM payments p WHERE date(p.created_at) = ?1 AND p.type != 'tiquetera'",
+        &format!("SELECT COALESCE(SUM(o.total),0) FROM orders o WHERE date(o.created_at) = ?1 AND {} AND NOT ({})", STATUS_FILTER, TIQ_ONLY),
         [&date], |r| r.get(0),
     ).unwrap_or(0.0);
 
     let total_orders: i64 = db.query_row(
-        "SELECT COUNT(DISTINCT o.id) FROM orders o \
-         INNER JOIN payments p ON p.order_id = o.id WHERE date(p.created_at) = ?1 \
-         AND EXISTS (SELECT 1 FROM payments p2 WHERE p2.order_id = o.id AND p2.type != 'tiquetera')",
+        &format!("SELECT COUNT(DISTINCT o.id) FROM orders o WHERE date(o.created_at) = ?1 AND {} AND NOT ({})", STATUS_FILTER, TIQ_ONLY),
         [&date], |r| r.get(0),
     ).unwrap_or(0);
 
     let avg_ticket = if total_orders > 0 { total_sales / total_orders as f64 } else { 0.0 };
 
+    // Payment-method breakdowns still use payments.amount but constrained to valid orders.
+    let payment_base = format!(
+        "FROM payments p INNER JOIN orders o ON o.id = p.order_id WHERE date(o.created_at) = ?1 AND {} AND NOT ({})",
+        STATUS_FILTER, TIQ_ONLY
+    );
+
     let cash_data: (i64, f64) = db.query_row(
-        "SELECT COUNT(DISTINCT p.id), COALESCE(SUM(p.amount),0) FROM payments p WHERE date(p.created_at) = ?1 AND p.type = 'efectivo'",
+        &format!("SELECT COUNT(DISTINCT p.id), COALESCE(SUM(p.amount),0) {} AND p.type = 'efectivo'", payment_base),
         [&date], |r| Ok((r.get(0)?, r.get(1)?)),
     ).unwrap_or((0, 0.0));
 
     let card_data: (i64, f64) = db.query_row(
-        "SELECT COUNT(DISTINCT p.id), COALESCE(SUM(p.amount),0) FROM payments p WHERE date(p.created_at) = ?1 AND p.type IN ('tarjeta_debito','tarjeta_credito')",
+        &format!("SELECT COUNT(DISTINCT p.id), COALESCE(SUM(p.amount),0) {} AND p.type IN ('tarjeta_debito','tarjeta_credito')", payment_base),
         [&date], |r| Ok((r.get(0)?, r.get(1)?)),
     ).unwrap_or((0, 0.0));
 
     let transfer_data: (i64, f64) = db.query_row(
-        "SELECT COUNT(DISTINCT p.id), COALESCE(SUM(p.amount),0) FROM payments p WHERE date(p.created_at) = ?1 AND p.type = 'transferencia'",
+        &format!("SELECT COUNT(DISTINCT p.id), COALESCE(SUM(p.amount),0) {} AND p.type = 'transferencia'", payment_base),
         [&date], |r| Ok((r.get(0)?, r.get(1)?)),
     ).unwrap_or((0, 0.0));
 
     let other_data: (i64, f64) = db.query_row(
-        "SELECT COUNT(DISTINCT p.id), COALESCE(SUM(p.amount),0) FROM payments p WHERE date(p.created_at) = ?1 AND p.type NOT IN ('efectivo','tarjeta_debito','tarjeta_credito','transferencia','tiquetera')",
+        &format!("SELECT COUNT(DISTINCT p.id), COALESCE(SUM(p.amount),0) {} AND p.type NOT IN ('efectivo','tarjeta_debito','tarjeta_credito','transferencia','tiquetera')", payment_base),
         [&date], |r| Ok((r.get(0)?, r.get(1)?)),
     ).unwrap_or((0, 0.0));
 
@@ -172,18 +180,16 @@ pub async fn refresh_analytics(
         ],
     ).ok();
 
-    // Compute hourly sales
+    // Compute hourly sales using orders as single source of truth
     for hour in 0..24 {
         let h_str = format!("{:02}", hour);
         let hour_sales: f64 = db.query_row(
-            "SELECT COALESCE(SUM(p.amount),0) FROM payments p WHERE date(p.created_at) = ?1 AND strftime('%H', p.created_at) = ?2 AND p.type != 'tiquetera'",
+            &format!("SELECT COALESCE(SUM(o.total),0) FROM orders o WHERE date(o.created_at) = ?1 AND {} AND NOT ({}) AND strftime('%H', o.created_at) = ?2", STATUS_FILTER, TIQ_ONLY),
             [&date, &h_str], |r| r.get(0),
         ).unwrap_or(0.0);
 
         let hour_count: i64 = db.query_row(
-            "SELECT COUNT(DISTINCT o.id) FROM orders o \
-             INNER JOIN payments p ON p.order_id = o.id WHERE date(p.created_at) = ?1 AND strftime('%H', p.created_at) = ?2 \
-             AND EXISTS (SELECT 1 FROM payments p2 WHERE p2.order_id = o.id AND p2.type != 'tiquetera')",
+            &format!("SELECT COUNT(DISTINCT o.id) FROM orders o WHERE date(o.created_at) = ?1 AND {} AND NOT ({}) AND strftime('%H', o.created_at) = ?2", STATUS_FILTER, TIQ_ONLY),
             [&date, &h_str], |r| r.get(0),
         ).unwrap_or(0);
 
