@@ -37,6 +37,8 @@ interface ItemOrden {
   sopa?: string
 }
 
+const isBeverageCategory = (category: string) => /bebida|jugo|gaseosa|licor/i.test(category)
+
 const ProductCard = memo(function ProductCard({ product, onAdd, hidePrice }: { product: ProductoDisplay; onAdd: () => void; hidePrice?: boolean }) {
   return (
     <div className="group relative bg-card rounded-xl overflow-hidden border border-border hover:border-primary/50 hover:shadow-md transition-all duration-200">
@@ -631,7 +633,12 @@ function CajeroContent() {
       await api.createOrder({
         table_id: tableId || undefined,
         notes: additionalNotes || undefined,
-        items: orderItems.map((i) => ({ product_id: i.product.id, quantity: i.quantity, unit_price: i.product.price, notes: i.notes })),
+        items: orderItems.map((i) => ({
+          product_id: i.product.id,
+          quantity: i.quantity,
+          unit_price: i.product.price,
+          notes: [i.notes, i.principio && `Principio: ${i.principio}`, i.sopa && `Sopa: ${i.sopa}`].filter(Boolean).join(' | ') || undefined,
+        })),
         discount: discountAmount,
         delivery_fee: deliveryFeeAmount,
         container_fee: containerFeeAmount,
@@ -673,7 +680,12 @@ function CajeroContent() {
       const order = await api.createOrder({
         table_id: tableId || undefined,
         notes: additionalNotes || undefined,
-        items: orderItems.map((i) => ({ product_id: i.product.id, quantity: i.quantity, unit_price: i.product.price, notes: i.notes })),
+        items: orderItems.map((i) => ({
+          product_id: i.product.id,
+          quantity: i.quantity,
+          unit_price: i.product.price,
+          notes: [i.notes, i.principio && `Principio: ${i.principio}`, i.sopa && `Sopa: ${i.sopa}`].filter(Boolean).join(' | ') || undefined,
+        })),
         discount: discountAmount,
         delivery_fee: deliveryFeeAmount,
         container_fee: containerFeeAmount,
@@ -1004,8 +1016,8 @@ function CajeroContent() {
                       item={item}
                       onUpdate={(delta) => updateQuantity(item.product.id, delta)}
                       onNotesChange={(notes) => setOrderItems((prev) => prev.map((i) => i.product.id === item.product.id ? { ...i, notes } : i))}
-                      onPrincipioChange={(principio) => updateItemPrincipio(item.product.id, principio)}
-                      onSopaChange={(sopa) => updateItemSopa(item.product.id, sopa)}
+                      onPrincipioChange={!isBeverageCategory(item.product.category) ? (principio) => updateItemPrincipio(item.product.id, principio) : undefined}
+                      onSopaChange={!isBeverageCategory(item.product.category) ? (sopa) => updateItemSopa(item.product.id, sopa) : undefined}
                       principioOpts={principioOpts}
                       sopaOpts={sopaOpts}
                       hidePrice={!!selectedTiquetera}
