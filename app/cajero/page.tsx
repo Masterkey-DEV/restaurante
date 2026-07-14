@@ -9,6 +9,7 @@ import { formatCOP, CURRENCY } from "@/lib/format"
 import { generateInvoiceSummary } from "@/lib/calculations"
 import Image from "next/image"
 import { useProducts } from "@/hooks/use-products"
+import { useKeyboardShortcut } from "@/hooks/use-keyboard-shortcut"
 import { useAuth } from "@/components/auth-provider"
 import { useOnlineStatus } from "@/hooks/use-online-status"
 import MixedPaymentModal from "@/components/mixed-payment-modal"
@@ -17,8 +18,8 @@ import { Button } from "@/components/ui/button"
 import { Suspense } from "react"
 import { createRealtime } from "@/lib/realtime"
 import { getNetworkState } from "@/lib/network"
-import { isTauri, printKitchenOrderNative, getKitchenPrinter, checkKitchenPrinterStatus, tauriErrorMessage, type KitchenPrintPayload, type PrinterConfig } from "@/lib/tauri-print"
-import type { TiqueteraUser } from "@/lib/types"
+import { isTauri, printKitchenOrderNative, getKitchenPrinter, setKitchenPrinter, checkKitchenPrinterStatus, tauriErrorMessage, type KitchenPrintPayload, type PrinterConfig } from "@/lib/tauri-print"
+import type { TiqueteraUser, RestaurantConfig } from "@/lib/types"
 
 interface ProductoDisplay {
   id: string
@@ -32,6 +33,8 @@ interface ItemOrden {
   product: ProductoDisplay
   quantity: number
   notes?: string
+  principio?: string
+  sopa?: string
 }
 
 const ProductCard = memo(function ProductCard({ product, onAdd }: { product: ProductoDisplay; onAdd: () => void }) {
@@ -59,7 +62,23 @@ const ProductCard = memo(function ProductCard({ product, onAdd }: { product: Pro
   )
 })
 
-function OrderItemRow({ item, onUpdate, onNotesChange }: { item: ItemOrden; onUpdate: (delta: number) => void; onNotesChange?: (notes: string) => void }) {
+function OrderItemRow({
+  item,
+  onUpdate,
+  onNotesChange,
+  onPrincipioChange,
+  onSopaChange,
+  principioOpts,
+  sopaOpts,
+}: {
+  item: ItemOrden
+  onUpdate: (delta: number) => void
+  onNotesChange?: (notes: string) => void
+  onPrincipioChange?: (value: string) => void
+  onSopaChange?: (value: string) => void
+  principioOpts: string[]
+  sopaOpts: string[]
+}) {
   return (
     <div className="flex flex-col gap-1.5 py-2.5 border-b border-border/50 last:border-0">
       <div className="flex items-center gap-2">
@@ -73,6 +92,24 @@ function OrderItemRow({ item, onUpdate, onNotesChange }: { item: ItemOrden; onUp
         </div>
         <span className="text-sm font-semibold w-20 text-right shrink-0 tabular-nums">{formatCOP(item.product.price * item.quantity)}</span>
       </div>
+      {(onPrincipioChange || onSopaChange) && (
+        <div className="flex gap-2">
+          {onPrincipioChange && (
+            <select value={item.principio || ""} onChange={(e) => onPrincipioChange(e.target.value)}
+              className="h-7 flex-1 min-w-0 px-2 text-xs rounded border border-border bg-muted/30 focus:outline-none focus:ring-1 focus:ring-primary/50">
+              <option value="">Principio...</option>
+              {principioOpts.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
+            </select>
+          )}
+          {onSopaChange && (
+            <select value={item.sopa || ""} onChange={(e) => onSopaChange(e.target.value)}
+              className="h-7 flex-1 min-w-0 px-2 text-xs rounded border border-border bg-muted/30 focus:outline-none focus:ring-1 focus:ring-primary/50">
+              <option value="">Sopa...</option>
+              {sopaOpts.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
+            </select>
+          )}
+        </div>
+      )}
       {onNotesChange && (
         <input value={item.notes || ""} onChange={(e) => onNotesChange(e.target.value)}
           placeholder="Nota del producto (ej: sin sal, bien cocido)"
@@ -169,20 +206,26 @@ function CategorySlider({ categories, selected, onSelect }: { categories: string
         )}
         style={{ touchAction: 'pan-y' }}
       >
-        {categories.map((cat) => (
-          <button
-            key={cat}
-            ref={(el) => { itemRefs.current[cat] = el }}
-            type="button"
-            onClick={() => onSelect(cat)}
-            className={cn(
-              "px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all snap-start shrink-0",
-              selected === cat ? "bg-primary text-primary-foreground shadow-sm" : "bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground"
-            )}
-          >
-            {cat}
-          </button>
-        ))}
+        {categories.map((cat, index) => {
+          const shortcutNumber = index + 1
+          const badge = shortcutNumber >= 1 && shortcutNumber <= 9 ? ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨'][shortcutNumber - 1] : null
+          return (
+            <button
+              key={cat}
+              ref={(el) => { itemRefs.current[cat] = el }}
+              type="button"
+              onClick={() => onSelect(cat)}
+              className={cn(
+                "inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all snap-start shrink-0",
+                selected === cat ? "bg-primary text-primary-foreground shadow-sm" : "bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground"
+              )}
+              title={`${cat} (Ctrl+${shortcutNumber})`}
+            >
+              {badge && <span className="text-[10px] opacity-80 leading-none">{badge}</span>}
+              <span>{cat}</span>
+            </button>
+          )
+        })}
       </div>
       {canRight && (
         <button
@@ -233,13 +276,14 @@ function CajeroContent() {
   const PRODUCTS_PAGE_SIZE = 60
   const [orderItems, setOrderItems] = useState<ItemOrden[]>([])
   const [additionalNotes, setAdditionalNotes] = useState("")
-  const [accompaniments, setAccompaniments] = useState("")
   const [discount, setDiscount] = useState("")
   const [deliveryFee, setDeliveryFee] = useState("")
   const [containerFee, setContainerFee] = useState("")
   const [tiqueteraUsers, setTiqueteraUsers] = useState<TiqueteraUser[]>([])
   const [selectedTiqueteraId, setSelectedTiqueteraId] = useState<string>("")
   const [lastKitchenTicket, setLastKitchenTicket] = useState<null | KitchenPrintPayload>(null)
+  const categoryShortcutsRef = useRef<Record<string, string>>({})
+  const orderItemsCountRef = useRef(0)
 
   useEffect(() => {
     setProductPage(1)
@@ -253,19 +297,13 @@ function CajeroContent() {
   const [invoiceData, setInvoiceData] = useState<InvoiceData>({
     clientName: "", docType: "NIT", docNumber: "222222222", clientEmail: "", clientPhone: "", clientAddress: "",
   })
-  const [config, setConfig] = useState<{ business_name: string; nit: string; address: string; phone: string; include_iva: boolean } | null>(null)
+  const [config, setConfig] = useState<RestaurantConfig | null>(null)
   const orderEndRef = useRef<HTMLDivElement>(null)
   const realtimeRef = useRef<any>(null)
 
   const refreshConfig = useCallback(() => {
     api.getConfig().then((cfg) => {
-      setConfig({
-        business_name: cfg.business_name || "Restaurante",
-        nit: cfg.nit || "",
-        address: cfg.address || "",
-        phone: cfg.phone || "",
-        include_iva: cfg.include_iva ?? true,
-      })
+      setConfig(cfg)
     }).catch((e) => { console.error('[Cajero] getConfig failed:', e) })
   }, [])
 
@@ -349,13 +387,7 @@ function CajeroContent() {
         setTableMap(map)
       }).catch((e) => { console.error('[Cajero] getTables failed:', e) }),
       api.getConfig().then((cfg) => {
-        setConfig({
-          business_name: cfg.business_name || "Restaurante",
-          nit: cfg.nit || "",
-          address: cfg.address || "",
-          phone: cfg.phone || "",
-          include_iva: cfg.include_iva ?? true,
-        })
+        setConfig(cfg)
       }).catch((e) => { console.error('[Cajero] getConfig failed:', e) }),
       api.getTiqueteraUsers(true).then((res) => {
         setTiqueteraUsers(res.data || [])
@@ -380,6 +412,34 @@ function CajeroContent() {
     return map
   }, [apiProducts])
   const categories = useMemo(() => ["Todos", ...apiCategories.map((c) => c.name)], [apiCategories])
+
+  // Actualizar mapeo de atajos Ctrl+1..9 segun las categorias disponibles
+  useEffect(() => {
+    const map: Record<string, string> = {}
+    categories.slice(0, 9).forEach((cat, idx) => {
+      map[String(idx + 1)] = cat
+    })
+    categoryShortcutsRef.current = map
+  }, [categories])
+
+  // Actualizar ref de cantidad de items para atajo Enter
+  useEffect(() => {
+    orderItemsCountRef.current = orderItems.length
+  }, [orderItems.length])
+
+  // Atajos de teclado para cambiar de categoria rapidamente y abrir pago con Enter
+  useKeyboardShortcut(useMemo(() => ({
+    'ctrl+1': () => { const cat = categoryShortcutsRef.current['1']; if (cat) setSelectedCategory(cat) },
+    'ctrl+2': () => { const cat = categoryShortcutsRef.current['2']; if (cat) setSelectedCategory(cat) },
+    'ctrl+3': () => { const cat = categoryShortcutsRef.current['3']; if (cat) setSelectedCategory(cat) },
+    'ctrl+4': () => { const cat = categoryShortcutsRef.current['4']; if (cat) setSelectedCategory(cat) },
+    'ctrl+5': () => { const cat = categoryShortcutsRef.current['5']; if (cat) setSelectedCategory(cat) },
+    'ctrl+6': () => { const cat = categoryShortcutsRef.current['6']; if (cat) setSelectedCategory(cat) },
+    'ctrl+7': () => { const cat = categoryShortcutsRef.current['7']; if (cat) setSelectedCategory(cat) },
+    'ctrl+8': () => { const cat = categoryShortcutsRef.current['8']; if (cat) setSelectedCategory(cat) },
+    'ctrl+9': () => { const cat = categoryShortcutsRef.current['9']; if (cat) setSelectedCategory(cat) },
+    'enter': () => { if (orderItemsCountRef.current > 0) setPaymentModalOpen(true) },
+  }), []))
 
   const filteredProducts = useMemo(() => products.filter((p) => {
     const matchesCat = selectedCategory === "Todos" || p.category === selectedCategory
@@ -406,6 +466,14 @@ function CajeroContent() {
     setOrderItems((prev) =>
       prev.map((i) => i.product.id === productId ? { ...i, quantity: Math.max(0, i.quantity + delta) } : i).filter((i) => i.quantity > 0)
     )
+  }, [])
+
+  const updateItemPrincipio = useCallback((productId: string, principio: string) => {
+    setOrderItems((prev) => prev.map((i) => i.product.id === productId ? { ...i, principio } : i))
+  }, [])
+
+  const updateItemSopa = useCallback((productId: string, sopa: string) => {
+    setOrderItems((prev) => prev.map((i) => i.product.id === productId ? { ...i, sopa } : i))
   }, [])
 
   const handleInvoiceField = (field: keyof InvoiceData, value: string) => setInvoiceData((prev) => ({ ...prev, [field]: value }))
@@ -502,7 +570,6 @@ function CajeroContent() {
       })
       setOrderItems([])
       setAdditionalNotes("")
-      setAccompaniments("")
       setDiscount("")
       setDeliveryFee("")
       setContainerFee("")
@@ -585,17 +652,36 @@ function CajeroContent() {
         created_at: new Date().toISOString(),
         table_number: activeTableNumber || undefined,
         customer_name: invoiceData.clientName || undefined,
-        notes: additionalNotes || undefined,
-        accompaniments: accompaniments || undefined,
-        items: orderItems.map((i) => ({ name: i.product.name, quantity: i.quantity, notes: i.notes })),
+          notes: additionalNotes || undefined,
+          items: orderItems.map((i) => ({
+            name: i.product.name,
+            quantity: i.quantity,
+            notes: [i.notes, i.principio && `Principio: ${i.principio}`, i.sopa && `Sopa: ${i.sopa}`].filter(Boolean).join(' | ') || undefined,
+          })),
       }
       setLastKitchenTicket(kitchenPayload)
       // Imprimir comanda en segundo plano para no congelar la app si la impresora no responde
       if (isTauri()) {
         setTimeout(() => {
-          getKitchenPrinter().then((kitchenConfig) => {
-            if (!kitchenConfig) {
-              toast.warning("No hay impresora de cocina configurada. Configurala en la pantalla de Cocina.")
+          getKitchenPrinter().then(async (kitchenConfig) => {
+            let finalConfig = kitchenConfig
+            // Fallback a config de la DB si no hay config local
+            if (!finalConfig && config?.kitchen_printer_ip) {
+              try {
+                const dbConfig: PrinterConfig = {
+                  type: "tcp",
+                  ip: config.kitchen_printer_ip,
+                  port: config.kitchen_printer_port || 9100,
+                }
+                await setKitchenPrinter(dbConfig)
+                finalConfig = dbConfig
+              } catch (e) {
+                toast.error(tauriErrorMessage(e) || "Error al guardar impresora de cocina")
+                return
+              }
+            }
+            if (!finalConfig) {
+              toast.warning("No hay impresora de cocina configurada. Configurala en la pantalla de Cocina o en Configuración > Impresora de Cocina.")
               return
             }
             printKitchenOrderNative(kitchenPayload)
@@ -619,7 +705,6 @@ function CajeroContent() {
 
       setOrderItems([])
       setAdditionalNotes("")
-      setAccompaniments("")
       setDiscount("")
       setDeliveryFee("")
       setContainerFee("")
@@ -654,8 +739,17 @@ function CajeroContent() {
     tiqueteraUsers.find((u) => u.id === selectedTiqueteraId) || null,
     [tiqueteraUsers, selectedTiqueteraId]
   )
-  const tiqueteraCovered = selectedTiquetera ? Math.min(finalTotal, selectedTiquetera.meal_max_price) : 0
-  const tiqueteraRemaining = Math.max(0, finalTotal - tiqueteraCovered)
+  const tiqueteraCovered = selectedTiquetera ? Math.max(0, total - discountAmount) : 0
+  const tiqueteraRemaining = selectedTiquetera ? feesTotal : 0
+
+  const principioOpts = useMemo(() =>
+    (config?.principio_options || "Carne,Pollo,Pescado,Cerdo").split(",").map((s) => s.trim()).filter(Boolean),
+    [config?.principio_options]
+  )
+  const sopaOpts = useMemo(() =>
+    (config?.sopa_options || "Verduras,Sancocho,Lentejas,Sopa de pollo").split(",").map((s) => s.trim()).filter(Boolean),
+    [config?.sopa_options]
+  )
 
   if (registerOpen === null || productsLoading) {
     return <div className="flex h-full w-full items-center justify-center text-muted-foreground text-sm gap-2"><Loader2 className="h-4 w-4 animate-spin" />Cargando...</div>
@@ -805,8 +899,16 @@ function CajeroContent() {
               ) : (
                 <>
                   {orderItems.map((item) => (
-                    <OrderItemRow key={item.product.id} item={item} onUpdate={(delta) => updateQuantity(item.product.id, delta)}
-                      onNotesChange={(notes) => setOrderItems((prev) => prev.map((i) => i.product.id === item.product.id ? { ...i, notes } : i))} />
+                    <OrderItemRow
+                      key={item.product.id}
+                      item={item}
+                      onUpdate={(delta) => updateQuantity(item.product.id, delta)}
+                      onNotesChange={(notes) => setOrderItems((prev) => prev.map((i) => i.product.id === item.product.id ? { ...i, notes } : i))}
+                      onPrincipioChange={(principio) => updateItemPrincipio(item.product.id, principio)}
+                      onSopaChange={(sopa) => updateItemSopa(item.product.id, sopa)}
+                      principioOpts={principioOpts}
+                      sopaOpts={sopaOpts}
+                    />
                   ))}
                   <div ref={orderEndRef} />
                 </>
@@ -864,18 +966,12 @@ function CajeroContent() {
               {selectedTiquetera && (
                 <div className="space-y-1 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-800">
                   <div className="flex justify-between gap-2">
-                    <span>Cubre hasta:</span>
-                    <span className="font-semibold">{formatCOP(selectedTiquetera.meal_max_price)}</span>
+                    <span>Productos cubiertos (tiquetera):</span>
+                    <span className="font-semibold">{formatCOP(tiqueteraCovered)}</span>
                   </div>
-                  {tiqueteraCovered > 0 && (
-                    <div className="flex justify-between gap-2">
-                      <span>Cubre esta orden:</span>
-                      <span className="font-semibold">{formatCOP(tiqueteraCovered)}</span>
-                    </div>
-                  )}
                   {tiqueteraRemaining > 0 && (
                     <div className="flex justify-between gap-2 text-destructive">
-                      <span>Falta por cobrar:</span>
+                      <span>Adicionales por cobrar:</span>
                       <span className="font-semibold">{formatCOP(tiqueteraRemaining)}</span>
                     </div>
                   )}
@@ -889,11 +985,6 @@ function CajeroContent() {
               <div>
                 <label className="block text-xs font-medium text-muted-foreground mb-1.5">Notas adicionales</label>
                 <textarea value={additionalNotes} onChange={(e) => setAdditionalNotes(e.target.value)} placeholder="Instrucciones especiales..." rows={2}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-border bg-background resize-none focus:outline-none focus:ring-1 focus:ring-primary/50 transition-all" />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-muted-foreground mb-1.5">Acompañantes / principio / sopa</label>
-                <textarea value={accompaniments} onChange={(e) => setAccompaniments(e.target.value)} placeholder="Ej: arroz, ensalada, sopa..." rows={2}
                   className="w-full px-3 py-2 text-sm rounded-lg border border-border bg-background resize-none focus:outline-none focus:ring-1 focus:ring-primary/50 transition-all" />
               </div>
             </div>

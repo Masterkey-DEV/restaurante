@@ -315,7 +315,11 @@ impl Database {
                 include_iva INTEGER NOT NULL DEFAULT 0,
                 suggested_tip REAL NOT NULL DEFAULT 10,
                 invoice_prefix TEXT NOT NULL DEFAULT 'FAC',
-                logo_path TEXT
+                logo_path TEXT,
+                kitchen_printer_ip TEXT,
+                kitchen_printer_port INTEGER DEFAULT 9100,
+                principio_options TEXT NOT NULL DEFAULT 'Carne,Pollo,Pescado,Cerdo',
+                sopa_options TEXT NOT NULL DEFAULT 'Verduras,Sancocho,Lentejas,Sopa de pollo'
             );
 
             CREATE INDEX IF NOT EXISTS idx_products_category ON products(category_id);
@@ -347,6 +351,12 @@ impl Database {
         let _ = conn.execute("UPDATE config SET include_iva = 0", []);
         // Add ready_at to orders for kitchen timer
         let _ = conn.execute("ALTER TABLE orders ADD COLUMN ready_at TEXT", []);
+        // Add kitchen printer network config
+        let _ = conn.execute("ALTER TABLE config ADD COLUMN kitchen_printer_ip TEXT", []);
+        let _ = conn.execute("ALTER TABLE config ADD COLUMN kitchen_printer_port INTEGER DEFAULT 9100", []);
+        // Add principio/sopa meal options
+        let _ = conn.execute("ALTER TABLE config ADD COLUMN principio_options TEXT NOT NULL DEFAULT 'Carne,Pollo,Pescado,Cerdo'", []);
+        let _ = conn.execute("ALTER TABLE config ADD COLUMN sopa_options TEXT NOT NULL DEFAULT 'Verduras,Sancocho,Lentejas,Sopa de pollo'", []);
         // Add discount to invoices for receipt display
         let _ = conn.execute("ALTER TABLE invoices ADD COLUMN discount REAL NOT NULL DEFAULT 0", []);
         // Add delivery and container fees to orders

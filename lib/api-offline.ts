@@ -477,6 +477,22 @@ export const apiOffline = {
     const sp = new URLSearchParams(); if (from) sp.set('from', from); if (to) sp.set('to', to)
     return apiFetch<string>(`/reports/export/csv?${sp}`)
   },
+  getMonthlyExport: async (year: number, month: number): Promise<Blob> => {
+    const url = `${getActiveApiUrl()}/reports/export/monthly?year=${year}&month=${month}`
+    const token = typeof window !== 'undefined' ? localStorage.getItem('accessToken') : null
+    const res = await fetch(url, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    })
+    if (!res.ok) {
+      let errMsg = 'Error al exportar'
+      try {
+        const err = await res.json()
+        errMsg = String(err?.error || err?.message || `HTTP ${res.status}`)
+      } catch {}
+      throw new Error(errMsg)
+    }
+    return res.blob()
+  },
 
   // ── Notifications ───────────────────────────────────
   getNotifications: () => apiFetch<any[]>('/notifications'),

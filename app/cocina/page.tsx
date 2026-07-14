@@ -10,7 +10,7 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { useKitchen, type KitchenOrder } from "@/hooks/use-kitchen"
 import { useNow } from "@/hooks/use-now"
-import type { OrderStatus } from "@/lib/types"
+import type { OrderStatus, RestaurantConfig } from "@/lib/types"
 import { createRealtime } from "@/lib/realtime"
 import { getNetworkState } from "@/lib/network"
 import { apiOffline as api } from "@/lib/api-offline"
@@ -19,8 +19,11 @@ import PrinterSelectModal from "@/components/printer-select-modal"
 import {
   isTauri,
   getKitchenPrinter,
+  setKitchenPrinter,
   printKitchenOrderNative,
   buildKitchenPrintPayload,
+  tauriErrorMessage,
+  type PrinterConfig,
 } from "@/lib/tauri-print"
 
 function ElapsedTimer({ createdAt, readyAt }: { createdAt: string; readyAt?: string }) {
@@ -45,7 +48,7 @@ export default function CocinaPage() {
   const [selectedTab, setSelectedTab] = useState<OrderStatus | "all">("all")
   const [actionLoading, setActionLoading] = useState<string | null>(null)
   const [itemLoading, setItemLoading] = useState<string | null>(null)
-  const [config, setConfig] = useState<{ business_name: string; nit: string; address: string; phone: string } | null>(null)
+  const [config, setConfig] = useState<RestaurantConfig | null>(null)
   const [kitchenModalOpen, setKitchenModalOpen] = useState(false)
   const [pendingPrintOrder, setPendingPrintOrder] = useState<KitchenOrder | null>(null)
   const realtimeRef = useRef<any>(null)
@@ -55,12 +58,7 @@ export default function CocinaPage() {
     api.getConfig()
       .then((cfg) => {
         if (!mounted) return
-        setConfig({
-          business_name: cfg.business_name || "Restaurante",
-          nit: cfg.nit || "",
-          address: cfg.address || "",
-          phone: cfg.phone || "",
-        })
+        setConfig(cfg)
       })
       .catch(() => {})
     return () => { mounted = false }
@@ -151,13 +149,27 @@ export default function CocinaPage() {
     let printingToast: string | number | undefined
     try {
       if (isTauri()) {
-        const kitchenPrinter = await getKitchenPrinter()
+        let kitchenPrinter = await getKitchenPrinter()
+        // Fallback a config de la DB si no hay config local
+        if (!kitchenPrinter && config?.kitchen_printer_ip) {
+          try {
+            const dbConfig: PrinterConfig = {
+              type: "tcp",
+              ip: config.kitchen_printer_ip,
+              port: config.kitchen_printer_port || 9100,
+            }
+            await setKitchenPrinter(dbConfig)
+            kitchenPrinter = dbConfig
+          } catch (e) {
+            toast.error(tauriErrorMessage(e) || "Error al guardar impresora de cocina")
+          }
+        }
         if (!kitchenPrinter) {
           setPendingPrintOrder(order)
           setKitchenModalOpen(true)
           return
         }
-        const payload = buildKitchenPrintPayload(order, config || undefined)
+        const payload = buildKitchenPrintPayload(order, config ? { business_name: config.business_name, nit: config.nit, address: config.address, phone: config.phone } : undefined)
         printingToast = toast.loading("Imprimiendo comanda...")
         const result = await printKitchenOrderNative(payload)
         if (result.success) {

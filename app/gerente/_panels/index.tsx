@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useCallback } from "react"
 import {
-  LayoutDashboard, Utensils, Package, Table2, Users, Settings, ChefHat, BarChart3,
+  LayoutDashboard, Utensils, UtensilsCrossed, Package, Table2, Users, Settings, ChefHat, BarChart3,
   Plus, Pencil, Trash2, Loader2, Search, AlertTriangle, DollarSign, ShoppingCart,
   TrendingUp, TrendingDown, Hash, CheckCircle2, XCircle, Clock, Eye, EyeOff, Ban, ChevronDown, ChevronUp,
   FileText, CreditCard, Calendar, PieChart, Activity, Layers,
@@ -1456,6 +1456,8 @@ function ConfigPanel() {
   const [form, setForm] = useState<RestaurantConfig>({
     business_name: "", nit: "", address: "", phone: "", iva_percentage: 0, include_iva: false, suggested_tip: 10,
     invoice_prefix: "INV",
+    kitchen_printer_ip: "",
+    kitchen_printer_port: 9100,
   })
   const [uploadingLogo, setUploadingLogo] = useState(false)
   const [defaultPrinter, setDefaultPrinter] = useState<string | null>(null)
@@ -1582,6 +1584,38 @@ function ConfigPanel() {
           <div className="flex items-center gap-2">
             <Input type="file" accept="image/png,image/jpeg,image/webp" onChange={handleLogoUpload} disabled={uploadingLogo} className="max-w-sm" />
             {uploadingLogo && <Loader2 className="h-4 w-4 animate-spin" />}
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader><CardTitle className="flex items-center gap-2"><UtensilsCrossed className="h-5 w-5" /> Opciones de Principio y Sopa</CardTitle></CardHeader>
+        <CardContent className="grid gap-4">
+          <p className="text-sm text-muted-foreground">
+            Estas opciones aparecen como listas desplegables en la pantalla del cajero al armar un pedido. Escribilas separadas por comas.
+          </p>
+          <Label className="space-y-1 text-sm"><span>Opciones de Principio</span>
+            <Input value={form.principio_options || ""} placeholder="Carne,Pollo,Pescado,Cerdo" onChange={(e) => setForm((f) => ({ ...f, principio_options: e.target.value }))} />
+          </Label>
+          <Label className="space-y-1 text-sm"><span>Opciones de Sopa</span>
+            <Input value={form.sopa_options || ""} placeholder="Verduras,Sancocho,Lentejas,Sopa de pollo" onChange={(e) => setForm((f) => ({ ...f, sopa_options: e.target.value }))} />
+          </Label>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader><CardTitle className="flex items-center gap-2"><Printer className="h-5 w-5" /> Impresora de Cocina (Red)</CardTitle></CardHeader>
+        <CardContent className="grid gap-4">
+          <p className="text-sm text-muted-foreground">
+            IP y puerto de la impresora térmica de cocina conectada por cable Ethernet al router/repetidor. Esta config se comparte con todos los dispositivos.
+          </p>
+          <div className="grid grid-cols-2 gap-4">
+            <Label className="space-y-1 text-sm"><span>Dirección IP</span>
+              <Input value={form.kitchen_printer_ip || ""} placeholder="192.168.1.181" onChange={(e) => setForm((f) => ({ ...f, kitchen_printer_ip: e.target.value }))} />
+            </Label>
+            <Label className="space-y-1 text-sm"><span>Puerto</span>
+              <Input type="number" value={form.kitchen_printer_port ?? 9100} onChange={(e) => setForm((f) => ({ ...f, kitchen_printer_port: Number(e.target.value) }))} />
+            </Label>
           </div>
         </CardContent>
       </Card>

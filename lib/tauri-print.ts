@@ -120,6 +120,7 @@ export interface KitchenOrderLike {
   tableLabel: string
   createdAt: string
   notes?: string
+  accompaniments?: string
   items: { name?: string; quantity: number; notes?: string }[]
 }
 
@@ -147,6 +148,7 @@ export function buildKitchenPrintPayload(
     created_at: order.createdAt,
     table_number: order.tableLabel,
     notes: order.notes,
+    accompaniments: order.accompaniments,
     items: order.items.map((item) => ({
       name: item.name || "Producto",
       quantity: item.quantity,

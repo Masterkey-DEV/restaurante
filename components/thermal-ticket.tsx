@@ -362,6 +362,7 @@ export function printKitchenOrder(data: {
   tableNumber?: string
   items: { name: string; quantity: number; notes?: string }[]
   notes?: string
+  accompaniments?: string
   businessName?: string
   nit?: string
   address?: string
@@ -502,6 +503,13 @@ ${data.notes ? `
 <div class="notes-section">
   <span class="notes-label">Notas generales:</span>
   <div>${data.notes}</div>
+</div>
+` : ""}
+${data.accompaniments ? `
+<div class="hr"></div>
+<div class="notes-section">
+  <span class="notes-label">Acompañantes:</span>
+  <div>${data.accompaniments}</div>
 </div>
 ` : ""}
 

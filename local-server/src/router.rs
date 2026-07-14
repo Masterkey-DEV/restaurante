@@ -9,7 +9,7 @@ use tower_http::services::{ServeDir, ServeFile};
 use super::auth;
 use super::handlers::{
     products, tables, orders, payments, tiquetera, kitchen, cash_register, general,
-    reservations, notifications, audit, analytics, maintenance, upload, backup,
+    reservations, notifications, audit, analytics, maintenance, upload, backup, export,
 };
 use super::ws;
 use super::AppState;
@@ -120,6 +120,7 @@ pub fn create_router(state: AppState) -> Router {
 
         // Reports
         .route("/api/reports/export/csv", get(general::get_reports_csv))
+        .route("/api/reports/export/monthly", get(export::get_monthly_export))
         .route("/api/reports/sales", get(general::get_reports_sales))
         .route("/api/reports/by-cashier", get(general::get_reports_by_cashier))
         .route("/api/reports/top-products", get(general::get_reports_top_products))

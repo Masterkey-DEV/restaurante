@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useCallback } from "react"
+import { useState, useCallback, useEffect, useRef } from "react"
 import { cn } from "@/lib/utils"
 import { formatCOP } from "@/lib/format"
 import { Loader2, Plus, Trash2, ArrowLeftRight, WifiOff } from "lucide-react"
@@ -42,6 +42,16 @@ function defaultSplit(total: number, method: MetodoPago = "Efectivo"): SplitRow 
 export default function MixedPaymentModal({ open, onClose, total, onConfirm, processing, isOffline }: Props) {
   const [splits, setSplits] = useState<SplitRow[]>([defaultSplit(total)])
   const [error, setError] = useState("")
+  const firstInputRef = useRef<HTMLInputElement>(null)
+
+  // Auto-focus el primer input de monto al abrir el modal para que Enter funcione inmediatamente
+  useEffect(() => {
+    if (open) {
+      // Pequeno delay para asegurar que el modal esta renderizado y el input disponible
+      const t = setTimeout(() => firstInputRef.current?.focus(), 50)
+      return () => clearTimeout(t)
+    }
+  }, [open])
 
   const splitTotal = splits.reduce((s, sp) => s + Math.max(0, Number(sp.amount) || 0), 0)
   const cambio = splitTotal > total ? splitTotal - total : 0
@@ -89,7 +99,16 @@ export default function MixedPaymentModal({ open, onClose, total, onConfirm, pro
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={onClose}>
-      <div className="bg-card border border-border rounded-2xl shadow-2xl w-full max-w-md mx-4 overflow-hidden" onClick={(e) => e.stopPropagation()}>
+      <div className="bg-card border border-border rounded-2xl shadow-2xl w-full max-w-md mx-4 overflow-hidden" onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !processing) {
+            // Evitar confirmar si el foco esta en un boton (Cancelar, Agregar, Eliminar)
+            const target = e.target as HTMLElement
+            if (target.tagName === "BUTTON" || target.closest("button")) return
+            e.preventDefault()
+            handleConfirm()
+          }
+        }}>
         <div className="p-5 border-b border-border">
           <h2 className="text-base font-bold">Pago mixto</h2>
           <p className="text-xs text-muted-foreground mt-0.5">
@@ -140,6 +159,7 @@ export default function MixedPaymentModal({ open, onClose, total, onConfirm, pro
                     ))}
                   </select>
                   <input type="number" value={sp.amount}
+                    ref={idx === 0 ? firstInputRef : undefined}
                     onChange={(e) => {
                       const val = e.target.value
                       if (val.startsWith("-")) return

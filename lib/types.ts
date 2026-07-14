@@ -127,6 +127,10 @@ export interface RestaurantConfig {
   suggested_tip: number
   invoice_prefix: string
   logo_path?: string
+  kitchen_printer_ip?: string | null
+  kitchen_printer_port?: number | null
+  principio_options?: string | null
+  sopa_options?: string | null
 }
 
 export interface RecipeIngredient {

@@ -249,6 +249,10 @@ pub struct RestaurantConfig {
     pub suggested_tip: f64,
     pub invoice_prefix: String,
     pub logo_path: Option<String>,
+    pub kitchen_printer_ip: Option<String>,
+    pub kitchen_printer_port: Option<i32>,
+    pub principio_options: Option<String>,
+    pub sopa_options: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -607,6 +611,10 @@ pub struct ConfigUpdateRequest {
     pub suggested_tip: Option<f64>,
     pub invoice_prefix: Option<String>,
     pub logo_path: Option<String>,
+    pub kitchen_printer_ip: Option<String>,
+    pub kitchen_printer_port: Option<i32>,
+    pub principio_options: Option<String>,
+    pub sopa_options: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

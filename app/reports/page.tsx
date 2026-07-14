@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useState, useCallback } from "react"
-import { DollarSign, ShoppingCart, Users, Loader2, AlertCircle, RefreshCw, Printer, Calendar, Ticket } from "lucide-react"
+import { DollarSign, ShoppingCart, Users, Loader2, AlertCircle, RefreshCw, Printer, Calendar, Ticket, Download } from "lucide-react"
 import { toast } from "sonner"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -22,6 +22,11 @@ export default function ReportsPage() {
   const router = useRouter()
   const { user, loading: authLoading } = useAuth()
   const [date, setDate] = useState<string>(todayLocal())
+  const [exportMonth, setExportMonth] = useState<string>(() => {
+    const now = new Date()
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+  })
+  const [exporting, setExporting] = useState(false)
   const [config, setConfig] = useState<Partial<RestaurantConfig> | null>(null)
 
   const { from, to } = useMemo(() => localDayRange(date), [date])
@@ -106,6 +111,29 @@ export default function ReportsPage() {
     }
   }, [buildDailyPayload])
 
+  const handleExportExcel = useCallback(async () => {
+    if (!exportMonth) return
+    const [year, month] = exportMonth.split('-').map(Number)
+    if (!year || !month) return
+    setExporting(true)
+    try {
+      const blob = await api.getMonthlyExport(year, month)
+      const url = window.URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `reporte_${year}_${String(month).padStart(2, '0')}.xlsx`
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      window.URL.revokeObjectURL(url)
+      toast.success('Reporte mensual descargado')
+    } catch (e: any) {
+      toast.error(e.message || 'Error al exportar reporte')
+    } finally {
+      setExporting(false)
+    }
+  }, [exportMonth])
+
   const todayTotal = sales ? formatCurrency(sales.total) : "$0"
   const todayCount = sales?.count || 0
 
@@ -132,6 +160,18 @@ export default function ReportsPage() {
           <Button variant="secondary" size="sm" onClick={handlePrintTicket} disabled={!sales || !cashierReport || loading}>
             <Printer className="h-4 w-4 mr-1" /> Ticket
           </Button>
+          <div className="flex items-center gap-2 border-l pl-2 ml-1">
+            <input
+              type="month"
+              value={exportMonth}
+              onChange={(e) => setExportMonth(e.target.value)}
+              className="h-9 px-2 rounded-lg border border-border bg-background text-sm focus:outline-none focus:ring-1 focus:ring-primary/50"
+            />
+            <Button variant="outline" size="sm" onClick={handleExportExcel} disabled={exporting}>
+              {exporting ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Download className="h-4 w-4 mr-1" />}
+              Excel
+            </Button>
+          </div>
         </div>
       </div>
 
