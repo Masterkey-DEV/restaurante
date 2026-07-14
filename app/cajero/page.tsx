@@ -37,7 +37,7 @@ interface ItemOrden {
   sopa?: string
 }
 
-const ProductCard = memo(function ProductCard({ product, onAdd }: { product: ProductoDisplay; onAdd: () => void }) {
+const ProductCard = memo(function ProductCard({ product, onAdd, hidePrice }: { product: ProductoDisplay; onAdd: () => void; hidePrice?: boolean }) {
   return (
     <div className="group relative bg-card rounded-xl overflow-hidden border border-border hover:border-primary/50 hover:shadow-md transition-all duration-200">
       <div className="aspect-[4/3] bg-muted relative">
@@ -51,7 +51,11 @@ const ProductCard = memo(function ProductCard({ product, onAdd }: { product: Pro
       <div className="p-3">
         <h3 className="font-semibold text-sm leading-tight mb-2 line-clamp-1">{product.name}</h3>
         <div className="flex items-center justify-between gap-1">
-          <span className="text-primary font-bold text-sm">{formatCOP(product.price)}</span>
+          {hidePrice ? (
+            <span className="text-amber-600 font-semibold text-xs">Tiquetera</span>
+          ) : (
+            <span className="text-primary font-bold text-sm">{formatCOP(product.price)}</span>
+          )}
           <button onClick={onAdd} aria-label={`Agregar ${product.name}`}
             className="h-7 w-7 rounded-full bg-primary text-primary-foreground flex items-center justify-center hover:bg-primary/80 active:scale-95 transition-all">
             <Plus className="h-3.5 w-3.5" />
@@ -70,6 +74,7 @@ function OrderItemRow({
   onSopaChange,
   principioOpts,
   sopaOpts,
+  hidePrice,
 }: {
   item: ItemOrden
   onUpdate: (delta: number) => void
@@ -78,6 +83,7 @@ function OrderItemRow({
   onSopaChange?: (value: string) => void
   principioOpts: string[]
   sopaOpts: string[]
+  hidePrice?: boolean
 }) {
   return (
     <div className="flex flex-col gap-1.5 py-2.5 border-b border-border/50 last:border-0">
@@ -90,7 +96,11 @@ function OrderItemRow({
           <span className="px-2.5 text-sm font-semibold min-w-[1.5rem] text-center">{item.quantity}</span>
           <button onClick={() => onUpdate(1)} aria-label="Aumentar cantidad" className="p-1.5 hover:bg-primary/10 hover:text-primary transition-colors"><Plus className="h-3 w-3" /></button>
         </div>
-        <span className="text-sm font-semibold w-20 text-right shrink-0 tabular-nums">{formatCOP(item.product.price * item.quantity)}</span>
+        {hidePrice ? (
+          <span className="text-xs font-semibold w-20 text-right shrink-0 text-amber-600">Tiquetera</span>
+        ) : (
+          <span className="text-sm font-semibold w-20 text-right shrink-0 tabular-nums">{formatCOP(item.product.price * item.quantity)}</span>
+        )}
       </div>
       {(onPrincipioChange || onSopaChange) && (
         <div className="flex gap-2">
@@ -208,7 +218,9 @@ function CategorySlider({ categories, selected, onSelect }: { categories: string
       >
         {categories.map((cat, index) => {
           const shortcutNumber = index + 1
-          const badge = shortcutNumber >= 1 && shortcutNumber <= 9 ? ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨'][shortcutNumber - 1] : null
+          const BADGES = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩', '⑪', '⑫', '⑬', '⑭', '⑮']
+          const badge = shortcutNumber >= 1 && shortcutNumber <= 15 ? BADGES[shortcutNumber - 1] : null
+          const shortcutLabel = shortcutNumber <= 9 ? `Ctrl+${shortcutNumber}` : `Ctrl+Shift+${shortcutNumber - 9}`
           return (
             <button
               key={cat}
@@ -219,7 +231,7 @@ function CategorySlider({ categories, selected, onSelect }: { categories: string
                 "inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all snap-start shrink-0",
                 selected === cat ? "bg-primary text-primary-foreground shadow-sm" : "bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground"
               )}
-              title={`${cat} (Ctrl+${shortcutNumber})`}
+              title={`${cat} (${shortcutLabel})`}
             >
               {badge && <span className="text-[10px] opacity-80 leading-none">{badge}</span>}
               <span>{cat}</span>
@@ -272,6 +284,9 @@ function CajeroContent() {
 
   const [selectedCategory, setSelectedCategory] = useState("Todos")
   const [searchQuery, setSearchQuery] = useState("")
+  const [searchDropdownOpen, setSearchDropdownOpen] = useState(false)
+  const [searchHighlighted, setSearchHighlighted] = useState(0)
+  const searchContainerRef = useRef<HTMLDivElement>(null)
   const [productPage, setProductPage] = useState(1)
   const PRODUCTS_PAGE_SIZE = 60
   const [orderItems, setOrderItems] = useState<ItemOrden[]>([])
@@ -413,10 +428,10 @@ function CajeroContent() {
   }, [apiProducts])
   const categories = useMemo(() => ["Todos", ...apiCategories.map((c) => c.name)], [apiCategories])
 
-  // Actualizar mapeo de atajos Ctrl+1..9 segun las categorias disponibles
+  // Actualizar mapeo de atajos Ctrl+1..9 y Ctrl+Shift+1..6 segun las categorias disponibles (max 15)
   useEffect(() => {
     const map: Record<string, string> = {}
-    categories.slice(0, 9).forEach((cat, idx) => {
+    categories.slice(0, 15).forEach((cat, idx) => {
       map[String(idx + 1)] = cat
     })
     categoryShortcutsRef.current = map
@@ -427,7 +442,8 @@ function CajeroContent() {
     orderItemsCountRef.current = orderItems.length
   }, [orderItems.length])
 
-  // Atajos de teclado para cambiar de categoria rapidamente y abrir pago con Enter
+  // Atajos de teclado para cambiar de categoria rapidamente (Ctrl+1..9 y Ctrl+Shift+1..6 = 15 categorias)
+  // y abrir pago con Enter
   useKeyboardShortcut(useMemo(() => ({
     'ctrl+1': () => { const cat = categoryShortcutsRef.current['1']; if (cat) setSelectedCategory(cat) },
     'ctrl+2': () => { const cat = categoryShortcutsRef.current['2']; if (cat) setSelectedCategory(cat) },
@@ -438,6 +454,12 @@ function CajeroContent() {
     'ctrl+7': () => { const cat = categoryShortcutsRef.current['7']; if (cat) setSelectedCategory(cat) },
     'ctrl+8': () => { const cat = categoryShortcutsRef.current['8']; if (cat) setSelectedCategory(cat) },
     'ctrl+9': () => { const cat = categoryShortcutsRef.current['9']; if (cat) setSelectedCategory(cat) },
+    'ctrl+shift+1': () => { const cat = categoryShortcutsRef.current['10']; if (cat) setSelectedCategory(cat) },
+    'ctrl+shift+2': () => { const cat = categoryShortcutsRef.current['11']; if (cat) setSelectedCategory(cat) },
+    'ctrl+shift+3': () => { const cat = categoryShortcutsRef.current['12']; if (cat) setSelectedCategory(cat) },
+    'ctrl+shift+4': () => { const cat = categoryShortcutsRef.current['13']; if (cat) setSelectedCategory(cat) },
+    'ctrl+shift+5': () => { const cat = categoryShortcutsRef.current['14']; if (cat) setSelectedCategory(cat) },
+    'ctrl+shift+6': () => { const cat = categoryShortcutsRef.current['15']; if (cat) setSelectedCategory(cat) },
     'enter': () => { if (orderItemsCountRef.current > 0) setPaymentModalOpen(true) },
   }), []))
 
@@ -461,6 +483,52 @@ function CajeroContent() {
     })
     setTimeout(() => orderEndRef.current?.scrollIntoView({ behavior: "smooth" }), 50)
   }, [])
+
+  // Resultados del buscador autocomplete (sin filtro por categoría)
+  const searchResults = useMemo(() => {
+    if (!searchQuery.trim()) return []
+    const q = searchQuery.toLowerCase()
+    return products.filter((p) => p.name.toLowerCase().includes(q)).slice(0, 10)
+  }, [products, searchQuery])
+
+  // Cerrar dropdown al hacer clic fuera
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (searchContainerRef.current && !searchContainerRef.current.contains(e.target as Node)) {
+        setSearchDropdownOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside)
+    return () => document.removeEventListener('mousedown', handleClickOutside)
+  }, [])
+
+  const handleSearchSelect = useCallback((product: ProductoDisplay) => {
+    addToOrder(product)
+    setSearchQuery('')
+    setSearchDropdownOpen(false)
+    setSearchHighlighted(0)
+  }, [addToOrder])
+
+  const handleSearchKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Escape') {
+      setSearchDropdownOpen(false)
+      return
+    }
+    if (e.key === 'ArrowDown' && searchResults.length > 0) {
+      e.preventDefault()
+      setSearchHighlighted((i) => Math.min(i + 1, searchResults.length - 1))
+      return
+    }
+    if (e.key === 'ArrowUp' && searchResults.length > 0) {
+      e.preventDefault()
+      setSearchHighlighted((i) => Math.max(i - 1, 0))
+      return
+    }
+    if (e.key === 'Enter' && searchResults.length > 0) {
+      e.preventDefault()
+      handleSearchSelect(searchResults[searchHighlighted])
+    }
+  }, [searchResults, searchHighlighted, handleSearchSelect])
 
   const updateQuantity = useCallback((productId: string, delta: number) => {
     setOrderItems((prev) =>
@@ -806,10 +874,42 @@ function CajeroContent() {
         <div className="flex-1 flex flex-col overflow-hidden">
           <div className="p-4 border-b border-border space-y-3 shrink-0">
             <div className="flex items-center gap-3">
-              <div className="relative flex-1">
+              <div className="relative flex-1" ref={searchContainerRef}>
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                <input placeholder="Buscar plato, bebida..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)}
+                <input placeholder="Buscar plato, bebida..." value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value)
+                    setSearchDropdownOpen(e.target.value.trim().length > 0)
+                    setSearchHighlighted(0)
+                  }}
+                  onFocus={() => { if (searchQuery.trim()) setSearchDropdownOpen(true) }}
+                  onKeyDown={handleSearchKeyDown}
                   className="w-full h-9 pl-9 pr-3 text-sm rounded-lg border border-border bg-muted/30 focus:outline-none focus:ring-1 focus:ring-primary/50 focus:bg-background transition-all" />
+                {searchDropdownOpen && searchResults.length > 0 && (
+                  <div className="absolute top-full left-0 right-0 mt-1 bg-card border border-border rounded-lg shadow-lg z-50 max-h-72 overflow-auto">
+                    {searchResults.map((p, idx) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => handleSearchSelect(p)}
+                        className={cn(
+                          "w-full flex items-center justify-between gap-2 px-3 py-2 text-sm hover:bg-muted text-left",
+                          idx === searchHighlighted && "bg-muted"
+                        )}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="truncate">{p.name}</span>
+                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground shrink-0">{p.category}</span>
+                        </div>
+                        {selectedTiquetera ? (
+                          <span className="text-xs font-medium text-amber-600 shrink-0">Tiquetera</span>
+                        ) : (
+                          <span className="text-xs font-medium text-primary shrink-0">{formatCOP(p.price)}</span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
               <Button variant="outline" size="sm" onClick={() => setShowMovementForm("ingreso")} className="shrink-0 text-green-600 border-green-500/30 hover:bg-green-500/10">
                 <ArrowDownToLine className="h-3.5 w-3.5 mr-1" /> Ingreso
@@ -863,7 +963,7 @@ function CajeroContent() {
               <div className="space-y-3">
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-3">
                   {paginatedProducts.map((product) => (
-                    <ProductCard key={product.id} product={product} onAdd={() => addToOrder(product)} />
+                    <ProductCard key={product.id} product={product} onAdd={() => addToOrder(product)} hidePrice={!!selectedTiquetera} />
                   ))}
                 </div>
                 {hasMoreProducts && (
@@ -908,6 +1008,7 @@ function CajeroContent() {
                       onSopaChange={(sopa) => updateItemSopa(item.product.id, sopa)}
                       principioOpts={principioOpts}
                       sopaOpts={sopaOpts}
+                      hidePrice={!!selectedTiquetera}
                     />
                   ))}
                   <div ref={orderEndRef} />
@@ -916,19 +1017,23 @@ function CajeroContent() {
             </div>
             <div className="shrink-0 min-w-0 border-t border-border p-5 space-y-5">
             <div className="space-y-2 min-w-0">
-              <div className="flex justify-between gap-2 text-sm text-muted-foreground min-w-0"><span className="truncate">Subtotal</span><span className="tabular-nums shrink-0">{formatCOP(subtotal)}</span></div>
-              <div className="flex justify-between gap-2 text-sm text-muted-foreground min-w-0"><span className="truncate">IVA</span><span className="tabular-nums shrink-0">{formatCOP(iva)}</span></div>
-              {!includeIva && (
-                <div className="text-xs text-amber-600 bg-amber-50 border border-amber-200 rounded px-2 py-1">IVA deshabilitado globalmente</div>
-              )}
-              <div className="space-y-1">
-                <label className="block text-xs font-medium text-muted-foreground">Descuento ({CURRENCY})</label>
-                <input type="number" min={0} value={discount} onChange={(e) => setDiscount(e.target.value)}
-                  placeholder="0"
-                  className="w-full h-8 px-2 text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/50" />
-              </div>
-              {discountAmount > 0 && (
-                <div className="flex justify-between gap-2 text-sm text-green-600 min-w-0"><span className="truncate">Descuento aplicado</span><span className="tabular-nums shrink-0">-{formatCOP(discountAmount)}</span></div>
+              {!selectedTiquetera && (
+                <>
+                  <div className="flex justify-between gap-2 text-sm text-muted-foreground min-w-0"><span className="truncate">Subtotal</span><span className="tabular-nums shrink-0">{formatCOP(subtotal)}</span></div>
+                  <div className="flex justify-between gap-2 text-sm text-muted-foreground min-w-0"><span className="truncate">IVA</span><span className="tabular-nums shrink-0">{formatCOP(iva)}</span></div>
+                  {!includeIva && (
+                    <div className="text-xs text-amber-600 bg-amber-50 border border-amber-200 rounded px-2 py-1">IVA deshabilitado globalmente</div>
+                  )}
+                  <div className="space-y-1">
+                    <label className="block text-xs font-medium text-muted-foreground">Descuento ({CURRENCY})</label>
+                    <input type="number" min={0} value={discount} onChange={(e) => setDiscount(e.target.value)}
+                      placeholder="0"
+                      className="w-full h-8 px-2 text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/50" />
+                  </div>
+                  {discountAmount > 0 && (
+                    <div className="flex justify-between gap-2 text-sm text-green-600 min-w-0"><span className="truncate">Descuento aplicado</span><span className="tabular-nums shrink-0">-{formatCOP(discountAmount)}</span></div>
+                  )}
+                </>
               )}
               <div className="grid grid-cols-2 gap-2">
                 <div className="space-y-1">
@@ -978,7 +1083,9 @@ function CajeroContent() {
                 </div>
               )}
 
-              <div className="flex justify-between gap-2 font-bold text-lg pt-2 border-t-2 border-border min-w-0"><span className="truncate">Total</span><span className="tabular-nums text-primary shrink-0">{formatCOP(finalTotal)}</span></div>
+              {!selectedTiquetera && (
+                <div className="flex justify-between gap-2 font-bold text-lg pt-2 border-t-2 border-border min-w-0"><span className="truncate">Total</span><span className="tabular-nums text-primary shrink-0">{formatCOP(finalTotal)}</span></div>
+              )}
             </div>
 
             <div className="space-y-3">

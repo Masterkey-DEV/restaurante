@@ -40,7 +40,7 @@ pub async fn create_payment(
     let tiquetera_user_id = req.reference.clone();
     let mut tiquetera_user_name: Option<String> = None;
     if is_tiquetera {
-        tiquetera_user_name = Some(validate_tiquetera_user(&db, tiquetera_user_id.as_deref(), req.amount)?);
+        tiquetera_user_name = Some(validate_tiquetera_user(&db, tiquetera_user_id.as_deref())?);
     }
 
     let order_total: f64 = db.query_row("SELECT total FROM orders WHERE id = ?1", [&req.order_id], |r| r.get(0)).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Pedido no encontrado".into() })))?;
@@ -106,7 +106,7 @@ pub async fn create_mixed_payment(
             return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: "Los montos de pago no pueden ser negativos".into() })));
         }
         if is_tiquetera {
-            let name = validate_tiquetera_user(&db, split.tiquetera_user_id.as_deref(), split.amount)?;
+            let name = validate_tiquetera_user(&db, split.tiquetera_user_id.as_deref())?;
             if let Some(ref tid) = split.tiquetera_user_id {
                 tiquetera_names.insert(tid.clone(), name);
             }
@@ -274,16 +274,15 @@ fn recalc_register(db: &rusqlite::Connection) {
 fn validate_tiquetera_user(
     db: &rusqlite::Connection,
     tiquetera_user_id: Option<&str>,
-    amount: f64,
 ) -> Result<String, (axum::http::StatusCode, Json<ErrorResponse>)> {
     let tid = tiquetera_user_id.ok_or((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: "Debe seleccionar un usuario de tiquetera".into() })))?;
 
-    let user: (String, i32, i32, f64, i32) = db.query_row(
-        "SELECT name, meals_total, meals_used, meal_max_price, active FROM tiquetera_users WHERE id = ?1",
-        [tid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+    let user: (String, i32, i32, i32) = db.query_row(
+        "SELECT name, meals_total, meals_used, active FROM tiquetera_users WHERE id = ?1",
+        [tid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
     ).map_err(|_| (axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: "Usuario de tiquetera no encontrado".into() })))?;
 
-    if user.4 == 0 {
+    if user.3 == 0 {
         return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: format!("El usuario de tiquetera '{}' está inactivo", user.0) })));
     }
     if user.1 <= 0 {
@@ -291,12 +290,6 @@ fn validate_tiquetera_user(
     }
     if user.2 >= user.1 {
         return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: format!("El usuario de tiquetera '{}' ya consumió todos sus almuerzos ({} / {})", user.0, user.2, user.1) })));
-    }
-    if user.3 <= 0.0 {
-        return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: format!("El usuario de tiquetera '{}' no tiene un valor máximo por almuerzo configurado", user.0) })));
-    }
-    if amount > user.3 {
-        return Err((axum::http::StatusCode::BAD_REQUEST, Json(ErrorResponse { error: format!("El monto de tiquetera (${:.0}) supera el máximo por almuerzo (${:.0})", amount, user.3) })));
     }
     Ok(user.0)
 }

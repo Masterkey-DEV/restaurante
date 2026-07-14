@@ -20,7 +20,13 @@ export function useKeyboardShortcut(shortcuts: ShortcutMap) {
       if (e.ctrlKey || e.metaKey) parts.push('ctrl')
       if (e.altKey) parts.push('alt')
       if (e.shiftKey) parts.push('shift')
-      parts.push(e.key.toLowerCase())
+
+      // Normalizar Shift+Dígito a su número para atajos tipo Ctrl+Shift+1
+      let key = e.key.toLowerCase()
+      if (e.shiftKey && e.code.startsWith('Digit')) {
+        key = e.code.replace('Digit', '')
+      }
+      parts.push(key)
 
       const combo = parts.join('+')
       const action = shortcuts[combo]

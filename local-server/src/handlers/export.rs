@@ -279,7 +279,7 @@ fn write_pagos_sheet(
     }
 
     let mut stmt = db.prepare(&format!(
-        "SELECT p.created_at, p.order_id, p.payment_type, p.amount, COALESCE(p.reference, ''), COALESCE(u.name, p.user_id) \
+        "SELECT p.created_at, p.order_id, p.type, p.amount, COALESCE(p.reference, ''), COALESCE(u.name, p.user_id) \
          FROM payments p \
          JOIN orders o ON o.id = p.order_id \
          LEFT JOIN users u ON u.id = p.user_id \
@@ -382,7 +382,7 @@ fn write_resumen_sheet(
     ).unwrap_or(0.0);
 
     let (cash, card, transfer, other): (f64, f64, f64, f64) = db.query_row(
-        "SELECT COALESCE(SUM(CASE WHEN p.payment_type = 'efectivo' THEN p.amount ELSE 0 END),0), COALESCE(SUM(CASE WHEN p.payment_type IN ('tarjeta_debito','tarjeta_credito') THEN p.amount ELSE 0 END),0), COALESCE(SUM(CASE WHEN p.payment_type = 'transferencia' THEN p.amount ELSE 0 END),0), COALESCE(SUM(CASE WHEN p.payment_type NOT IN ('efectivo','tarjeta_debito','tarjeta_credito','transferencia','tiquetera') THEN p.amount ELSE 0 END),0) FROM payments p JOIN orders o ON o.id = p.order_id WHERE p.created_at >= ?1 AND p.created_at <= ?2",
+        "SELECT COALESCE(SUM(CASE WHEN p.type = 'efectivo' THEN p.amount ELSE 0 END),0), COALESCE(SUM(CASE WHEN p.type IN ('tarjeta_debito','tarjeta_credito') THEN p.amount ELSE 0 END),0), COALESCE(SUM(CASE WHEN p.type = 'transferencia' THEN p.amount ELSE 0 END),0), COALESCE(SUM(CASE WHEN p.type NOT IN ('efectivo','tarjeta_debito','tarjeta_credito','transferencia','tiquetera') THEN p.amount ELSE 0 END),0) FROM payments p JOIN orders o ON o.id = p.order_id WHERE p.created_at >= ?1 AND p.created_at <= ?2",
         rusqlite::params![from, to],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
     ).unwrap_or((0.0, 0.0, 0.0, 0.0));
