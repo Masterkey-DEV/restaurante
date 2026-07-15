@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::AppState;
 use crate::paths::{backups_dir, ensure_dir};
+use crate::AppState;
 
 /// Creates a hot backup of the SQLite database using `VACUUM INTO`.
 /// The backup is stored in `<data_dir>/backups/restopro_YYYY-MM-DD_HH-MM-SS.db`.

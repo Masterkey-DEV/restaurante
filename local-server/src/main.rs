@@ -1,5 +1,5 @@
+use restopro_local_server::{db::Database, handlers::backup, paths, router, AppState};
 use std::sync::Arc;
-use restopro_local_server::{handlers::backup, AppState, db::Database, paths, router};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -8,7 +8,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     std::env::set_var("RESTOPRO_DATA_DIR", &data_dir);
 
     if std::env::var("UPLOAD_DIR").is_err() {
-        std::env::set_var("UPLOAD_DIR", paths::uploads_dir().to_string_lossy().as_ref());
+        std::env::set_var(
+            "UPLOAD_DIR",
+            paths::uploads_dir().to_string_lossy().as_ref(),
+        );
     }
 
     let db_path = std::env::args()

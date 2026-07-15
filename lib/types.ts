@@ -183,6 +183,7 @@ export interface DashboardData {
   orderCount: number
   tiqueteraOrders: number
   tiqueteraTotal: number
+  costOfSales: number
   totalExpenses: number
   totalManualIncome: number
   freeTables: number
@@ -320,6 +321,8 @@ export interface Invoice {
   iva: number
   iva_total: number
   discount: number
+  delivery_fee: number
+  container_fee: number
   total: number
   status: string
   created_at: string

@@ -1,11 +1,14 @@
-use axum::{extract::{State, Query}, Json};
+use axum::{
+    extract::{Query, State},
+    Json,
+};
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::auth::{AuthUser, require_role};
+use crate::auth::{require_role, AuthUser};
+use crate::db::Database;
 use crate::models::*;
 use crate::AppState;
-use crate::db::Database;
 
 #[derive(Deserialize)]
 pub struct AuditQuery {
@@ -50,10 +53,18 @@ pub async fn get_audit_logs(
     let mut where_clauses: Vec<&str> = Vec::new();
     let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
 
-    if q.entity.is_some() { where_clauses.push("entity = ?"); }
-    if q.user_id.is_some() { where_clauses.push("user_id = ?"); }
-    if q.from.is_some() { where_clauses.push("created_at >= ?"); }
-    if q.to.is_some() { where_clauses.push("created_at <= ?"); }
+    if q.entity.is_some() {
+        where_clauses.push("entity = ?");
+    }
+    if q.user_id.is_some() {
+        where_clauses.push("user_id = ?");
+    }
+    if q.from.is_some() {
+        where_clauses.push("created_at >= ?");
+    }
+    if q.to.is_some() {
+        where_clauses.push("created_at <= ?");
+    }
 
     let mut sql = String::from("SELECT id, user_id, action, entity, entity_id, old_values, new_values, created_at FROM audit_logs");
     if !where_clauses.is_empty() {
@@ -61,28 +72,66 @@ pub async fn get_audit_logs(
         sql.push_str(&where_clauses.join(" AND "));
     }
 
-    if let Some(ref e) = q.entity { params.push(Box::new(e.clone())); }
-    if let Some(ref u) = q.user_id { params.push(Box::new(u.clone())); }
-    if let Some(ref f) = q.from { params.push(Box::new(f.clone())); }
-    if let Some(ref t) = q.to { params.push(Box::new(t.clone())); }
+    if let Some(ref e) = q.entity {
+        params.push(Box::new(e.clone()));
+    }
+    if let Some(ref u) = q.user_id {
+        params.push(Box::new(u.clone()));
+    }
+    if let Some(ref f) = q.from {
+        params.push(Box::new(f.clone()));
+    }
+    if let Some(ref t) = q.to {
+        params.push(Box::new(t.clone()));
+    }
 
     let param_refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
 
-    let count_sql = format!("SELECT COUNT(*) FROM audit_logs{}",
-        if where_clauses.is_empty() { "".into() } else { format!(" WHERE {}", where_clauses.join(" AND ")) });
-    let count: i64 = db.query_row(&count_sql, param_refs.as_slice(), |r| r.get(0)).unwrap_or(0);
+    let count_sql = format!(
+        "SELECT COUNT(*) FROM audit_logs{}",
+        if where_clauses.is_empty() {
+            "".into()
+        } else {
+            format!(" WHERE {}", where_clauses.join(" AND "))
+        }
+    );
+    let count: i64 = db
+        .query_row(&count_sql, param_refs.as_slice(), |r| r.get(0))
+        .unwrap_or(0);
 
-    sql.push_str(&format!(" ORDER BY created_at DESC LIMIT {} OFFSET {}", page_size, offset));
+    sql.push_str(&format!(
+        " ORDER BY created_at DESC LIMIT {} OFFSET {}",
+        page_size, offset
+    ));
 
     let mut stmt = db.prepare(&sql).map_err(|e| err(&e))?;
-    let logs: Vec<AuditLog> = stmt.query_map(param_refs.as_slice(), |row| Ok(AuditLog {
-        id: row.get(0)?, user_id: row.get(1)?, action: row.get(2)?, entity: row.get(3)?,
-        entity_id: row.get(4)?, old_values: row.get(5)?, new_values: row.get(6)?, created_at: row.get(7)?,
-    })).map_err(|e| err(&e))?.filter_map(|r| r.ok()).collect();
+    let logs: Vec<AuditLog> = stmt
+        .query_map(param_refs.as_slice(), |row| {
+            Ok(AuditLog {
+                id: row.get(0)?,
+                user_id: row.get(1)?,
+                action: row.get(2)?,
+                entity: row.get(3)?,
+                entity_id: row.get(4)?,
+                old_values: row.get(5)?,
+                new_values: row.get(6)?,
+                created_at: row.get(7)?,
+            })
+        })
+        .map_err(|e| err(&e))?
+        .filter_map(|r| r.ok())
+        .collect();
 
-    Ok(Json(json!({ "data": logs, "count": count, "page": page, "pageSize": page_size })))
+    Ok(Json(
+        json!({ "data": logs, "count": count, "page": page, "pageSize": page_size }),
+    ))
 }
 
 fn err(e: &rusqlite::Error) -> (axum::http::StatusCode, Json<ErrorResponse>) {
-    (axum::http::StatusCode::INTERNAL_SERVER_ERROR, Json(ErrorResponse { error: e.to_string() }))
+    (
+        axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+        Json(ErrorResponse {
+            error: e.to_string(),
+        }),
+    )
 }

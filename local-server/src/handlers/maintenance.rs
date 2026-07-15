@@ -1,7 +1,7 @@
 use axum::{extract::State, Json};
 use serde_json::json;
 
-use crate::auth::{AuthUser, require_role};
+use crate::auth::{require_role, AuthUser};
 use crate::models::*;
 use crate::AppState;
 
@@ -13,5 +13,7 @@ pub async fn migrate_recalc(
     // SQLite local server doesn't use Postgres-specific functions.
     // Recalculation logic is built-in to the handlers (recalc_register).
     // This endpoint exists for API parity.
-    Ok(Json(json!({ "success": true, "message": "Funciones de recálculo ya disponibles en modo local (nativo en handlers Rust)" })))
+    Ok(Json(
+        json!({ "success": true, "message": "Funciones de recálculo ya disponibles en modo local (nativo en handlers Rust)" }),
+    ))
 }

@@ -175,17 +175,17 @@ const Receipt = forwardRef<ReceiptHandle, ReceiptData>(function Receipt(props, r
         </div>
       )}
 
-      {(props.order?.delivery_fee ?? 0) > 0 && (
+      {((props.invoice.delivery_fee ?? props.order?.delivery_fee ?? 0)) > 0 && (
         <div className="flex justify-between items-center text-sm text-muted-foreground">
           <span>Domicilio:</span>
-          <span className="tabular-nums">{formatCOP(props.order?.delivery_fee ?? 0)}</span>
+          <span className="tabular-nums">{formatCOP(props.invoice.delivery_fee ?? props.order?.delivery_fee ?? 0)}</span>
         </div>
       )}
 
-      {(props.order?.container_fee ?? 0) > 0 && (
+      {((props.invoice.container_fee ?? props.order?.container_fee ?? 0)) > 0 && (
         <div className="flex justify-between items-center text-sm text-muted-foreground">
           <span>Recipiente:</span>
-          <span className="tabular-nums">{formatCOP(props.order?.container_fee ?? 0)}</span>
+          <span className="tabular-nums">{formatCOP(props.invoice.container_fee ?? props.order?.container_fee ?? 0)}</span>
         </div>
       )}
 

@@ -41,7 +41,11 @@ pub fn ensure_dir<P: AsRef<Path>>(path: P) {
     let path = path.as_ref();
     if !path.exists() {
         if let Err(e) = std::fs::create_dir_all(path) {
-            eprintln!("[RestoPro] No se pudo crear el directorio {}: {}", path.display(), e);
+            eprintln!(
+                "[RestoPro] No se pudo crear el directorio {}: {}",
+                path.display(),
+                e
+            );
         }
     }
 }

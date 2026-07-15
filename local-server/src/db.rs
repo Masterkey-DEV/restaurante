@@ -1,7 +1,7 @@
+use chrono::Utc;
 use rusqlite::{Connection, Result as SqlResult};
 use std::sync::Mutex;
 use uuid::Uuid;
-use chrono::Utc;
 
 pub struct Database {
     pub conn: Mutex<Connection>,
@@ -11,7 +11,18 @@ impl Database {
     pub fn new(path: &str) -> SqlResult<Self> {
         let conn = Connection::open(path)?;
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
-        let db = Database { conn: Mutex::new(conn) };
+        let db = Database {
+            conn: Mutex::new(conn),
+        };
+        db.migrate()?;
+        Ok(db)
+    }
+
+    pub fn from_conn(conn: Connection) -> SqlResult<Self> {
+        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
+        let db = Database {
+            conn: Mutex::new(conn),
+        };
         db.migrate()?;
         Ok(db)
     }
@@ -177,6 +188,8 @@ impl Database {
                 iva REAL NOT NULL DEFAULT 0,
                 iva_total REAL NOT NULL DEFAULT 0,
                 discount REAL NOT NULL DEFAULT 0,
+                delivery_fee REAL NOT NULL DEFAULT 0,
+                container_fee REAL NOT NULL DEFAULT 0,
                 total REAL NOT NULL DEFAULT 0,
                 status TEXT NOT NULL DEFAULT 'emitida',
                 email_sent INTEGER NOT NULL DEFAULT 0,
@@ -346,28 +359,68 @@ impl Database {
             INSERT OR IGNORE INTO config (id) VALUES ('default');
         ")?;
         // Migration for existing databases that don't have include_iva yet
-        let _ = conn.execute("ALTER TABLE config ADD COLUMN include_iva INTEGER NOT NULL DEFAULT 0", []);
+        let _ = conn.execute(
+            "ALTER TABLE config ADD COLUMN include_iva INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
         // Temporarily disable IVA for all existing databases
         let _ = conn.execute("UPDATE config SET include_iva = 0", []);
         // Add ready_at to orders for kitchen timer
         let _ = conn.execute("ALTER TABLE orders ADD COLUMN ready_at TEXT", []);
         // Add kitchen printer network config
         let _ = conn.execute("ALTER TABLE config ADD COLUMN kitchen_printer_ip TEXT", []);
-        let _ = conn.execute("ALTER TABLE config ADD COLUMN kitchen_printer_port INTEGER DEFAULT 9100", []);
+        let _ = conn.execute(
+            "ALTER TABLE config ADD COLUMN kitchen_printer_port INTEGER DEFAULT 9100",
+            [],
+        );
         // Add principio/sopa meal options
         let _ = conn.execute("ALTER TABLE config ADD COLUMN principio_options TEXT NOT NULL DEFAULT 'Carne,Pollo,Pescado,Cerdo'", []);
         let _ = conn.execute("ALTER TABLE config ADD COLUMN sopa_options TEXT NOT NULL DEFAULT 'Verduras,Sancocho,Lentejas,Sopa de pollo'", []);
         // Add discount to invoices for receipt display
-        let _ = conn.execute("ALTER TABLE invoices ADD COLUMN discount REAL NOT NULL DEFAULT 0", []);
+        let _ = conn.execute(
+            "ALTER TABLE invoices ADD COLUMN discount REAL NOT NULL DEFAULT 0",
+            [],
+        );
         // Add delivery and container fees to orders
-        let _ = conn.execute("ALTER TABLE orders ADD COLUMN delivery_fee REAL NOT NULL DEFAULT 0", []);
-        let _ = conn.execute("ALTER TABLE orders ADD COLUMN container_fee REAL NOT NULL DEFAULT 0", []);
+        let _ = conn.execute(
+            "ALTER TABLE orders ADD COLUMN delivery_fee REAL NOT NULL DEFAULT 0",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE orders ADD COLUMN container_fee REAL NOT NULL DEFAULT 0",
+            [],
+        );
+        // Add delivery and container fees to invoices
+        let _ = conn.execute(
+            "ALTER TABLE invoices ADD COLUMN delivery_fee REAL NOT NULL DEFAULT 0",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE invoices ADD COLUMN container_fee REAL NOT NULL DEFAULT 0",
+            [],
+        );
+        // Add order_id and unit_cost to inventory_movements to support reversal and double-deduction guards
+        let _ = conn.execute(
+            "ALTER TABLE inventory_movements ADD COLUMN order_id TEXT REFERENCES orders(id)",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE inventory_movements ADD COLUMN unit_cost REAL NOT NULL DEFAULT 0",
+            [],
+        );
+        let _ = conn.execute("CREATE INDEX IF NOT EXISTS idx_inventory_movements_order ON inventory_movements(order_id)", []);
         // Add tiquetera (meal subscription) tables
         let _ = conn.execute("CREATE TABLE IF NOT EXISTS tiquetera_users (id TEXT PRIMARY KEY, name TEXT NOT NULL, document TEXT, monthly_fee REAL NOT NULL DEFAULT 0, meals_total INTEGER NOT NULL DEFAULT 0, meals_used INTEGER NOT NULL DEFAULT 0, meal_max_price REAL NOT NULL DEFAULT 0, start_date TEXT, end_date TEXT, active INTEGER NOT NULL DEFAULT 1, notes TEXT, created_at TEXT NOT NULL)", []);
         let _ = conn.execute("CREATE TABLE IF NOT EXISTS tiquetera_usages (id TEXT PRIMARY KEY, tiquetera_user_id TEXT NOT NULL REFERENCES tiquetera_users(id), order_id TEXT REFERENCES orders(id), meal_date TEXT NOT NULL, created_at TEXT NOT NULL)", []);
-        let _ = conn.execute("CREATE INDEX IF NOT EXISTS idx_tiquetera_users_active ON tiquetera_users(active)", []);
+        let _ = conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_tiquetera_users_active ON tiquetera_users(active)",
+            [],
+        );
         let _ = conn.execute("CREATE INDEX IF NOT EXISTS idx_tiquetera_usages_user ON tiquetera_usages(tiquetera_user_id)", []);
-        let _ = conn.execute("CREATE INDEX IF NOT EXISTS idx_tiquetera_usages_order ON tiquetera_usages(order_id)", []);
+        let _ = conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_tiquetera_usages_order ON tiquetera_usages(order_id)",
+            [],
+        );
         drop(conn);
         self.seed_if_empty()?;
         Ok(())
@@ -376,7 +429,9 @@ impl Database {
     fn seed_if_empty(&self) -> SqlResult<()> {
         let conn = self.conn.lock().unwrap();
         let user_count: i64 = conn.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))?;
-        if user_count > 0 { return Ok(()); }
+        if user_count > 0 {
+            return Ok(());
+        }
 
         let _now = Utc::now().to_rfc3339();
         let gerente_hash = bcrypt::hash("admin123", 4).unwrap();

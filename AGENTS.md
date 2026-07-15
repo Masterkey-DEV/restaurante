@@ -137,6 +137,9 @@ Output (platform-dependent):
   - `cocinero`: kitchen endpoints
 - Product images: upload via `POST /api/upload/product-image`; files served from `/uploads/`.
 - Use Tailwind CSS 4 as configured in `package.json`.
+- Dashboard math: `orderCount` and `paymentBreakdown` exclude tiquetera-only and cancelled/refunded orders; `Resultado Neto` includes manual income.
+- Inventory movements store `order_id` and `unit_cost` to support COGS reversal on credit notes and guard against double stock deduction.
+- Advanced matrix reports (gerente) available at `/api/reports/product-profitability`, `/api/reports/product-hour`, `/api/reports/category-payment`, `/api/reports/recipe-variance`.
 
 ## Testing
 

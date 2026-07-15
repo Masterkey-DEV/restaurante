@@ -387,6 +387,8 @@ export const apiOffline = {
     if (params?.search) sp.set('search', params.search)
     if (params?.sort_by) sp.set('sort_by', params.sort_by)
     if (params?.sort_order) sp.set('sort_order', params.sort_order)
+    if (params?.from) sp.set('from', params.from)
+    if (params?.to) sp.set('to', params.to)
     await detectMode()
     if (isOnline()) {
       try { return await apiFetch<ApiListResponse<Invoice>>(`/invoices?${sp}`) } catch { await detectMode() }
@@ -473,6 +475,22 @@ export const apiOffline = {
     const sp = new URLSearchParams(); if (from) sp.set('from', from); if (to) sp.set('to', to)
     return apiFetch<any>(`/reports/profit?${sp}`)
   },
+  getProductProfitabilityReport: (from?: string, to?: string) => {
+    const sp = new URLSearchParams(); if (from) sp.set('from', from); if (to) sp.set('to', to)
+    return apiFetch<any>(`/reports/product-profitability?${sp}`)
+  },
+  getProductHourReport: (from?: string, to?: string) => {
+    const sp = new URLSearchParams(); if (from) sp.set('from', from); if (to) sp.set('to', to)
+    return apiFetch<any>(`/reports/product-hour?${sp}`)
+  },
+  getCategoryPaymentReport: (from?: string, to?: string) => {
+    const sp = new URLSearchParams(); if (from) sp.set('from', from); if (to) sp.set('to', to)
+    return apiFetch<any>(`/reports/category-payment?${sp}`)
+  },
+  getRecipeVarianceReport: (from?: string, to?: string) => {
+    const sp = new URLSearchParams(); if (from) sp.set('from', from); if (to) sp.set('to', to)
+    return apiFetch<any>(`/reports/recipe-variance?${sp}`)
+  },
   getReportCsv: (from?: string, to?: string) => {
     const sp = new URLSearchParams(); if (from) sp.set('from', from); if (to) sp.set('to', to)
     return apiFetch<string>(`/reports/export/csv?${sp}`)
@@ -556,7 +574,7 @@ export const apiOffline = {
     }
     const db = getDB(); const cached = await db.dashboard.get('current')
     if (cached) return cached
-    return { totalSales: 0, orderCount: 0, tiqueteraOrders: 0, tiqueteraTotal: 0, totalExpenses: 0, totalManualIncome: 0, freeTables: 0, occupiedTables: 0, totalTables: 0, lowStock: [], pendingInvoices: [], from: new Date().toISOString(), to: new Date().toISOString() }
+    return { totalSales: 0, orderCount: 0, tiqueteraOrders: 0, tiqueteraTotal: 0, costOfSales: 0, totalExpenses: 0, totalManualIncome: 0, freeTables: 0, occupiedTables: 0, totalTables: 0, lowStock: [], pendingInvoices: [], from: new Date().toISOString(), to: new Date().toISOString() }
   },
   getDashboardAnalytics: (from: string, to: string) => {
     return apiFetch<DashboardData>(`/dashboard?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`)

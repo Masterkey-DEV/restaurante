@@ -17,10 +17,7 @@ pub fn broadcast_event(state: &AppState, event: &str, payload: &str) {
     let _ = state.ws_tx.send(format!("{}:{}", event, payload));
 }
 
-pub async fn ws_handler(
-    ws: WebSocketUpgrade,
-    State(state): State<AppState>,
-) -> impl IntoResponse {
+pub async fn ws_handler(ws: WebSocketUpgrade, State(state): State<AppState>) -> impl IntoResponse {
     ws.on_upgrade(move |socket| handle_socket(socket, state))
 }
 
@@ -36,9 +33,8 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
         }
     });
 
-    let mut recv_task = tokio::spawn(async move {
-        while let Some(Ok(_msg)) = receiver.next().await {}
-    });
+    let mut recv_task =
+        tokio::spawn(async move { while let Some(Ok(_msg)) = receiver.next().await {} });
 
     tokio::select! {
         _ = (&mut send_task) => recv_task.abort(),

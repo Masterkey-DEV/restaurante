@@ -1,14 +1,14 @@
-pub mod models;
+pub mod auth;
 pub mod db;
 pub mod handlers;
+pub mod models;
+pub mod paths;
 pub mod router;
 pub mod ws;
-pub mod auth;
-pub mod paths;
 
+use db::Database;
 use std::sync::Arc;
 use tokio::sync::broadcast;
-use db::Database;
 
 #[derive(Clone)]
 pub struct AppState {

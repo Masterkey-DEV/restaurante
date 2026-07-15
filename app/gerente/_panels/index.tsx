@@ -166,10 +166,13 @@ function DashboardPanel() {
           </CardContent>
         </Card>
         <Card>
-          <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">Egresos</CardTitle></CardHeader>
+          <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">Margen Bruto $</CardTitle></CardHeader>
           <CardContent>
-            <div className="text-xl font-bold text-red-600">{formatCurrency(data.totalExpenses)}</div>
-            {trends && <TrendBadge trend={trends.expenses} />}
+            <div className={cn("text-xl font-bold",
+              data.totalSales - (data.costOfSales || 0) >= 0 ? "text-green-600" : "text-red-600"
+            )}>
+              {formatCurrency(data.totalSales - (data.costOfSales || 0))}
+            </div>
           </CardContent>
         </Card>
         <Card>
@@ -199,7 +202,7 @@ function DashboardPanel() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            {!payment || (payment.cash === 0 && payment.card === 0 && payment.transfer === 0 && payment.other === 0) ? (
+            {!payment || (payment.cash === 0 && payment.card === 0 && payment.transfer === 0 && payment.other === 0 && payment.tiquetera === 0) ? (
               <p className="text-sm text-muted-foreground text-center py-8">Sin datos de pago</p>
             ) : (
               <div className="space-y-3">
@@ -208,8 +211,9 @@ function DashboardPanel() {
                   { label: "Tarjeta", value: payment.card, color: "bg-blue-500" },
                   { label: "Transferencia", value: payment.transfer, color: "bg-purple-500" },
                   { label: "Otros", value: payment.other, color: "bg-orange-500" },
+                  { label: "Tiquetera", value: payment.tiquetera, color: "bg-amber-500" },
                 ].filter((pm) => pm.value > 0).map((pm) => {
-                  const totalPayments = payment.cash + payment.card + payment.transfer + payment.other
+                  const totalPayments = payment.cash + payment.card + payment.transfer + payment.other + payment.tiquetera
                   const pct = totalPayments > 0 ? (pm.value / totalPayments) * 100 : 0
                   return (
                     <div key={pm.label} className="flex items-center gap-2 text-sm">
@@ -227,16 +231,46 @@ function DashboardPanel() {
       </div>
 
       {/* Additional KPIs row */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
+        <Card>
+          <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">Costo de Ventas</CardTitle></CardHeader>
+          <CardContent>
+            <div className={cn("text-lg font-bold", (data.costOfSales || 0) > 0 ? "text-amber-600" : "text-muted-foreground")}>
+              {formatCurrency(data.costOfSales || 0)}
+            </div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">Margen Bruto</CardTitle></CardHeader>
+          <CardContent>
+            <div className={cn("text-lg font-bold",
+              data.totalSales > 0
+                ? (1 - (data.costOfSales || 0) / data.totalSales) * 100 >= 50
+                  ? "text-green-600"
+                  : (1 - (data.costOfSales || 0) / data.totalSales) * 100 >= 30
+                    ? "text-amber-600"
+                    : "text-red-600"
+                : "text-muted-foreground"
+            )}>
+              {data.totalSales > 0 ? `${Math.round((1 - (data.costOfSales || 0) / data.totalSales) * 100)}%` : "—"}
+            </div>
+          </CardContent>
+        </Card>
         <Card>
           <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">Ingresos Manuales</CardTitle></CardHeader>
           <CardContent><div className="text-lg font-bold text-blue-600">{formatCurrency(data.totalManualIncome)}</div></CardContent>
         </Card>
         <Card>
+          <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">Egresos</CardTitle></CardHeader>
+          <CardContent><div className="text-lg font-bold text-red-600">{formatCurrency(data.totalExpenses)}</div></CardContent>
+        </Card>
+        <Card>
           <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">Resultado Neto</CardTitle></CardHeader>
           <CardContent>
-            <div className={cn("text-lg font-bold", data.totalSales + data.totalManualIncome - data.totalExpenses >= 0 ? "text-green-600" : "text-red-600")}>
-              {formatCurrency(data.totalSales + data.totalManualIncome - data.totalExpenses)}
+            <div className={cn("text-lg font-bold",
+              data.totalSales - (data.costOfSales || 0) - data.totalExpenses + data.totalManualIncome >= 0 ? "text-green-600" : "text-red-600"
+            )}>
+              {formatCurrency(data.totalSales - (data.costOfSales || 0) - data.totalExpenses + data.totalManualIncome)}
             </div>
           </CardContent>
         </Card>
@@ -248,14 +282,6 @@ function DashboardPanel() {
               {(data.openRegistersStale || 0) > 0 && (
                 <Badge variant="outline" className="text-xs text-amber-400 border-amber-500/30">{data.openRegistersStale} vencida(s)</Badge>
               )}
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">Margen (S/E)</CardTitle></CardHeader>
-          <CardContent>
-            <div className={cn("text-lg font-bold", data.totalSales > 0 ? (data.totalExpenses / data.totalSales * 100) < 30 ? "text-green-600" : "text-amber-600" : "text-muted-foreground")}>
-              {data.totalSales > 0 ? `${Math.round((data.totalExpenses / data.totalSales) * 100)}%` : "—"}
             </div>
           </CardContent>
         </Card>
@@ -1655,12 +1681,105 @@ function ConfigPanel() {
   )
 }
 
+function formatReportValue(v: any) {
+  if (typeof v === 'number') return Number.isInteger(v) ? v.toLocaleString('es-CO') : formatCurrency(v)
+  return String(v ?? '')
+}
+
+function MatrixReports() {
+  const [active, setActive] = useState<'profitability' | 'hour' | 'category' | 'variance'>('profitability')
+  const [from, setFrom] = useState("")
+  const [to, setTo] = useState("")
+  const [data, setData] = useState<any[] | null>(null)
+  const [loading, setLoading] = useState(false)
+
+  const tabs = [
+    { key: 'profitability', label: 'Rentabilidad', fetch: api.getProductProfitabilityReport },
+    { key: 'hour', label: 'Ventas por Hora', fetch: api.getProductHourReport },
+    { key: 'category', label: 'Categoría × Pago', fetch: api.getCategoryPaymentReport },
+    { key: 'variance', label: 'Recetas', fetch: api.getRecipeVarianceReport },
+  ] as const
+
+  const fetch = async () => {
+    const current = tabs.find((t) => t.key === active)!
+    setLoading(true)
+    try {
+      const fIso = from ? localDayRange(from).from : undefined
+      const tIso = to ? localDayRange(to).to : undefined
+      const res = await current.fetch(fIso, tIso)
+      setData(res.data || [])
+    } catch {
+      toast.error('Error al cargar matriz')
+      setData([])
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => { fetch() }, [active, from, to])
+
+  const columns = data && data.length > 0 ? Object.keys(data[0]) : []
+
+  return (
+    <Card>
+      <CardHeader className="flex flex-row items-center justify-between flex-wrap gap-2">
+        <CardTitle className="text-sm font-medium">Matrices Avanzadas</CardTitle>
+        <div className="flex items-center gap-2 flex-wrap">
+          <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="w-32 text-xs h-8" />
+          <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="w-32 text-xs h-8" />
+          <Button variant="outline" size="sm" onClick={fetch}><RefreshCw className="h-3 w-3 mr-1" />Actualizar</Button>
+        </div>
+      </CardHeader>
+      <CardContent>
+        <div className="flex gap-1 mb-4 flex-wrap">
+          {tabs.map((t) => (
+            <button
+              key={t.key}
+              onClick={() => setActive(t.key)}
+              className={cn("px-3 py-1 text-xs rounded-full transition-colors", active === t.key ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:bg-muted/80")}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+        {loading ? (
+          <div className="flex justify-center py-6"><Loader2 className="h-5 w-5 animate-spin" /></div>
+        ) : !data || data.length === 0 ? (
+          <p className="text-center text-muted-foreground py-6">Sin datos para el período</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b">
+                  {columns.map((c) => (
+                    <th key={c} className="text-left font-medium p-2 whitespace-nowrap">{c}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {data.map((row, i) => (
+                  <tr key={i} className="border-b last:border-0">
+                    {columns.map((c) => (
+                      <td key={c} className="p-2 whitespace-nowrap">{formatReportValue(row[c])}</td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
 // ============================================================
 // 8. REPORTES FINANCIEROS
 // ============================================================
 function ReportesPanel() {
   return (
     <div className="space-y-6">
+      <MatrixReports />
       <CreditNotesViewer />
       <CajaHistorico />
       <AuditLogViewer />

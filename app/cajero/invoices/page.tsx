@@ -2,11 +2,12 @@
 
 import { useEffect, useState, useCallback } from "react"
 import { useRouter } from "next/navigation"
-import { Search, FileText, ChevronLeft, ChevronRight, Loader2, Eye, XCircle } from "lucide-react"
+import { Search, FileText, ChevronLeft, ChevronRight, Loader2, Eye, XCircle, Calendar } from "lucide-react"
 import { toast } from "sonner"
 import { apiOffline as api } from "@/lib/api-offline"
 import type { Invoice, ApiListResponse } from "@/lib/types"
 import { formatCOP } from "@/lib/format"
+import { cn, todayLocal, localDayRange } from "@/lib/utils"
 
 const STATUS_LABELS: Record<string, string> = {
   pendiente: "Pendiente",
@@ -38,6 +39,10 @@ export default function InvoiceHistoryPage() {
   const [statusFilter, setStatusFilter] = useState("todas")
   const [sortBy, setSortBy] = useState("created_at")
   const [sortOrder, setSortOrder] = useState("desc")
+  const [{ from, to }, setRange] = useState(() => {
+    const { from, to } = localDayRange(todayLocal())
+    return { from, to }
+  })
 
   const fetchInvoices = useCallback(async (p: number) => {
     setLoading(true)
@@ -49,6 +54,8 @@ export default function InvoiceHistoryPage() {
         sort_order: sortOrder,
         status: statusFilter !== "todas" ? statusFilter : undefined,
         search: search || undefined,
+        from: from || undefined,
+        to: to || undefined,
       })
       if (!res) { setInvoices([]); setTotalCount(0); return }
       setInvoices((res as ApiListResponse<InvoiceRow>).data ?? [])
@@ -58,7 +65,7 @@ export default function InvoiceHistoryPage() {
     } finally {
       setLoading(false)
     }
-  }, [sortBy, sortOrder, statusFilter, search])
+  }, [sortBy, sortOrder, statusFilter, search, from, to])
 
   useEffect(() => { fetchInvoices(page) }, [page, fetchInvoices])
 
@@ -75,9 +82,14 @@ export default function InvoiceHistoryPage() {
   }, [page, fetchInvoices])
 
   const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE))
+  const isToday = from === localDayRange(todayLocal()).from && to === localDayRange(todayLocal()).to
 
-  const clearFilters = () => { setSearch(""); setStatusFilter("todas"); setSortBy("created_at"); setSortOrder("desc"); setPage(1) }
-  const hasFilters = search || statusFilter !== "todas" || sortBy !== "created_at"
+  const clearFilters = () => {
+    setSearch(""); setStatusFilter("todas"); setSortBy("created_at"); setSortOrder("desc"); setPage(1)
+    const { from, to } = localDayRange(todayLocal())
+    setRange({ from, to })
+  }
+  const hasFilters = search || statusFilter !== "todas" || sortBy !== "created_at" || !isToday
 
   return (
     <div className="h-full w-full overflow-auto bg-background">
@@ -112,6 +124,31 @@ export default function InvoiceHistoryPage() {
             <option value="invoice_number-asc"># Factura A-Z</option>
             <option value="invoice_number-desc"># Factura Z-A</option>
           </select>
+          <div className="flex items-center gap-2 border border-border rounded-lg px-2 py-1 bg-background">
+            <Calendar className="h-4 w-4 text-muted-foreground" />
+            <input type="date" value={from.slice(0, 10)} max={to.slice(0, 10)}
+              onChange={(e) => { setRange({ from: e.target.value + "T00:00:00Z", to }); setPage(1) }}
+              className="h-7 px-1 text-sm bg-transparent focus:outline-none" />
+            <span className="text-muted-foreground text-xs">-</span>
+            <input type="date" value={to.slice(0, 10)} min={from.slice(0, 10)}
+              onChange={(e) => { setRange({ from, to: e.target.value + "T23:59:59Z" }); setPage(1) }}
+              className="h-7 px-1 text-sm bg-transparent focus:outline-none" />
+          </div>
+          <button
+            onClick={() => { const { from, to } = localDayRange(todayLocal()); setRange({ from, to }); setPage(1) }}
+            className={cn("text-xs px-2.5 py-2 rounded-lg border transition-colors", isToday ? "bg-primary text-primary-foreground border-primary" : "border-border hover:bg-muted")}>
+            Hoy
+          </button>
+          <button
+            onClick={() => { const d = new Date(Date.now() - 86400000).toLocaleDateString('en-CA'); const { from, to } = localDayRange(d); setRange({ from, to }); setPage(1) }}
+            className="text-xs px-2.5 py-2 rounded-lg border border-border hover:bg-muted transition-colors">
+            Ayer
+          </button>
+          <button
+            onClick={() => { setRange({ from: "", to: "" }); setPage(1) }}
+            className={cn("text-xs px-2.5 py-2 rounded-lg border transition-colors", from === "" && to === "" ? "bg-primary text-primary-foreground border-primary" : "border-border hover:bg-muted")}>
+            Todos
+          </button>
           {hasFilters && (
             <button onClick={clearFilters} className="text-xs text-primary underline hover:no-underline">Limpiar filtros</button>
           )}

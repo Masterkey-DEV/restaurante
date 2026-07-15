@@ -89,7 +89,10 @@ where
     }
 }
 
-pub fn require_role(user: &AuthUser, allowed: &[&str]) -> Result<(), (StatusCode, Json<ErrorResponse>)> {
+pub fn require_role(
+    user: &AuthUser,
+    allowed: &[&str],
+) -> Result<(), (StatusCode, Json<ErrorResponse>)> {
     if allowed.contains(&user.role.as_str()) {
         Ok(())
     } else {
@@ -202,13 +205,19 @@ pub async fn update_profile(
     let db = state.db.conn.lock().unwrap();
 
     if let Some(ref name) = req.name {
-        db.execute("UPDATE users SET name = ?1 WHERE id = ?2", [name.as_str(), &user.user_id])
-            .map_err(|e| err(&e))?;
+        db.execute(
+            "UPDATE users SET name = ?1 WHERE id = ?2",
+            [name.as_str(), &user.user_id],
+        )
+        .map_err(|e| err(&e))?;
     }
     if let Some(ref role) = req.role {
         require_role(&user, &["gerente"])?;
-        db.execute("UPDATE users SET role = ?1 WHERE id = ?2", [role.as_str(), &user.user_id])
-            .map_err(|e| err(&e))?;
+        db.execute(
+            "UPDATE users SET role = ?1 WHERE id = ?2",
+            [role.as_str(), &user.user_id],
+        )
+        .map_err(|e| err(&e))?;
     }
 
     let profile = db

@@ -1,10 +1,14 @@
-use axum::{extract::{State, Query}, response::Response, Json};
+use axum::{
+    extract::{Query, State},
+    response::Response,
+    Json,
+};
+use rust_xlsxwriter::{Color, Format, Workbook, XlsxError};
 use serde::Deserialize;
-use rust_xlsxwriter::{Workbook, Format, Color, XlsxError};
 
-use crate::auth::{AuthUser, require_role};
-use crate::AppState;
+use crate::auth::{require_role, AuthUser};
 use crate::models::ErrorResponse;
+use crate::AppState;
 
 #[derive(Deserialize)]
 pub struct MonthlyExportQuery {
@@ -12,10 +16,19 @@ pub struct MonthlyExportQuery {
     pub month: u32,
 }
 
-const STATUS_FILTER: &str = "o.status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO')";
+const STATUS_FILTER: &str =
+    "o.status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO')";
 
-fn make_error(status: axum::http::StatusCode, message: &str) -> (axum::http::StatusCode, Json<ErrorResponse>) {
-    (status, Json(ErrorResponse { error: message.to_string() }))
+fn make_error(
+    status: axum::http::StatusCode,
+    message: &str,
+) -> (axum::http::StatusCode, Json<ErrorResponse>) {
+    (
+        status,
+        Json(ErrorResponse {
+            error: message.to_string(),
+        }),
+    )
 }
 
 pub async fn get_monthly_export(
@@ -26,30 +39,72 @@ pub async fn get_monthly_export(
     require_role(&user, &["gerente"])?;
 
     if q.year < 2000 || q.year > 3000 || q.month < 1 || q.month > 12 {
-        return Err(make_error(axum::http::StatusCode::BAD_REQUEST, "Año o mes inválidos"));
+        return Err(make_error(
+            axum::http::StatusCode::BAD_REQUEST,
+            "Año o mes inválidos",
+        ));
     }
 
     let from = format!("{:04}-{:02}-01T00:00:00Z", q.year, q.month);
     let days_in_month = last_day_of_month(q.year, q.month);
-    let to = format!("{:04}-{:02}-{:02}T23:59:59Z", q.year, q.month, days_in_month);
+    let to = format!(
+        "{:04}-{:02}-{:02}T23:59:59Z",
+        q.year, q.month, days_in_month
+    );
 
     let db = state.db.conn.lock().unwrap();
     let mut workbook = Workbook::new();
 
-    write_ventas_sheet(&db, &mut workbook, &from, &to).map_err(|e| make_error(axum::http::StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
-    write_clientes_sheet(&db, &mut workbook, &from, &to).map_err(|e| make_error(axum::http::StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
-    write_productos_sheet(&db, &mut workbook, &from, &to).map_err(|e| make_error(axum::http::StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
-    write_pagos_sheet(&db, &mut workbook, &from, &to).map_err(|e| make_error(axum::http::StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
-    write_resumen_sheet(&db, &mut workbook, &from, &to).map_err(|e| make_error(axum::http::StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    write_ventas_sheet(&db, &mut workbook, &from, &to).map_err(|e| {
+        make_error(
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            &e.to_string(),
+        )
+    })?;
+    write_clientes_sheet(&db, &mut workbook, &from, &to).map_err(|e| {
+        make_error(
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            &e.to_string(),
+        )
+    })?;
+    write_productos_sheet(&db, &mut workbook, &from, &to).map_err(|e| {
+        make_error(
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            &e.to_string(),
+        )
+    })?;
+    write_pagos_sheet(&db, &mut workbook, &from, &to).map_err(|e| {
+        make_error(
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            &e.to_string(),
+        )
+    })?;
+    write_resumen_sheet(&db, &mut workbook, &from, &to).map_err(|e| {
+        make_error(
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            &e.to_string(),
+        )
+    })?;
 
-    let buf = workbook.save_to_buffer().map_err(|e| make_error(axum::http::StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    let buf = workbook.save_to_buffer().map_err(|e| {
+        make_error(
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            &e.to_string(),
+        )
+    })?;
 
     let filename = format!("reporte_{:04}_{:02}.xlsx", q.year, q.month);
 
     Ok(Response::builder()
         .status(axum::http::StatusCode::OK)
-        .header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-        .header("Content-Disposition", format!("attachment; filename=\"{}\"", filename))
+        .header(
+            "Content-Type",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        .header(
+            "Content-Disposition",
+            format!("attachment; filename=\"{}\"", filename),
+        )
         .body(axum::body::Body::from(buf))
         .unwrap())
 }
@@ -95,7 +150,21 @@ fn write_ventas_sheet(
     let sheet = workbook.add_worksheet();
     sheet.set_name("Ventas")?;
 
-    let headers = vec!["ID Orden", "Fecha", "Mesa", "Cliente", "Cajero", "Subtotal", "Descuento", "IVA", "Domicilio", "Recipientes", "Total", "Estado", "Notas"];
+    let headers = vec![
+        "ID Orden",
+        "Fecha",
+        "Mesa",
+        "Cliente",
+        "Cajero",
+        "Subtotal",
+        "Descuento",
+        "IVA",
+        "Domicilio",
+        "Recipientes",
+        "Total",
+        "Estado",
+        "Notas",
+    ];
     for (i, h) in headers.iter().enumerate() {
         sheet.write_string_with_format(0, i as u16, *h, &header_fmt)?;
     }
@@ -114,13 +183,61 @@ fn write_ventas_sheet(
         STATUS_FILTER
     )).map_err(|e| XlsxError::ParameterError(e.to_string()))?;
 
-    let rows: Vec<(String, String, String, String, String, f64, f64, f64, f64, f64, f64, String, String)> = stmt.query_map(
-        rusqlite::params![from, to],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?, row.get(7)?, row.get(8)?, row.get(9)?, row.get(10)?, row.get(11)?, row.get(12)?))
-    ).map_err(|e| XlsxError::ParameterError(e.to_string()))?
-     .filter_map(|r| r.ok()).collect();
+    let rows: Vec<(
+        String,
+        String,
+        String,
+        String,
+        String,
+        f64,
+        f64,
+        f64,
+        f64,
+        f64,
+        f64,
+        String,
+        String,
+    )> = stmt
+        .query_map(rusqlite::params![from, to], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+                row.get(6)?,
+                row.get(7)?,
+                row.get(8)?,
+                row.get(9)?,
+                row.get(10)?,
+                row.get(11)?,
+                row.get(12)?,
+            ))
+        })
+        .map_err(|e| XlsxError::ParameterError(e.to_string()))?
+        .filter_map(|r| r.ok())
+        .collect();
 
-    for (row_idx, (id, created_at, mesa, cliente, cajero, subtotal, discount, iva, delivery, container, total, status, notes)) in rows.iter().enumerate() {
+    for (
+        row_idx,
+        (
+            id,
+            created_at,
+            mesa,
+            cliente,
+            cajero,
+            subtotal,
+            discount,
+            iva,
+            delivery,
+            container,
+            total,
+            status,
+            notes,
+        ),
+    ) in rows.iter().enumerate()
+    {
         let r = (row_idx + 1) as u32;
         sheet.write_string(r, 0, id)?;
         sheet.write_string(r, 1, created_at)?;
@@ -165,7 +282,17 @@ fn write_clientes_sheet(
     let sheet = workbook.add_worksheet();
     sheet.set_name("Clientes")?;
 
-    let headers = vec!["Nombre", "Tipo Doc.", "Nro Doc.", "Email", "Teléfono", "Dirección", "Visitas", "Total Compras", "Última Compra"];
+    let headers = vec![
+        "Nombre",
+        "Tipo Doc.",
+        "Nro Doc.",
+        "Email",
+        "Teléfono",
+        "Dirección",
+        "Visitas",
+        "Total Compras",
+        "Última Compra",
+    ];
     for (i, h) in headers.iter().enumerate() {
         sheet.write_string_with_format(0, i as u16, *h, &header_fmt)?;
     }
@@ -180,13 +307,37 @@ fn write_clientes_sheet(
          ORDER BY total DESC"
     ).map_err(|e| XlsxError::ParameterError(e.to_string()))?;
 
-    let rows: Vec<(Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, i64, f64, String)> = stmt.query_map(
-        rusqlite::params![from, to],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?, row.get(7)?, row.get(8)?))
-    ).map_err(|e| XlsxError::ParameterError(e.to_string()))?
-     .filter_map(|r| r.ok()).collect();
+    let rows: Vec<(
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        i64,
+        f64,
+        String,
+    )> = stmt
+        .query_map(rusqlite::params![from, to], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+                row.get(6)?,
+                row.get(7)?,
+                row.get(8)?,
+            ))
+        })
+        .map_err(|e| XlsxError::ParameterError(e.to_string()))?
+        .filter_map(|r| r.ok())
+        .collect();
 
-    for (row_idx, (name, doc_type, doc_num, email, phone, address, visits, total, last)) in rows.iter().enumerate() {
+    for (row_idx, (name, doc_type, doc_num, email, phone, address, visits, total, last)) in
+        rows.iter().enumerate()
+    {
         let r = (row_idx + 1) as u32;
         sheet.write_string(r, 0, name.as_deref().unwrap_or(""))?;
         sheet.write_string(r, 1, doc_type.as_deref().unwrap_or(""))?;
@@ -224,13 +375,18 @@ fn write_productos_sheet(
     let sheet = workbook.add_worksheet();
     sheet.set_name("Productos")?;
 
-    let headers = vec!["Producto", "Categoría", "Cantidad Vendida", "Total Ingresos"];
+    let headers = vec![
+        "Producto",
+        "Categoría",
+        "Cantidad Vendida",
+        "Total Ingresos",
+    ];
     for (i, h) in headers.iter().enumerate() {
         sheet.write_string_with_format(0, i as u16, *h, &header_fmt)?;
     }
 
     let mut stmt = db.prepare(&format!(
-        "SELECT p.name, COALESCE(c.name, 'General'), SUM(oi.quantity), SUM(oi.quantity * oi.unit_price) \
+        "SELECT p.name, COALESCE(c.name, 'General'), SUM(oi.quantity), SUM(oi.quantity * oi.unit_price - oi.discount) \
          FROM order_items oi \
          JOIN products p ON p.id = oi.product_id \
          LEFT JOIN categories c ON c.id = p.category_id \
@@ -240,11 +396,13 @@ fn write_productos_sheet(
         STATUS_FILTER
     )).map_err(|e| XlsxError::ParameterError(e.to_string()))?;
 
-    let rows: Vec<(String, String, f64, f64)> = stmt.query_map(
-        rusqlite::params![from, to],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
-    ).map_err(|e| XlsxError::ParameterError(e.to_string()))?
-     .filter_map(|r| r.ok()).collect();
+    let rows: Vec<(String, String, f64, f64)> = stmt
+        .query_map(rusqlite::params![from, to], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })
+        .map_err(|e| XlsxError::ParameterError(e.to_string()))?
+        .filter_map(|r| r.ok())
+        .collect();
 
     for (row_idx, (name, category, qty, revenue)) in rows.iter().enumerate() {
         let r = (row_idx + 1) as u32;
@@ -273,7 +431,14 @@ fn write_pagos_sheet(
     let sheet = workbook.add_worksheet();
     sheet.set_name("Pagos")?;
 
-    let headers = vec!["Fecha", "Orden ID", "Método", "Monto", "Referencia", "Cajero"];
+    let headers = vec![
+        "Fecha",
+        "Orden ID",
+        "Método",
+        "Monto",
+        "Referencia",
+        "Cajero",
+    ];
     for (i, h) in headers.iter().enumerate() {
         sheet.write_string_with_format(0, i as u16, *h, &header_fmt)?;
     }
@@ -288,13 +453,24 @@ fn write_pagos_sheet(
         STATUS_FILTER
     )).map_err(|e| XlsxError::ParameterError(e.to_string()))?;
 
-    let rows: Vec<(String, String, String, f64, String, String)> = stmt.query_map(
-        rusqlite::params![from, to],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?))
-    ).map_err(|e| XlsxError::ParameterError(e.to_string()))?
-     .filter_map(|r| r.ok()).collect();
+    let rows: Vec<(String, String, String, f64, String, String)> = stmt
+        .query_map(rusqlite::params![from, to], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+            ))
+        })
+        .map_err(|e| XlsxError::ParameterError(e.to_string()))?
+        .filter_map(|r| r.ok())
+        .collect();
 
-    for (row_idx, (created_at, order_id, payment_type, amount, reference, cashier)) in rows.iter().enumerate() {
+    for (row_idx, (created_at, order_id, payment_type, amount, reference, cashier)) in
+        rows.iter().enumerate()
+    {
         let r = (row_idx + 1) as u32;
         sheet.write_string(r, 0, created_at)?;
         sheet.write_string(r, 1, order_id)?;
@@ -358,28 +534,25 @@ fn write_resumen_sheet(
     ).unwrap_or(0);
 
     let total_delivery: f64 = db.query_row(
-        &format!("SELECT COALESCE(SUM(delivery_fee), 0) FROM orders o WHERE {} AND o.created_at >= ?1 AND o.created_at <= ?2", STATUS_FILTER),
+        &format!("SELECT COALESCE(SUM(delivery_fee), 0) FROM orders o WHERE {} AND NOT ({}) AND o.created_at >= ?1 AND o.created_at <= ?2", STATUS_FILTER, TIQ_ONLY),
         rusqlite::params![from, to],
         |r| r.get(0)
     ).unwrap_or(0.0);
 
     let total_containers: f64 = db.query_row(
-        &format!("SELECT COALESCE(SUM(container_fee), 0) FROM orders o WHERE {} AND o.created_at >= ?1 AND o.created_at <= ?2", STATUS_FILTER),
+        &format!("SELECT COALESCE(SUM(container_fee), 0) FROM orders o WHERE {} AND NOT ({}) AND o.created_at >= ?1 AND o.created_at <= ?2", STATUS_FILTER, TIQ_ONLY),
         rusqlite::params![from, to],
         |r| r.get(0)
     ).unwrap_or(0.0);
 
     let total_discount: f64 = db.query_row(
-        &format!("SELECT COALESCE(SUM(discount), 0) FROM orders o WHERE {} AND o.created_at >= ?1 AND o.created_at <= ?2", STATUS_FILTER),
+        &format!("SELECT COALESCE(SUM(discount), 0) FROM orders o WHERE {} AND NOT ({}) AND o.created_at >= ?1 AND o.created_at <= ?2", STATUS_FILTER, TIQ_ONLY),
         rusqlite::params![from, to],
         |r| r.get(0)
     ).unwrap_or(0.0);
 
-    let total_iva: f64 = db.query_row(
-        &format!("SELECT COALESCE(SUM(iva), 0) FROM orders o WHERE {} AND o.created_at >= ?1 AND o.created_at <= ?2", STATUS_FILTER),
-        rusqlite::params![from, to],
-        |r| r.get(0)
-    ).unwrap_or(0.0);
+    // IVA is disabled; kept at 0 explicitly for consistency.
+    let total_iva: f64 = 0.0;
 
     let (cash, card, transfer, other): (f64, f64, f64, f64) = db.query_row(
         "SELECT COALESCE(SUM(CASE WHEN p.type = 'efectivo' THEN p.amount ELSE 0 END),0), COALESCE(SUM(CASE WHEN p.type IN ('tarjeta_debito','tarjeta_credito') THEN p.amount ELSE 0 END),0), COALESCE(SUM(CASE WHEN p.type = 'transferencia' THEN p.amount ELSE 0 END),0), COALESCE(SUM(CASE WHEN p.type NOT IN ('efectivo','tarjeta_debito','tarjeta_credito','transferencia','tiquetera') THEN p.amount ELSE 0 END),0) FROM payments p JOIN orders o ON o.id = p.order_id WHERE p.created_at >= ?1 AND p.created_at <= ?2",
@@ -402,7 +575,15 @@ fn write_resumen_sheet(
     let rows: Vec<(&str, f64, bool)> = vec![
         ("Total Ventas", total_sales, true),
         ("Nro. Órdenes", order_count as f64, false),
-        ("Ticket Promedio", if order_count > 0 { total_sales / order_count as f64 } else { 0.0 }, true),
+        (
+            "Ticket Promedio",
+            if order_count > 0 {
+                total_sales / order_count as f64
+            } else {
+                0.0
+            },
+            true,
+        ),
         ("Total IVA", total_iva, true),
         ("Total Descuentos", total_discount, true),
         ("Total Domicilios", total_delivery, true),
