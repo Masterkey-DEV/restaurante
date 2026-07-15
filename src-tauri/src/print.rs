@@ -1094,8 +1094,18 @@ pub struct DailyReportPayload {
     pub avg_ticket: f64,
     pub cashiers: Vec<DailyCashierRow>,
     pub top_products: Vec<DailyProductRow>,
+    pub payment_breakdown: DailyPaymentBreakdown,
     pub business_name: String,
     pub nit: String,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct DailyPaymentBreakdown {
+    pub cash: f64,
+    pub card: f64,
+    pub transfer: f64,
+    pub other: f64,
+    pub tiquetera: f64,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -1147,6 +1157,30 @@ pub fn build_report_escpos(data: &DailyReportPayload) -> Vec<u8> {
         line(&mut buf, &format!("{} {}", pad_right("Ticket promedio", width - val_w - 1), pad_left(&fmt_money(data.avg_ticket), val_w)));
     }
     line(&mut buf, &"-".repeat(width));
+
+    // Payment breakdown
+    let pm = &data.payment_breakdown;
+    if pm.cash > 0.0 || pm.card > 0.0 || pm.transfer > 0.0 || pm.other > 0.0 || pm.tiquetera > 0.0 {
+        cmd(&mut buf, BOLD_ON);
+        line(&mut buf, "VENTAS POR METODO DE PAGO");
+        cmd(&mut buf, BOLD_OFF);
+        if pm.cash > 0.0 {
+            line(&mut buf, &format!("{} {}", pad_right("Efectivo", width - val_w - 1), pad_left(&fmt_money(pm.cash), val_w)));
+        }
+        if pm.transfer > 0.0 {
+            line(&mut buf, &format!("{} {}", pad_right("Transferencia", width - val_w - 1), pad_left(&fmt_money(pm.transfer), val_w)));
+        }
+        if pm.card > 0.0 {
+            line(&mut buf, &format!("{} {}", pad_right("Tarjeta", width - val_w - 1), pad_left(&fmt_money(pm.card), val_w)));
+        }
+        if pm.other > 0.0 {
+            line(&mut buf, &format!("{} {}", pad_right("Otros", width - val_w - 1), pad_left(&fmt_money(pm.other), val_w)));
+        }
+        if pm.tiquetera > 0.0 {
+            line(&mut buf, &format!("{} {}", pad_right("Tiquetera", width - val_w - 1), pad_left(&fmt_money(pm.tiquetera), val_w)));
+        }
+        line(&mut buf, &"-".repeat(width));
+    }
 
     // Cashiers
     if !data.cashiers.is_empty() {

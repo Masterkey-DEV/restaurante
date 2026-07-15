@@ -64,6 +64,8 @@ fn print_test_page(app: tauri::AppHandle, printer_name: Option<String>) -> Resul
 fn print_daily_report(app: tauri::AppHandle, payload: print::DailyReportPayload) -> Result<print::PrintResult, String> {
     eprintln!("[print_daily_report] payload: date={} total={} count={} avg_ticket={} cashiers_len={} top_products_len={} business_name={} nit={}",
         payload.date, payload.total, payload.count, payload.avg_ticket, payload.cashiers.len(), payload.top_products.len(), payload.business_name, payload.nit);
+    eprintln!("[print_daily_report] payments: cash={} transfer={} card={} other={} tiquetera={}",
+        payload.payment_breakdown.cash, payload.payment_breakdown.transfer, payload.payment_breakdown.card, payload.payment_breakdown.other, payload.payment_breakdown.tiquetera);
     for c in &payload.cashiers {
         eprintln!("[print_daily_report] cashier: name={} total={} count={}", c.name, c.total, c.count);
     }

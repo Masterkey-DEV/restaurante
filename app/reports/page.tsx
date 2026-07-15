@@ -31,7 +31,7 @@ export default function ReportsPage() {
   const [config, setConfig] = useState<Partial<RestaurantConfig> | null>(null)
 
   const { from, to } = useMemo(() => localDayRange(date), [date])
-  const { sales, cashierReport, topProducts, loading, error, refetch, formatCurrency } = useReports(from, to)
+  const { sales, cashierReport, topProducts, dashboard, loading, error, refetch, formatCurrency } = useReports(from, to)
 
   useEffect(() => {
     if (!authLoading && user?.role !== "gerente") {
@@ -61,6 +61,7 @@ export default function ReportsPage() {
         quantity: Number(prod?.quantity || 0),
       }
     })
+    const payment = dashboard?.paymentBreakdown
     const payload: DailyReportPayload = {
       date,
       total: Number(sales.total || 0),
@@ -72,12 +73,19 @@ export default function ReportsPage() {
         count: Number(c.count || 0),
       })),
       top_products: safeTop,
+      payment_breakdown: {
+        cash: Number(payment?.cash || 0),
+        card: Number(payment?.card || 0),
+        transfer: Number(payment?.transfer || 0),
+        other: Number(payment?.other || 0),
+        tiquetera: Number(payment?.tiquetera || 0),
+      },
       business_name: config?.business_name || "RestoPro",
       nit: config?.nit || "",
     }
     console.log("[Reports] buildDailyPayload:", payload)
     return payload
-  }, [sales, cashierReport, topProducts, date, config])
+  }, [sales, cashierReport, topProducts, dashboard, date, config])
 
   const handlePrint = useCallback(async () => {
     if (!sales || !cashierReport) return
@@ -116,9 +124,10 @@ export default function ReportsPage() {
       count: sales.count,
       cashiers: cashierReport.cashiers || [],
       topProducts: browserTop,
+      paymentBreakdown: dashboard?.paymentBreakdown,
       config: config || undefined,
     })
-  }, [sales, cashierReport, topProducts, date, config, buildDailyPayload])
+  }, [sales, cashierReport, topProducts, dashboard, date, config, buildDailyPayload])
 
   const handlePrintTicket = useCallback(async () => {
     if (!isTauri()) {

@@ -258,6 +258,13 @@ export interface DailyReportPayload {
   avg_ticket: number
   cashiers: { name: string; total: number; count: number }[]
   top_products: { name: string; quantity: number }[]
+  payment_breakdown: {
+    cash: number
+    card: number
+    transfer: number
+    other: number
+    tiquetera: number
+  }
   business_name: string
   nit: string
 }

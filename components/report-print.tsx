@@ -14,12 +14,21 @@ interface TopProduct {
   quantity: number
 }
 
+interface PaymentBreakdown {
+  cash: number
+  card: number
+  transfer: number
+  other: number
+  tiquetera: number
+}
+
 interface ReportPrintData {
   date: string
   total: number
   count: number
   cashiers: Cashier[]
   topProducts: TopProduct[]
+  paymentBreakdown?: PaymentBreakdown
   config?: Partial<RestaurantConfig>
 }
 
@@ -34,8 +43,28 @@ function fmtDateTime(iso: string) {
 }
 
 function buildReportHTML(data: ReportPrintData): string {
-  const { config, date, total, count, cashiers, topProducts } = data
+  const { config, date, total, count, cashiers, topProducts, paymentBreakdown } = data
   const fmt = (v: number) => formatCOP(v)
+  const pm = paymentBreakdown
+
+  const paymentRows = pm
+    ? [
+        { label: "Efectivo", value: pm.cash },
+        { label: "Transferencia", value: pm.transfer },
+        { label: "Tarjeta", value: pm.card },
+        { label: "Otros", value: pm.other },
+        { label: "Tiquetera", value: pm.tiquetera },
+      ]
+        .filter((p) => p.value > 0)
+        .map(
+          (p) => `
+    <tr>
+      <td>${p.label}</td>
+      <td style="text-align:right">${fmt(p.value)}</td>
+    </tr>`
+        )
+        .join("")
+    : ""
 
   const rows = cashiers
     .map(
@@ -98,6 +127,12 @@ function buildReportHTML(data: ReportPrintData): string {
       <td style="text-align:right">${count}</td>
     </tr>
   </table>
+
+  ${paymentRows ? `
+  <div class="hr"></div>
+  <div style="font-weight:bold; margin-bottom:1mm">VENTAS POR METODO DE PAGO</div>
+  <table>${paymentRows}</table>
+  ` : ""}
 
   <div class="hr"></div>
   <div style="font-weight:bold; margin-bottom:1mm">VENTAS POR CAJERO</div>
