@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState, useCallback } from "react"
+import { useEffect, useRef, useState, useCallback, useMemo } from "react"
 import {
   LayoutDashboard, Utensils, UtensilsCrossed, Package, Table2, Users, Settings, ChefHat, BarChart3,
   Plus, Pencil, Trash2, Loader2, Search, AlertTriangle, DollarSign, ShoppingCart,
@@ -31,7 +31,9 @@ import {
   getDefaultPrinter,
   printTestPage,
   syncKitchenPrinter,
+  printDailyReportNative,
 } from "@/lib/tauri-print"
+import { useReports } from "@/hooks/use-reports"
 
 function formatCurrency(value: number) {
   return new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 }).format(value)
@@ -1785,11 +1787,157 @@ function MatrixReports() {
 }
 
 // ============================================================
-// 8. REPORTES FINANCIEROS
+// 8. REPORTE DIARIO IMPRESO
+// ============================================================
+function DailyReportPrinter() {
+  const [date, setDate] = useState<string>(todayLocal())
+  const [config, setConfig] = useState<RestaurantConfig | null>(null)
+  const { from, to } = useMemo(() => localDayRange(date), [date])
+  const { sales, cashierReport, topProducts, dashboard, loading, refetch } = useReports(from, to)
+
+  useEffect(() => {
+    api.getConfig().then((c) => setConfig(c)).catch(() => {})
+  }, [])
+
+  useEffect(() => {
+    refetch()
+  }, [date, refetch])
+
+  const paymentBreakdown = dashboard?.paymentBreakdown
+  const totalSales = dashboard?.totalSales ?? 0
+  const orderCount = dashboard?.orderCount ?? 0
+  const avgTicket = orderCount > 0 ? totalSales / orderCount : 0
+
+  const handlePrint = useCallback(async () => {
+    if (!sales || !cashierReport || !dashboard) {
+      toast.error("No hay datos cargados para imprimir")
+      return
+    }
+    const safeTop = topProducts.slice(0, 5).map((p: any) => {
+      const prod = Array.isArray(p) && p.length > 1 ? p[1] : p
+      return {
+        name: String(prod?.name || "").slice(0, 20),
+        quantity: Number(prod?.quantity || 0),
+      }
+    })
+    const payload = {
+      date,
+      total: Number(sales.total || 0),
+      count: Number(sales.count || 0),
+      avg_ticket: avgTicket,
+      cashiers: (cashierReport.cashiers || []).map((c) => ({
+        name: String(c.name || ""),
+        total: Number(c.total || 0),
+        count: Number(c.count || 0),
+      })),
+      top_products: safeTop,
+      payment_breakdown: {
+        cash: Number(paymentBreakdown?.cash || 0),
+        card: Number(paymentBreakdown?.card || 0),
+        transfer: Number(paymentBreakdown?.transfer || 0),
+        other: Number(paymentBreakdown?.other || 0),
+        tiquetera: Number(paymentBreakdown?.tiquetera || 0),
+      },
+      business_name: config?.business_name || "RestoPro",
+      nit: config?.nit || "",
+    }
+    if (payload.total === 0 && payload.count === 0) {
+      toast.warning("No hay ventas para imprimir en la fecha seleccionada")
+      return
+    }
+    if (!isTauri()) {
+      toast.error("La impresión de tickets solo funciona en la app de escritorio")
+      return
+    }
+    try {
+      const result = await printDailyReportNative(payload)
+      if (result.success) {
+        toast.success("Ticket de reporte diario impreso")
+      } else {
+        toast.warning(result.message || "No se pudo imprimir el reporte")
+      }
+    } catch (e: any) {
+      toast.error(e.message || "Error al imprimir reporte")
+    }
+  }, [sales, cashierReport, dashboard, topProducts, date, avgTicket, paymentBreakdown, config])
+
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="flex items-center gap-2 text-base">
+          <Printer className="h-5 w-5" /> Reporte Diario de Ventas
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <div className="flex items-center gap-3 flex-wrap">
+          <div className="flex items-center gap-2">
+            <Calendar className="h-4 w-4 text-muted-foreground" />
+            <input
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              className="h-9 px-2 text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/50"
+            />
+          </div>
+          <Button onClick={handlePrint} disabled={loading || !sales || !cashierReport || !dashboard}>
+            {loading ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Cargando...</> : "Imprimir Ticket"}
+          </Button>
+        </div>
+
+        {loading ? (
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" /> Cargando datos del día...
+          </div>
+        ) : !dashboard || !sales ? (
+          <p className="text-sm text-muted-foreground">No se pudieron cargar los datos del día.</p>
+        ) : (
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <div className="rounded-lg border p-3">
+              <p className="text-xs text-muted-foreground">Total ventas</p>
+              <p className="text-lg font-bold text-green-600">{formatCurrency(totalSales)}</p>
+            </div>
+            <div className="rounded-lg border p-3">
+              <p className="text-xs text-muted-foreground">Órdenes</p>
+              <p className="text-lg font-bold">{orderCount}</p>
+            </div>
+            <div className="rounded-lg border p-3">
+              <p className="text-xs text-muted-foreground">Ticket promedio</p>
+              <p className="text-lg font-bold">{formatCurrency(avgTicket)}</p>
+            </div>
+            <div className="rounded-lg border p-3">
+              <p className="text-xs text-muted-foreground">Tiquetera</p>
+              <p className="text-lg font-bold text-amber-600">{formatCurrency(dashboard.tiqueteraTotal || 0)}</p>
+            </div>
+            <div className="rounded-lg border p-3">
+              <p className="text-xs text-muted-foreground">Efectivo</p>
+              <p className="text-lg font-bold">{formatCurrency(paymentBreakdown?.cash || 0)}</p>
+            </div>
+            <div className="rounded-lg border p-3">
+              <p className="text-xs text-muted-foreground">Transferencia</p>
+              <p className="text-lg font-bold text-blue-600">{formatCurrency(paymentBreakdown?.transfer || 0)}</p>
+            </div>
+            <div className="rounded-lg border p-3">
+              <p className="text-xs text-muted-foreground">Tarjeta</p>
+              <p className="text-lg font-bold">{formatCurrency(paymentBreakdown?.card || 0)}</p>
+            </div>
+            <div className="rounded-lg border p-3">
+              <p className="text-xs text-muted-foreground">Otros</p>
+              <p className="text-lg font-bold">{formatCurrency(paymentBreakdown?.other || 0)}</p>
+            </div>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+// ============================================================
+// 9. REPORTES FINANCIEROS
 // ============================================================
 function ReportesPanel() {
   return (
     <div className="space-y-6">
+      <DailyReportPrinter />
       <MatrixReports />
       <CreditNotesViewer />
       <CajaHistorico />
