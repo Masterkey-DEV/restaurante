@@ -1122,9 +1122,12 @@ pub struct DailyProductRow {
 }
 
 pub fn build_report_escpos(data: &DailyReportPayload) -> Vec<u8> {
+    // Compact 48-column layout for 80mm paper. If the printer is 58mm, the
+    // driver/Windows usually scales down or wraps. We keep values in a fixed
+    // 12-char column and truncate labels when amounts overflow.
     let width = 48;
-    let mut buf = Vec::new();
     let val_w = 12;
+    let mut buf = Vec::new();
 
     // Feed blank line + INIT so printer is in a known state
     cmd(&mut buf, &[LF]);
@@ -1151,64 +1154,60 @@ pub fn build_report_escpos(data: &DailyReportPayload) -> Vec<u8> {
     cmd(&mut buf, ALIGN_LEFT);
 
     // Totals
-    line(&mut buf, &format!("{} {}", pad_right("Total ventas", width - val_w - 1), pad_left(&fmt_money(data.total), val_w)));
-    line(&mut buf, &format!("{} {}", pad_right("Ordenes", width - val_w - 1), pad_left(&data.count.to_string(), val_w)));
-    if data.count > 0 {
-        line(&mut buf, &format!("{} {}", pad_right("Ticket promedio", width - val_w - 1), pad_left(&fmt_money(data.avg_ticket), val_w)));
+    if data.total == 0.0 && data.count == 0 {
+        line(&mut buf, "NO HAY VENTAS REGISTRADAS");
+    } else {
+        line(&mut buf, &format!("{} {}", pad_right("Total ventas", width - val_w - 1), pad_left(&fmt_money(data.total), val_w)));
+        line(&mut buf, &format!("{} {}", pad_right("Ordenes", width - val_w - 1), pad_left(&data.count.to_string(), val_w)));
+        if data.count > 0 {
+            line(&mut buf, &format!("{} {}", pad_right("Ticket promedio", width - val_w - 1), pad_left(&fmt_money(data.avg_ticket), val_w)));
+        }
     }
     line(&mut buf, &"-".repeat(width));
 
-    // Payment breakdown
+    // Payment breakdown (always show section so user sees values even if 0)
     let pm = &data.payment_breakdown;
-    if pm.cash > 0.0 || pm.card > 0.0 || pm.transfer > 0.0 || pm.other > 0.0 || pm.tiquetera > 0.0 {
-        cmd(&mut buf, BOLD_ON);
-        line(&mut buf, "VENTAS POR METODO DE PAGO");
-        cmd(&mut buf, BOLD_OFF);
-        if pm.cash > 0.0 {
-            line(&mut buf, &format!("{} {}", pad_right("Efectivo", width - val_w - 1), pad_left(&fmt_money(pm.cash), val_w)));
-        }
-        if pm.transfer > 0.0 {
-            line(&mut buf, &format!("{} {}", pad_right("Transferencia", width - val_w - 1), pad_left(&fmt_money(pm.transfer), val_w)));
-        }
-        if pm.card > 0.0 {
-            line(&mut buf, &format!("{} {}", pad_right("Tarjeta", width - val_w - 1), pad_left(&fmt_money(pm.card), val_w)));
-        }
-        if pm.other > 0.0 {
-            line(&mut buf, &format!("{} {}", pad_right("Otros", width - val_w - 1), pad_left(&fmt_money(pm.other), val_w)));
-        }
-        if pm.tiquetera > 0.0 {
-            line(&mut buf, &format!("{} {}", pad_right("Tiquetera", width - val_w - 1), pad_left(&fmt_money(pm.tiquetera), val_w)));
-        }
-        line(&mut buf, &"-".repeat(width));
-    }
+    cmd(&mut buf, BOLD_ON);
+    line(&mut buf, "VENTAS POR METODO DE PAGO");
+    cmd(&mut buf, BOLD_OFF);
+    line(&mut buf, &format!("{} {}", pad_right("Efectivo", width - val_w - 1), pad_left(&fmt_money(pm.cash), val_w)));
+    line(&mut buf, &format!("{} {}", pad_right("Transferencia", width - val_w - 1), pad_left(&fmt_money(pm.transfer), val_w)));
+    line(&mut buf, &format!("{} {}", pad_right("Tarjeta", width - val_w - 1), pad_left(&fmt_money(pm.card), val_w)));
+    line(&mut buf, &format!("{} {}", pad_right("Otros", width - val_w - 1), pad_left(&fmt_money(pm.other), val_w)));
+    line(&mut buf, &format!("{} {}", pad_right("Tiquetera", width - val_w - 1), pad_left(&fmt_money(pm.tiquetera), val_w)));
+    line(&mut buf, &"-".repeat(width));
 
     // Cashiers
-    if !data.cashiers.is_empty() {
-        cmd(&mut buf, BOLD_ON);
-        line(&mut buf, "VENTAS POR CAJERO");
-        cmd(&mut buf, BOLD_OFF);
+    cmd(&mut buf, BOLD_ON);
+    line(&mut buf, "VENTAS POR CAJERO");
+    cmd(&mut buf, BOLD_OFF);
+    if data.cashiers.is_empty() {
+        line(&mut buf, "Sin ventas por cajero");
+    } else {
         for c in &data.cashiers {
             let name = c.name.chars().take(18).collect::<String>();
             let label = format!("{} ({} ord)", name, c.count);
             let label_w = width - val_w - 1;
             line(&mut buf, &format!("{} {}", pad_right(&label, label_w), pad_left(&fmt_money(c.total), val_w)));
         }
-        line(&mut buf, &"-".repeat(width));
     }
+    line(&mut buf, &"-".repeat(width));
 
     // Top products
-    if !data.top_products.is_empty() {
-        cmd(&mut buf, BOLD_ON);
-        line(&mut buf, "TOP PRODUCTOS");
-        cmd(&mut buf, BOLD_OFF);
+    cmd(&mut buf, BOLD_ON);
+    line(&mut buf, "TOP PRODUCTOS");
+    cmd(&mut buf, BOLD_OFF);
+    if data.top_products.is_empty() {
+        line(&mut buf, "Sin datos");
+    } else {
         for (i, p) in data.top_products.iter().enumerate() {
             let name = p.name.chars().take(30).collect::<String>();
             let label = format!("{}. {}", i + 1, name);
             let lbl_w = width - 8;
             line(&mut buf, &format!("{} {}", pad_right(&label, lbl_w), pad_left(&format!("x{}", p.quantity), 6)));
         }
-        line(&mut buf, &"-".repeat(width));
     }
+    line(&mut buf, &"-".repeat(width));
 
     cmd(&mut buf, ALIGN_CENTER);
     line(&mut buf, &format!("Impreso: {}", chrono::Local::now().format("%d/%m/%Y %H:%M")));
@@ -1223,4 +1222,31 @@ pub fn build_report_escpos(data: &DailyReportPayload) -> Vec<u8> {
     }
 
     buf
+}
+
+pub fn build_test_report_escpos() -> Vec<u8> {
+    build_report_escpos(&DailyReportPayload {
+        date: "2026-07-15".into(),
+        total: 1234567.0,
+        count: 42,
+        avg_ticket: 29394.45,
+        cashiers: vec![
+            DailyCashierRow { name: "Cajero A".into(), total: 800000.0, count: 25 },
+            DailyCashierRow { name: "Cajero B".into(), total: 434567.0, count: 17 },
+        ],
+        top_products: vec![
+            DailyProductRow { name: "Hamburguesa".into(), quantity: 15 },
+            DailyProductRow { name: "Gaseosa".into(), quantity: 42 },
+            DailyProductRow { name: "Papas".into(), quantity: 23 },
+        ],
+        payment_breakdown: DailyPaymentBreakdown {
+            cash: 900000.0,
+            card: 134567.0,
+            transfer: 200000.0,
+            other: 0.0,
+            tiquetera: 0.0,
+        },
+        business_name: "RestoPro - TEST".into(),
+        nit: "123456789".into(),
+    })
 }

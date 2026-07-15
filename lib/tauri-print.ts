@@ -283,4 +283,9 @@ export async function printDailyReportNative(payload: DailyReportPayload): Promi
   return getInvoke()<PrintResult>("print_daily_report", { payload })
 }
 
+export async function printDailyReportTest(): Promise<PrintResult> {
+  if (!isTauri()) throw new Error("No estás en la app de escritorio")
+  return getInvoke()<PrintResult>("print_test_report")
+}
+
 

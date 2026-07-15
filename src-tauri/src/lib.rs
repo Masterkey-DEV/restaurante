@@ -113,6 +113,14 @@ fn print_daily_report(app: tauri::AppHandle, payload: print::DailyReportPayload)
     print::print_raw(&printer, &data)
 }
 
+#[tauri::command]
+fn print_test_report(app: tauri::AppHandle) -> Result<print::PrintResult, String> {
+    let printer = print::read_default(&app)?.ok_or("No hay impresora configurada. Seleccioná una primero.")?;
+    let data = print::build_test_report_escpos();
+    eprintln!("[print_test_report] ESC/POS buffer size: {} bytes", data.len());
+    print::print_raw(&printer, &data)
+}
+
 /// Ensures a stable JWT secret for this installation.
 /// It is saved to `<data_dir>/.jwt_secret` so tokens remain valid across restarts.
 fn ensure_jwt_secret(data_dir: &std::path::Path) {
@@ -159,7 +167,8 @@ pub fn run() {
             print_invoice,
             print_kitchen_order,
             print_test_page,
-            print_daily_report
+            print_daily_report,
+            print_test_report
         ])
         .setup(|app| {
             // 1. Resolve and create a stable data directory (C:\RestoProData by default).

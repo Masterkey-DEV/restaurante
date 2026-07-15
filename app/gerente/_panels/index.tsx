@@ -32,6 +32,7 @@ import {
   printTestPage,
   syncKitchenPrinter,
   printDailyReportNative,
+  printDailyReportTest,
 } from "@/lib/tauri-print"
 import { useReports } from "@/hooks/use-reports"
 
@@ -1861,6 +1862,23 @@ function DailyReportPrinter() {
     }
   }, [sales, cashierReport, dashboard, topProducts, date, avgTicket, paymentBreakdown, config])
 
+  const handlePrintTest = useCallback(async () => {
+    if (!isTauri()) {
+      toast.error("La impresión de tickets solo funciona en la app de escritorio")
+      return
+    }
+    try {
+      const result = await printDailyReportTest()
+      if (result.success) {
+        toast.success("Ticket de prueba impreso. Si no ves montos, el problema es formato de impresora.")
+      } else {
+        toast.warning(result.message || "No se pudo imprimir el ticket de prueba")
+      }
+    } catch (e: any) {
+      toast.error(e.message || "Error al imprimir ticket de prueba")
+    }
+  }, [])
+
   return (
     <Card>
       <CardHeader className="pb-2">
@@ -1881,6 +1899,9 @@ function DailyReportPrinter() {
           </div>
           <Button onClick={handlePrint} disabled={loading || !sales || !cashierReport || !dashboard}>
             {loading ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Cargando...</> : "Imprimir Ticket"}
+          </Button>
+          <Button variant="outline" onClick={handlePrintTest}>
+            Imprimir prueba
           </Button>
         </div>
 
