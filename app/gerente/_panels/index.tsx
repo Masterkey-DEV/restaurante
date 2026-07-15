@@ -30,6 +30,7 @@ import {
   isTauri,
   getDefaultPrinter,
   printTestPage,
+  syncKitchenPrinter,
 } from "@/lib/tauri-print"
 
 function formatCurrency(value: number) {
@@ -1534,7 +1535,17 @@ function ConfigPanel() {
       const payload = { ...form, include_iva: false, iva_percentage: 0 }
       const saved = await api.updateConfig(payload)
       setConfig(saved)
+      // Sincronizar impresora de cocina de la BD al archivo local de Tauri
+      if (isTauri()) {
+        try {
+          await syncKitchenPrinter()
+        } catch (e) {
+          console.error("Error sincronizando impresora de cocina:", e)
+        }
+      }
+      toast.success("Configuración guardada")
     } catch (e: any) {
+      toast.error(e.message || "Error al guardar configuración")
     }
     finally { setSaving(false) }
   }

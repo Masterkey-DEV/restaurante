@@ -39,16 +39,51 @@ fn print_invoice(app: tauri::AppHandle, payload: print::PrintPayload) -> Result<
     print::print_invoice(&app, payload)
 }
 
+fn read_kitchen_printer_from_db(state: &AppState) -> Result<Option<print::PrinterConfig>, String> {
+    let conn = state.db.conn.lock().map_err(|e| format!("DB lock error: {}", e))?;
+    let (ip, port): (Option<String>, Option<i32>) = conn
+        .query_row("SELECT kitchen_printer_ip, kitchen_printer_port FROM config LIMIT 1", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .map_err(|e| e.to_string())?;
+    match (ip, port) {
+        (Some(ip), port) if !ip.trim().is_empty() => {
+            let port = port.unwrap_or(9100) as u16;
+            Ok(Some(print::PrinterConfig::Tcp { ip: ip.trim().to_string(), port }))
+        }
+        _ => Ok(None),
+    }
+}
+
+fn sync_kitchen_printer_from_state(app: &tauri::AppHandle, state: &AppState) -> Result<(), String> {
+    let config = read_kitchen_printer_from_db(state)?;
+    if let Some(cfg) = config {
+        print::save_kitchen_config(app, &cfg)?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
-fn print_kitchen_order(app: tauri::AppHandle, payload: print::KitchenPrintPayload) -> Result<print::PrintResult, String> {
-    let config = print::read_kitchen_config(&app)?.ok_or("No hay impresora de cocina configurada.")?;
+fn sync_kitchen_printer_from_db(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Result<(), String> {
+    sync_kitchen_printer_from_state(&app, &state)
+}
+
+#[tauri::command]
+fn print_kitchen_order(app: tauri::AppHandle, state: tauri::State<'_, AppState>, payload: print::KitchenPrintPayload) -> Result<print::PrintResult, String> {
+    let config = match print::read_kitchen_config(&app)? {
+        Some(c) => c,
+        None => read_kitchen_printer_from_db(&state)?.ok_or("No hay impresora de cocina configurada.")?,
+    };
     let data = print::build_escpos_kitchen(&payload);
     print::dispatch_print(&config, &data)
 }
 
 #[tauri::command]
-fn check_kitchen_printer_status(app: tauri::AppHandle) -> Result<Option<String>, String> {
-    let config = print::read_kitchen_config(&app)?.ok_or("No hay impresora de cocina configurada.")?;
+fn check_kitchen_printer_status(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Result<Option<String>, String> {
+    let config = match print::read_kitchen_config(&app)? {
+        Some(c) => c,
+        None => read_kitchen_printer_from_db(&state)?.ok_or("No hay impresora de cocina configurada.")?,
+    };
     match config {
         print::PrinterConfig::Tcp { ip, port } => print::check_printer_paper_tcp(&ip, port),
         print::PrinterConfig::Usb { .. } => Ok(None),
@@ -119,6 +154,7 @@ pub fn run() {
             get_kitchen_printer,
             set_kitchen_printer,
             test_kitchen_printer,
+            sync_kitchen_printer_from_db,
             check_kitchen_printer_status,
             print_invoice,
             print_kitchen_order,
@@ -154,6 +190,11 @@ pub fn run() {
 
             // Keep state accessible to Tauri commands/menu events (for backups).
             app.manage(state.clone());
+
+            // 2a. Sync kitchen printer config from DB to Tauri local config file.
+            if let Err(e) = sync_kitchen_printer_from_state(app.handle(), &state) {
+                eprintln!("[Tauri] Failed to sync kitchen printer from DB: {}", e);
+            }
 
             // 3. Spawn the local Axum/SQLite server.
             let port: u16 = std::env::var("LOCAL_SERVER_PORT")

@@ -444,7 +444,7 @@ pub fn print_raw_tcp(ip: &str, port: u16, data: &[u8]) -> Result<PrintResult, St
     })?;
     let mut stream = TcpStream::connect_timeout(&socket_addr, Duration::from_secs(5)).map_err(|e| {
         eprintln!("[print] Impresora de cocina apagada o desconectada: {} -> {}", addr, e);
-        "Impresora de cocina apagada o desconectada".to_string()
+        format!("No se pudo conectar a la impresora de cocina {}. Verificá que esté encendida y conectada a la red ({}).", addr, e)
     })?;
     stream.set_write_timeout(Some(Duration::from_secs(5))).ok();
     stream.write_all(data).map_err(|e| {

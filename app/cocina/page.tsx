@@ -20,6 +20,7 @@ import {
   isTauri,
   getKitchenPrinter,
   setKitchenPrinter,
+  syncKitchenPrinter,
   printKitchenOrderNative,
   buildKitchenPrintPayload,
   tauriErrorMessage,
@@ -149,6 +150,7 @@ export default function CocinaPage() {
     let printingToast: string | number | undefined
     try {
       if (isTauri()) {
+        await syncKitchenPrinter()
         let kitchenPrinter = await getKitchenPrinter()
         // Fallback a config de la DB si no hay config local
         if (!kitchenPrinter && config?.kitchen_printer_ip) {

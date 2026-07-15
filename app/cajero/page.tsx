@@ -18,7 +18,7 @@ import { Button } from "@/components/ui/button"
 import { Suspense } from "react"
 import { createRealtime } from "@/lib/realtime"
 import { getNetworkState } from "@/lib/network"
-import { isTauri, printKitchenOrderNative, getKitchenPrinter, setKitchenPrinter, checkKitchenPrinterStatus, tauriErrorMessage, type KitchenPrintPayload, type PrinterConfig } from "@/lib/tauri-print"
+import { isTauri, printKitchenOrderNative, getKitchenPrinter, setKitchenPrinter, checkKitchenPrinterStatus, syncKitchenPrinter, tauriErrorMessage, type KitchenPrintPayload, type PrinterConfig } from "@/lib/tauri-print"
 import type { TiqueteraUser, RestaurantConfig } from "@/lib/types"
 
 interface ProductoDisplay {
@@ -656,9 +656,12 @@ function CajeroContent() {
   const handleReprintKitchen = async () => {
     if (!lastKitchenTicket) return
     try {
+      if (isTauri()) {
+        await syncKitchenPrinter()
+      }
       const kitchenConfig = await getKitchenPrinter()
       if (!kitchenConfig) {
-        toast.warning("No hay impresora de cocina configurada. Configurala en la pantalla de Cocina.")
+        toast.warning("No hay impresora de cocina configurada. Configurala en Configuración > Impresora de Cocina.")
         return
       }
       const result = await printKitchenOrderNative(lastKitchenTicket)
@@ -717,12 +720,8 @@ function CajeroContent() {
       const invoice = await api.getInvoiceByOrderId(order.id)
       if (invoice) {
         invoiceId = invoice.id
-        if (hasCustomerData) {
-          toast.success(`Factura ${invoice.invoice_number} generada exitosamente`)
-        } else {
-          toast.success("Pago procesado exitosamente")
-        }
       }
+      const change = (paymentResult as any)?.change || 0
       const kitchenPayload: KitchenPrintPayload = {
         business_name: config?.business_name || "Restaurante",
         nit: config?.nit || "",
@@ -740,47 +739,37 @@ function CajeroContent() {
           })),
       }
       setLastKitchenTicket(kitchenPayload)
-      // Imprimir comanda en segundo plano para no congelar la app si la impresora no responde
+
+      // Imprimir comanda en cocina y mostrar confirmación combinada (pago + cocina).
+      // El pago ya quedó registrado; si la impresora falla, se informa pero no se bloquea.
+      let kitchenStatus: { ok: boolean; message: string; paper?: "ok" | "low" | "out" | null } = { ok: false, message: "" }
       if (isTauri()) {
-        setTimeout(() => {
-          getKitchenPrinter().then(async (kitchenConfig) => {
-            let finalConfig = kitchenConfig
-            // Fallback a config de la DB si no hay config local
-            if (!finalConfig && config?.kitchen_printer_ip) {
-              try {
-                const dbConfig: PrinterConfig = {
-                  type: "tcp",
-                  ip: config.kitchen_printer_ip,
-                  port: config.kitchen_printer_port || 9100,
-                }
-                await setKitchenPrinter(dbConfig)
-                finalConfig = dbConfig
-              } catch (e) {
-                toast.error(tauriErrorMessage(e) || "Error al guardar impresora de cocina")
-                return
-              }
-            }
-            if (!finalConfig) {
-              toast.warning("No hay impresora de cocina configurada. Configurala en la pantalla de Cocina o en Configuración > Impresora de Cocina.")
-              return
-            }
-            printKitchenOrderNative(kitchenPayload)
-              .then((result) => {
-                if (!result.success) {
-                  toast.warning(result.message || "La comanda no se pudo imprimir")
-                  return
-                }
-                if (result.paper === "out") {
-                  toast.warning("Comanda enviada pero la impresora de cocina NO TIENE PAPEL")
-                } else if (result.paper === "low") {
-                  toast.warning("Comanda impresa. La impresora de cocina tiene poco papel")
-                } else {
-                  toast.success(result.message || "Comanda impresa correctamente en cocina")
-                }
-              })
-              .catch((e) => toast.error(tauriErrorMessage(e) || "Error al enviar comanda a cocina"))
-          })
-        }, 0)
+        try {
+          await syncKitchenPrinter()
+          const result = await printKitchenOrderNative(kitchenPayload)
+          kitchenStatus = { ok: result.success, message: result.message, paper: result.paper as any }
+        } catch (e) {
+          kitchenStatus = { ok: false, message: tauriErrorMessage(e) }
+        }
+      }
+
+      const mainMsg = invoice
+        ? (hasCustomerData ? `Factura ${invoice.invoice_number} generada` : "Pago procesado exitosamente")
+        : "Pago procesado exitosamente"
+      const changeText = change > 0 ? `Cambio: ${formatCOP(change)}` : ""
+      if (kitchenStatus.ok) {
+        if (kitchenStatus.paper === "out") {
+          toast.warning(`${mainMsg}\n${changeText}\n⚠️ Comanda enviada pero la impresora de cocina NO TIENE PAPEL`)
+        } else if (kitchenStatus.paper === "low") {
+          toast.warning(`${mainMsg}\n${changeText}\n⚠️ Comanda enviada. La impresora de cocina tiene poco papel`)
+        } else {
+          toast.success(`${mainMsg}\n${changeText}\n🖨️ ${kitchenStatus.message || "Comanda enviada a cocina"}`)
+        }
+      } else if (kitchenStatus.message) {
+        // Impresión de cocina falló o no hay impresora configurada, pero el pago sí quedó.
+        toast.warning(`${mainMsg}\n${changeText}\n⚠️ ${kitchenStatus.message}`)
+      } else {
+        toast.success(`${mainMsg}\n${changeText}`)
       }
 
       setOrderItems([])
@@ -791,7 +780,6 @@ function CajeroContent() {
       setSelectedTiqueteraId("")
       setPaymentModalOpen(false)
       refreshLiveTotals()
-      const change = (paymentResult as any)?.change || 0
       const params = new URLSearchParams()
       if (change > 0) params.set("change", String(change))
       params.set("autoPrint", "true")

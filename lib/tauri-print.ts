@@ -84,6 +84,11 @@ export async function checkKitchenPrinterStatus(): Promise<string | null> {
   return getInvoke()<string | null>("check_kitchen_printer_status")
 }
 
+export async function syncKitchenPrinter(): Promise<void> {
+  if (!isTauri()) return
+  return getInvoke()("sync_kitchen_printer_from_db")
+}
+
 export interface PrintResult {
   success: boolean
   message: string
