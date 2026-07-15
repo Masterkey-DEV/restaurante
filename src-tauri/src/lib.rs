@@ -62,8 +62,17 @@ fn print_test_page(app: tauri::AppHandle, printer_name: Option<String>) -> Resul
 
 #[tauri::command]
 fn print_daily_report(app: tauri::AppHandle, payload: print::DailyReportPayload) -> Result<print::PrintResult, String> {
+    eprintln!("[print_daily_report] payload: date={} total={} count={} avg_ticket={} cashiers_len={} top_products_len={} business_name={} nit={}",
+        payload.date, payload.total, payload.count, payload.avg_ticket, payload.cashiers.len(), payload.top_products.len(), payload.business_name, payload.nit);
+    for c in &payload.cashiers {
+        eprintln!("[print_daily_report] cashier: name={} total={} count={}", c.name, c.total, c.count);
+    }
+    for p in &payload.top_products {
+        eprintln!("[print_daily_report] product: name={} quantity={}", p.name, p.quantity);
+    }
     let printer = print::read_default(&app)?.ok_or("No hay impresora configurada. Seleccioná una primero.")?;
     let data = print::build_report_escpos(&payload);
+    eprintln!("[print_daily_report] ESC/POS buffer size: {} bytes", data.len());
     print::print_raw(&printer, &data)
 }
 

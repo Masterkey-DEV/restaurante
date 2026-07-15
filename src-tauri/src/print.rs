@@ -1116,6 +1116,8 @@ pub fn build_report_escpos(data: &DailyReportPayload) -> Vec<u8> {
     let mut buf = Vec::new();
     let val_w = 12;
 
+    // Feed blank line + INIT so printer is in a known state
+    cmd(&mut buf, &[LF]);
     cmd(&mut buf, INIT);
     cmd(&mut buf, CP1252);
 
@@ -1178,6 +1180,13 @@ pub fn build_report_escpos(data: &DailyReportPayload) -> Vec<u8> {
     line(&mut buf, &format!("Impreso: {}", chrono::Local::now().format("%d/%m/%Y %H:%M")));
     cmd(&mut buf, &[0x1B, 0x64, 3]);
     cmd(&mut buf, CUT);
+
+    // Dump buffer to debug file for inspection
+    if let Ok(mut p) = std::env::current_dir() {
+        p.push("report_escpos.bin");
+        let _ = std::fs::write(&p, &buf);
+        eprintln!("[build_report_escpos] buffer dumped to: {:?} ({} bytes)", p, buf.len());
+    }
 
     buf
 }

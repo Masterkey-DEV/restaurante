@@ -6,6 +6,7 @@ import { toast } from "sonner"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { cn, todayLocal, localDayRange } from "@/lib/utils"
+import { formatCOP } from "@/lib/format"
 import { useReports } from "@/hooks/use-reports"
 import { useAuth } from "@/components/auth-provider"
 import { printReport } from "@/components/report-print"
@@ -88,6 +89,10 @@ export default function ReportsPage() {
         toast.warning("No hay ventas para imprimir en la fecha seleccionada")
         return
       }
+      toast.info(
+        `Enviando a impresora: ${formatCOP(payload.total)} en ${payload.count} órdenes | ${payload.cashiers.length} cajeros | ${payload.top_products.length} productos`,
+        { duration: 4000 }
+      )
       console.log("[Reports] handlePrint Tauri payload:", payload)
       try {
         const result = await printDailyReportNative(payload)
@@ -126,6 +131,10 @@ export default function ReportsPage() {
       toast.warning("No hay ventas para imprimir en la fecha seleccionada")
       return
     }
+    toast.info(
+      `Enviando a impresora: ${formatCOP(payload.total)} en ${payload.count} órdenes | ${payload.cashiers.length} cajeros | ${payload.top_products.length} productos`,
+      { duration: 4000 }
+    )
     console.log("[Reports] handlePrintTicket payload:", payload)
     try {
       const result = await printDailyReportNative(payload)
