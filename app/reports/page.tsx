@@ -53,7 +53,10 @@ export default function ReportsPage() {
 
   const buildDailyPayload = useCallback((): DailyReportPayload | null => {
     if (!sales || !cashierReport) return null
-    const avgTicket = sales.count > 0 ? sales.total / sales.count : 0
+    // Usar los valores del dashboard para que coincidan con la pantalla.
+    const displayTotal = dashboard?.totalSales ?? sales.total ?? 0
+    const displayCount = dashboard?.orderCount ?? sales.count ?? 0
+    const avgTicket = displayCount > 0 ? displayTotal / displayCount : 0
     const safeTop = topProducts.slice(0, 5).map((p: any) => {
       const prod = Array.isArray(p) && p.length > 1 ? p[1] : p
       return {
@@ -64,8 +67,8 @@ export default function ReportsPage() {
     const payment = dashboard?.paymentBreakdown
     const payload: DailyReportPayload = {
       date,
-      total: Number(sales.total || 0),
-      count: Number(sales.count || 0),
+      total: Number(displayTotal || 0),
+      count: Number(displayCount || 0),
       avg_ticket: avgTicket,
       cashiers: (cashierReport.cashiers || []).map((c) => ({
         name: String(c.name || ""),

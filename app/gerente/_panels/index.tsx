@@ -1821,10 +1821,11 @@ function DailyReportPrinter() {
         quantity: Number(prod?.quantity || 0),
       }
     })
+    // Usar los mismos valores del dashboard para que el ticket coincida con la pantalla.
     const payload = {
       date,
-      total: Number(sales.total || 0),
-      count: Number(sales.count || 0),
+      total: Number(totalSales || 0),
+      count: Number(orderCount || 0),
       avg_ticket: avgTicket,
       cashiers: (cashierReport.cashiers || []).map((c) => ({
         name: String(c.name || ""),

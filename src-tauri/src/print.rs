@@ -1122,11 +1122,10 @@ pub struct DailyProductRow {
 }
 
 pub fn build_report_escpos(data: &DailyReportPayload) -> Vec<u8> {
-    // Compact 48-column layout for 80mm paper. If the printer is 58mm, the
-    // driver/Windows usually scales down or wraps. We keep values in a fixed
-    // 12-char column and truncate labels when amounts overflow.
+    // 48-column layout. val_w=15 permite montos grandes como $99.999.999.999
+    // sin que se corten. La etiqueta se ajusta automáticamente a width-val_w-1.
     let width = 48;
-    let val_w = 12;
+    let val_w = 15;
     let mut buf = Vec::new();
 
     // Feed blank line + INIT so printer is in a known state
