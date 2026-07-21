@@ -2285,14 +2285,19 @@ function CreditNotesViewer() {
   const [notes, setNotes] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const [usersMap, setUsersMap] = useState<Record<string, string>>({})
+  const [date, setDate] = useState<string>(todayLocal())
 
-  const fetch = () => {
+  const isToday = date === todayLocal()
+  // When viewing today, pass empty dates so backend uses cash register session start
+  const fetch = useCallback(() => {
     setLoading(true)
-    api.getCreditNotes()
+    const from = isToday ? '' : new Date(`${date}T00:00:00`).toISOString()
+    const to = isToday ? '' : new Date(`${date}T23:59:59.999`).toISOString()
+    api.getCreditNotes(from, to)
       .then((res) => setNotes(res.data))
       .catch(() => {})
       .finally(() => setLoading(false))
-  }
+  }, [date, isToday])
 
   useEffect(() => {
     fetch()
@@ -2301,7 +2306,7 @@ function CreditNotesViewer() {
       for (const u of users) map[u.id] = u.name
       setUsersMap(map)
     }).catch(() => {})
-  }, [])
+  }, [fetch])
 
   return (
     <Card>
@@ -2310,7 +2315,18 @@ function CreditNotesViewer() {
           <Receipt className="h-5 w-5" />
           Notas de Crédito / Recibos Anulados
         </CardTitle>
-        <Button variant="outline" size="sm" onClick={fetch}><Search className="h-3 w-3 mr-1" />Actualizar</Button>
+        <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1">
+            <Calendar className="h-4 w-4 text-muted-foreground" />
+            <input
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              className="h-8 px-2 text-xs rounded-lg border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/50"
+            />
+          </div>
+          <Button variant="outline" size="sm" onClick={fetch}><Search className="h-3 w-3 mr-1" />Actualizar</Button>
+        </div>
       </CardHeader>
       <CardContent>
         {loading ? (

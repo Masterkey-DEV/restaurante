@@ -1816,18 +1816,22 @@ pub async fn create_credit_note(
 pub async fn get_credit_notes(
     State(state): State<AppState>,
     user: AuthUser,
+    Query(q): Query<ReportQuery>,
 ) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
     require_role(&user, &["gerente", "cajero"])?;
     let db = state.db.conn.lock().unwrap();
+    let from = q.from.filter(|s| !s.is_empty()).unwrap_or_else(|| get_current_session_start(&db));
+    let to = q.to.filter(|s| !s.is_empty()).unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
     let mut stmt = db.prepare(
         "SELECT cn.id, cn.invoice_id, cn.credit_note_number, cn.reason, cn.total, cn.user_id, cn.created_at, u.name as user_name, i.invoice_number \
          FROM credit_notes cn \
          LEFT JOIN users u ON u.id = cn.user_id \
          LEFT JOIN invoices i ON i.id = cn.invoice_id \
+         WHERE cn.created_at >= ?1 AND cn.created_at <= ?2 \
          ORDER BY cn.created_at DESC LIMIT 100"
     ).map_err(|e| err(&e))?;
     let notes: Vec<serde_json::Value> = stmt
-        .query_map([], |row| {
+        .query_map(rusqlite::params![from, to], |row| {
             Ok(json!({
                 "id": row.get::<_, String>(0)?,
                 "invoice_id": row.get::<_, String>(1)?,

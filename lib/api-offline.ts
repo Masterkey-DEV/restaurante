@@ -401,7 +401,11 @@ export const apiOffline = {
   getInvoice: (id: string) => apiFetch<Invoice>(`/invoices/${id}`),
   createInvoice: (data: Partial<Invoice>) => apiFetch<Invoice>('/invoices', { method: 'POST', body: JSON.stringify(data) }),
   createCreditNote: (data: any) => apiFetch<any>('/invoices/credit-note', { method: 'POST', body: JSON.stringify(data) }),
-  getCreditNotes: () => apiFetch<{ data: any[] }>('/invoices/credit-notes'),
+  getCreditNotes: (from?: string, to?: string) => {
+    const sp = new URLSearchParams()
+    if (from) sp.set('from', from); if (to) sp.set('to', to)
+    return apiFetch<{ data: any[] }>(`/invoices/credit-notes?${sp}`)
+  },
   resendInvoiceEmail: (id: string) => apiFetch<{ message: string }>(`/invoices/resend-email/${id}`, { method: 'POST' }),
 
   // ── Inventory ───────────────────────────────────────
