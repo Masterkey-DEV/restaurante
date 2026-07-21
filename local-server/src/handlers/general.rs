@@ -1210,11 +1210,19 @@ pub async fn get_reports_product_profitability(
 
     let mut stmt = db.prepare(&format!(
         "SELECT p.id, p.name, COALESCE(c.name,'General'), \
-         COALESCE(rev.qty,0), COALESCE(rev.revenue,0), COALESCE(cst.cost,0) \
+         COALESCE(rev.qty,0), COALESCE(rev.gross_revenue,0), COALESCE(rev.item_discount,0), COALESCE(rev.revenue,0), \
+         COALESCE(rev.order_discount,0), COALESCE(rev.delivery_fee,0), COALESCE(rev.container_fee,0), COALESCE(cst.cost,0) \
          FROM products p \
          LEFT JOIN categories c ON c.id = p.category_id \
          LEFT JOIN ( \
-             SELECT oi.product_id, SUM(oi.quantity) as qty, SUM(oi.quantity * oi.unit_price - oi.discount) as revenue \
+             SELECT oi.product_id, \
+                 SUM(oi.quantity) as qty, \
+                 SUM(oi.quantity * oi.unit_price) as gross_revenue, \
+                 SUM(oi.discount) as item_discount, \
+                 SUM(oi.quantity * oi.unit_price - oi.discount) as revenue, \
+                 SUM(COALESCE(o.discount,0) * (oi.quantity * oi.unit_price - oi.discount) / NULLIF(o.subtotal,0)) as order_discount, \
+                 SUM(COALESCE(o.delivery_fee,0) * (oi.quantity * oi.unit_price - oi.discount) / NULLIF(o.subtotal,0)) as delivery_fee, \
+                 SUM(COALESCE(o.container_fee,0) * (oi.quantity * oi.unit_price - oi.discount) / NULLIF(o.subtotal,0)) as container_fee \
              FROM order_items oi JOIN orders o ON o.id = oi.order_id \
              WHERE {} AND NOT ({}) AND o.created_at >= ?1 AND o.created_at <= ?2 \
              GROUP BY oi.product_id \
@@ -1229,7 +1237,7 @@ pub async fn get_reports_product_profitability(
         STATUS_FILTER, TIQ_ONLY, STATUS_FILTER, TIQ_ONLY
     )).map_err(|e| err(&e))?;
 
-    let rows: Vec<(String, String, String, f64, f64, f64)> = stmt
+    let rows: Vec<(String, String, String, f64, f64, f64, f64, f64, f64, f64, f64)> = stmt
         .query_map(rusqlite::params![&from, &to], |row| {
             Ok((
                 row.get(0)?,
@@ -1238,15 +1246,20 @@ pub async fn get_reports_product_profitability(
                 row.get(3)?,
                 row.get(4)?,
                 row.get(5)?,
+                row.get(6)?,
+                row.get(7)?,
+                row.get(8)?,
+                row.get(9)?,
+                row.get(10)?,
             ))
         })
         .map_err(|e| err(&e))?
         .filter_map(|r| r.ok())
         .collect();
 
-    let data: Vec<serde_json::Value> = rows.into_iter().map(|(id, name, category, qty, revenue, cost)| {
-        let margin = revenue - cost;
-        json!({ "product_id": id, "product": name, "category": category, "quantity_sold": qty, "revenue": revenue, "cost": cost, "margin": margin, "margin_pct": if revenue > 0.0 { (margin / revenue * 100.0).round() } else { 0.0 } })
+    let data: Vec<serde_json::Value> = rows.into_iter().map(|(id, name, category, qty, gross_revenue, item_discount, revenue, order_discount, delivery_fee, container_fee, cost)| {
+        let margin = revenue + delivery_fee + container_fee - order_discount - cost;
+        json!({ "product_id": id, "product": name, "category": category, "quantity_sold": qty, "gross_revenue": gross_revenue, "item_discount": item_discount, "revenue": revenue, "order_discount": order_discount, "delivery_fee": delivery_fee, "container_fee": container_fee, "cost": cost, "margin": margin, "margin_pct": if revenue > 0.0 { (margin / revenue * 100.0).round() } else { 0.0 } })
     }).collect();
     Ok(Json(json!({ "data": data, "from": from, "to": to })))
 }
@@ -1266,7 +1279,11 @@ pub async fn get_reports_product_hour(
     const TIQ_ONLY: &str = "EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type = 'tiquetera') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type != 'tiquetera')";
 
     let mut stmt = db.prepare(&format!(
-        "SELECT p.name, CAST(strftime('%H', o.created_at) AS INTEGER), SUM(oi.quantity), SUM(oi.quantity * oi.unit_price - oi.discount) \
+        "SELECT p.name, CAST(strftime('%H', o.created_at) AS INTEGER), SUM(oi.quantity), \
+         SUM(oi.quantity * oi.unit_price - oi.discount), \
+         SUM(COALESCE(o.discount,0) * (oi.quantity * oi.unit_price - oi.discount) / NULLIF(o.subtotal,0)), \
+         SUM(COALESCE(o.delivery_fee,0) * (oi.quantity * oi.unit_price - oi.discount) / NULLIF(o.subtotal,0)), \
+         SUM(COALESCE(o.container_fee,0) * (oi.quantity * oi.unit_price - oi.discount) / NULLIF(o.subtotal,0)) \
          FROM order_items oi \
          JOIN products p ON p.id = oi.product_id \
          JOIN orders o ON o.id = oi.order_id \
@@ -1275,16 +1292,16 @@ pub async fn get_reports_product_hour(
         STATUS_FILTER, TIQ_ONLY
     )).map_err(|e| err(&e))?;
 
-    let rows: Vec<(String, i32, f64, f64)> = stmt
+    let rows: Vec<(String, i32, f64, f64, f64, f64, f64)> = stmt
         .query_map(rusqlite::params![&from, &to], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?))
         })
         .map_err(|e| err(&e))?
         .filter_map(|r| r.ok())
         .collect();
 
-    let data: Vec<serde_json::Value> = rows.into_iter().map(|(name, hour, qty, revenue)| {
-        json!({ "product": name, "hour": hour, "quantity": qty, "revenue": revenue })
+    let data: Vec<serde_json::Value> = rows.into_iter().map(|(name, hour, qty, revenue, order_discount, delivery_fee, container_fee)| {
+        json!({ "product": name, "hour": hour, "quantity": qty, "revenue": revenue, "order_discount": order_discount, "delivery_fee": delivery_fee, "container_fee": container_fee })
     }).collect();
     Ok(Json(json!({ "data": data, "from": from, "to": to })))
 }
@@ -1304,7 +1321,10 @@ pub async fn get_reports_category_payment(
 
     let mut stmt = db.prepare(&format!(
         "SELECT COALESCE(c.name,'General') as category, p.type, \
-         COALESCE(SUM(p.amount * (oi.quantity * oi.unit_price - oi.discount) / NULLIF(o.subtotal,0)),0) \
+         COALESCE(SUM(p.amount * (oi.quantity * oi.unit_price - oi.discount) / NULLIF(o.subtotal,0)),0), \
+         COALESCE(SUM(o.discount * (oi.quantity * oi.unit_price - oi.discount) / NULLIF(o.subtotal,0)),0), \
+         COALESCE(SUM(o.delivery_fee * (oi.quantity * oi.unit_price - oi.discount) / NULLIF(o.subtotal,0)),0), \
+         COALESCE(SUM(o.container_fee * (oi.quantity * oi.unit_price - oi.discount) / NULLIF(o.subtotal,0)),0) \
          FROM payments p \
          JOIN orders o ON o.id = p.order_id \
          JOIN order_items oi ON oi.order_id = o.id \
@@ -1315,16 +1335,16 @@ pub async fn get_reports_category_payment(
         STATUS_FILTER
     )).map_err(|e| err(&e))?;
 
-    let rows: Vec<(String, String, f64)> = stmt
+    let rows: Vec<(String, String, f64, f64, f64, f64)> = stmt
         .query_map(rusqlite::params![&from, &to], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?))
         })
         .map_err(|e| err(&e))?
         .filter_map(|r| r.ok())
         .collect();
 
-    let data: Vec<serde_json::Value> = rows.into_iter().map(|(category, payment_type, amount)| {
-        json!({ "category": category, "payment_type": payment_type, "amount": amount })
+    let data: Vec<serde_json::Value> = rows.into_iter().map(|(category, payment_type, amount, order_discount, delivery_fee, container_fee)| {
+        json!({ "category": category, "payment_type": payment_type, "amount": amount, "order_discount": order_discount, "delivery_fee": delivery_fee, "container_fee": container_fee })
     }).collect();
     Ok(Json(json!({ "data": data, "from": from, "to": to })))
 }
@@ -1344,10 +1364,19 @@ pub async fn get_reports_recipe_variance(
     const TIQ_ONLY: &str = "EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type = 'tiquetera') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type != 'tiquetera')";
 
     let mut stmt = db.prepare(&format!(
-        "SELECT p.id, p.name, COALESCE(rev.qty,0), COALESCE(rev.revenue,0), COALESCE(tc.theoretical_cost_per_unit,0), COALESCE(ac.actual_cost,0) \
+        "SELECT p.id, p.name, COALESCE(rev.qty,0), COALESCE(rev.gross_revenue,0), COALESCE(rev.item_discount,0), COALESCE(rev.revenue,0), \
+         COALESCE(rev.order_discount,0), COALESCE(rev.delivery_fee,0), COALESCE(rev.container_fee,0), \
+         COALESCE(tc.theoretical_cost_per_unit,0), COALESCE(ac.actual_cost,0) \
          FROM products p \
          LEFT JOIN ( \
-             SELECT oi.product_id, SUM(oi.quantity) as qty, SUM(oi.quantity * oi.unit_price - oi.discount) as revenue \
+             SELECT oi.product_id, \
+                 SUM(oi.quantity) as qty, \
+                 SUM(oi.quantity * oi.unit_price) as gross_revenue, \
+                 SUM(oi.discount) as item_discount, \
+                 SUM(oi.quantity * oi.unit_price - oi.discount) as revenue, \
+                 SUM(COALESCE(o.discount,0) * (oi.quantity * oi.unit_price - oi.discount) / NULLIF(o.subtotal,0)) as order_discount, \
+                 SUM(COALESCE(o.delivery_fee,0) * (oi.quantity * oi.unit_price - oi.discount) / NULLIF(o.subtotal,0)) as delivery_fee, \
+                 SUM(COALESCE(o.container_fee,0) * (oi.quantity * oi.unit_price - oi.discount) / NULLIF(o.subtotal,0)) as container_fee \
              FROM order_items oi JOIN orders o ON o.id = oi.order_id \
              WHERE {} AND NOT ({}) AND o.created_at >= ?1 AND o.created_at <= ?2 \
              GROUP BY oi.product_id \
@@ -1367,7 +1396,7 @@ pub async fn get_reports_recipe_variance(
         STATUS_FILTER, TIQ_ONLY, STATUS_FILTER, TIQ_ONLY
     )).map_err(|e| err(&e))?;
 
-    let rows: Vec<(String, String, f64, f64, f64, f64)> = stmt
+    let rows: Vec<(String, String, f64, f64, f64, f64, f64, f64, f64, f64, f64)> = stmt
         .query_map(rusqlite::params![&from, &to], |row| {
             Ok((
                 row.get(0)?,
@@ -1376,16 +1405,22 @@ pub async fn get_reports_recipe_variance(
                 row.get(3)?,
                 row.get(4)?,
                 row.get(5)?,
+                row.get(6)?,
+                row.get(7)?,
+                row.get(8)?,
+                row.get(9)?,
+                row.get(10)?,
             ))
         })
         .map_err(|e| err(&e))?
         .filter_map(|r| r.ok())
         .collect();
 
-    let data: Vec<serde_json::Value> = rows.into_iter().map(|(_id, name, qty, revenue, tc_unit, actual)| {
+    let data: Vec<serde_json::Value> = rows.into_iter().map(|(_id, name, qty, gross_revenue, item_discount, revenue, order_discount, delivery_fee, container_fee, tc_unit, actual)| {
         let theoretical = qty * tc_unit;
         let variance = actual - theoretical;
-        json!({ "product": name, "quantity_sold": qty, "revenue": revenue, "theoretical_cost": theoretical, "actual_cost": actual, "variance": variance, "variance_pct": if theoretical > 0.0 { (variance / theoretical * 100.0).round() } else { 0.0 } })
+        let net_contribution = revenue + delivery_fee + container_fee - order_discount - actual;
+        json!({ "product": name, "quantity_sold": qty, "gross_revenue": gross_revenue, "item_discount": item_discount, "revenue": revenue, "order_discount": order_discount, "delivery_fee": delivery_fee, "container_fee": container_fee, "theoretical_cost": theoretical, "actual_cost": actual, "variance": variance, "variance_pct": if theoretical > 0.0 { (variance / theoretical * 100.0).round() } else { 0.0 }, "net_contribution": net_contribution })
     }).collect();
     Ok(Json(json!({ "data": data, "from": from, "to": to })))
 }
