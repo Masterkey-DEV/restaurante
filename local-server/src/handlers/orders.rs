@@ -507,7 +507,12 @@ pub async fn split_bill(
         .unwrap_or(0.0);
     if total_paid >= order_total - 50.0 {
         db.execute(
-            "UPDATE orders SET status = 'EN_COLA_COCINA' WHERE id = ?1",
+            "UPDATE orders SET status = 'LISTO', ready_at = ?1 WHERE id = ?2",
+            rusqlite::params![&now, &req.order_id],
+        )
+        .ok();
+        db.execute(
+            "UPDATE order_items SET status = 'listo' WHERE order_id = ?1 AND status NOT IN ('listo','entregado','cancelado')",
             [&req.order_id],
         )
         .ok();
@@ -950,6 +955,10 @@ fn create_auto_invoice(
             rusqlite::params![ii_id, invoice_id, pid, pname.as_deref().unwrap_or("Producto"), qty, price, iva_pct, amt * (*iva_pct / 100.0), amt],
         ).ok();
     }
+    db.execute(
+        "UPDATE invoices SET email_sent = 1, sent_at = ?1 WHERE id = ?2",
+        rusqlite::params![now, invoice_id],
+    ).ok();
 }
 
 fn err(e: &rusqlite::Error) -> (axum::http::StatusCode, Json<ErrorResponse>) {

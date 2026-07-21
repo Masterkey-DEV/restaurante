@@ -127,7 +127,12 @@ pub async fn create_payment(
     let new_paid = paid_so_far + req.amount;
     if new_paid >= order_total {
         tx.execute(
-            "UPDATE orders SET status = 'EN_COLA_COCINA' WHERE id = ?1",
+            "UPDATE orders SET status = 'LISTO', ready_at = ?1 WHERE id = ?2",
+            rusqlite::params![&now, &req.order_id],
+        )
+        .ok();
+        tx.execute(
+            "UPDATE order_items SET status = 'listo' WHERE order_id = ?1 AND status NOT IN ('listo','entregado','cancelado')",
             [&req.order_id],
         )
         .ok();
@@ -313,7 +318,12 @@ pub async fn create_mixed_payment(
 
     if new_paid >= order_total {
         tx.execute(
-            "UPDATE orders SET status = 'EN_COLA_COCINA' WHERE id = ?1",
+            "UPDATE orders SET status = 'LISTO', ready_at = ?1 WHERE id = ?2",
+            rusqlite::params![&now, &req.order_id],
+        )
+        .ok();
+        tx.execute(
+            "UPDATE order_items SET status = 'listo' WHERE order_id = ?1 AND status NOT IN ('listo','entregado','cancelado')",
             [&req.order_id],
         )
         .ok();
@@ -413,6 +423,10 @@ fn create_invoice(
             rusqlite::params![ii_id, invoice_id, pid, pname.as_deref().unwrap_or("Producto"), qty, price, iva_pct, 0.0, amt],
         ).ok();
     }
+    db.execute(
+        "UPDATE invoices SET email_sent = 1, sent_at = ?1 WHERE id = ?2",
+        rusqlite::params![now, invoice_id],
+    ).ok();
 }
 
 fn validate_tiquetera_user(
