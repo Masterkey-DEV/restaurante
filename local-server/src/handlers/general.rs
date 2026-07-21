@@ -268,7 +268,7 @@ pub async fn get_dashboard(
             STATUS_FILTER
         );
         if range {
-            format!("{} AND p.created_at >= ?1 AND p.created_at <= ?2", base)
+            format!("{} AND o.created_at >= ?1 AND o.created_at <= ?2", base)
         } else {
             base
         }
