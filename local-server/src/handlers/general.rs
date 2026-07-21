@@ -341,8 +341,12 @@ pub async fn get_inventory(
 ) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
     let db = state.db.conn.lock().unwrap();
     let mut stmt = db.prepare(
-        "SELECT i.id, i.product_id, i.stock_current, i.stock_minimum, i.cost, i.unit_of_measure, i.supplier_id, p.name, p.code, s.name \
-         FROM inventory i LEFT JOIN products p ON i.product_id = p.id LEFT JOIN suppliers s ON i.supplier_id = s.id ORDER BY p.name"
+        "SELECT i.id, i.product_id, i.stock_current, i.stock_minimum, i.cost, i.unit_of_measure, i.supplier_id, p.name, p.code, s.name, COALESCE(sold.qty,0) \
+         FROM inventory i \
+         LEFT JOIN products p ON i.product_id = p.id \
+         LEFT JOIN suppliers s ON i.supplier_id = s.id \
+         LEFT JOIN (SELECT product_id, SUM(quantity) as qty FROM inventory_movements WHERE type='venta' GROUP BY product_id) sold ON sold.product_id = i.product_id \
+         ORDER BY p.name"
     ).map_err(|e| err(&e))?;
     let items: Vec<serde_json::Value> = stmt.query_map([], |row| {
         let product_name: Option<String> = row.get(7)?;
@@ -356,6 +360,7 @@ pub async fn get_inventory(
             "cost": row.get::<_, f64>(4)?,
             "unit_of_measure": row.get::<_, String>(5)?,
             "supplier_id": row.get::<_, Option<String>>(6)?,
+            "consumed": row.get::<_, f64>(10)?,
             "products": product_name.map(|name| json!({ "name": name, "code": product_code.clone().unwrap_or_default() })),
             "suppliers": supplier_name.map(|name| json!({ "name": name })),
         }))

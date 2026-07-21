@@ -796,6 +796,7 @@ function InventarioPanel({ setTab }: { setTab?: (tab: string) => void }) {
           <thead><tr className="border-b">
             <th className="text-left p-3 text-sm font-medium text-muted-foreground">Insumo</th>
             <th className="text-center p-3 text-sm font-medium text-muted-foreground">Stock</th>
+            <th className="text-center p-3 text-sm font-medium text-muted-foreground">Consumido</th>
             <th className="text-center p-3 text-sm font-medium text-muted-foreground">Mínimo</th>
             <th className="text-center p-3 text-sm font-medium text-muted-foreground">Costo</th>
             <th className="text-center p-3 text-sm font-medium text-muted-foreground">U. Medida</th>
@@ -803,7 +804,7 @@ function InventarioPanel({ setTab }: { setTab?: (tab: string) => void }) {
           </tr></thead>
           <tbody>
             {filtered.length === 0 ? (
-              <tr><td colSpan={6} className="p-8 text-center text-muted-foreground">Sin inventario</td></tr>
+              <tr><td colSpan={7} className="p-8 text-center text-muted-foreground">Sin inventario</td></tr>
             ) : filtered.map((item) => {
               const isLow = Number(item.stock_current) <= Number(item.stock_minimum)
               return (
@@ -812,6 +813,7 @@ function InventarioPanel({ setTab }: { setTab?: (tab: string) => void }) {
                   <td className={cn("p-3 text-center font-medium", isLow ? "text-destructive" : "")}>
                     {isLow && <AlertTriangle className="h-3 w-3 inline mr-1" />}{item.stock_current}
                   </td>
+                  <td className="p-3 text-center text-muted-foreground">{item.consumed ?? 0}</td>
                   <td className="p-3 text-center text-muted-foreground">{item.stock_minimum}</td>
                   <td className="p-3 text-center">{formatCurrency(Number(item.cost))}</td>
                   <td className="p-3 text-center text-muted-foreground">{item.unit_of_measure}</td>

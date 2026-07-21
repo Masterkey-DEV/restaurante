@@ -35,6 +35,7 @@ export interface InventoryItem {
   cost: number
   unit_of_measure: string
   supplier_id?: string
+  consumed?: number
   products: { name: string; code: string }
   suppliers?: { name: string }
 }
