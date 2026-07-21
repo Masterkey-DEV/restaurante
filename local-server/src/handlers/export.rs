@@ -448,7 +448,7 @@ fn write_pagos_sheet(
          FROM payments p \
          JOIN orders o ON o.id = p.order_id \
          LEFT JOIN users u ON u.id = p.user_id \
-         WHERE {} AND p.created_at >= ?1 AND p.created_at <= ?2 \
+         WHERE {} AND o.created_at >= ?1 AND o.created_at <= ?2 \
          ORDER BY p.created_at DESC",
         STATUS_FILTER
     )).map_err(|e| XlsxError::ParameterError(e.to_string()))?;
@@ -516,7 +516,7 @@ fn write_resumen_sheet(
     ).unwrap_or(0.0);
 
     let order_count: i64 = db.query_row(
-        &format!("SELECT COUNT(*) FROM orders o WHERE {} AND o.created_at >= ?1 AND o.created_at <= ?2", STATUS_FILTER),
+        &format!("SELECT COUNT(*) FROM orders o WHERE {} AND NOT ({}) AND o.created_at >= ?1 AND o.created_at <= ?2", STATUS_FILTER, TIQ_ONLY),
         rusqlite::params![from, to],
         |r| r.get(0)
     ).unwrap_or(0);
@@ -555,7 +555,7 @@ fn write_resumen_sheet(
     let total_iva: f64 = 0.0;
 
     let (cash, card, transfer, other): (f64, f64, f64, f64) = db.query_row(
-        "SELECT COALESCE(SUM(CASE WHEN p.type = 'efectivo' THEN p.amount ELSE 0 END),0), COALESCE(SUM(CASE WHEN p.type IN ('tarjeta_debito','tarjeta_credito') THEN p.amount ELSE 0 END),0), COALESCE(SUM(CASE WHEN p.type = 'transferencia' THEN p.amount ELSE 0 END),0), COALESCE(SUM(CASE WHEN p.type NOT IN ('efectivo','tarjeta_debito','tarjeta_credito','transferencia','tiquetera') THEN p.amount ELSE 0 END),0) FROM payments p JOIN orders o ON o.id = p.order_id WHERE p.created_at >= ?1 AND p.created_at <= ?2",
+        &format!("SELECT COALESCE(SUM(CASE WHEN p.type = 'efectivo' THEN p.amount ELSE 0 END),0), COALESCE(SUM(CASE WHEN p.type IN ('tarjeta_debito','tarjeta_credito') THEN p.amount ELSE 0 END),0), COALESCE(SUM(CASE WHEN p.type = 'transferencia' THEN p.amount ELSE 0 END),0), COALESCE(SUM(CASE WHEN p.type NOT IN ('efectivo','tarjeta_debito','tarjeta_credito','transferencia','tiquetera') THEN p.amount ELSE 0 END),0) FROM payments p JOIN orders o ON o.id = p.order_id WHERE {} AND p.type NOT IN ('tiquetera') AND o.created_at >= ?1 AND o.created_at <= ?2", STATUS_FILTER),
         rusqlite::params![from, to],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
     ).unwrap_or((0.0, 0.0, 0.0, 0.0));

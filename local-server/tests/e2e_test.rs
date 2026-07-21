@@ -2105,8 +2105,8 @@ async fn test_product_profitability_report() {
     let data = body.get("data").unwrap().as_array().unwrap();
     assert_eq!(data.len(), 1);
     let row = &data[0];
-    assert_eq!(row.get("revenue").unwrap().as_f64().unwrap(), 14000.0);
-    assert!(row.get("cost").unwrap().as_f64().unwrap() > 0.0);
+    assert_eq!(row.get("ingreso_neto").unwrap().as_f64().unwrap(), 14000.0);
+    assert!(row.get("costo").unwrap().as_f64().unwrap() > 0.0);
 }
 
 // ============================================================

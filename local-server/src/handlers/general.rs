@@ -1136,7 +1136,7 @@ pub async fn get_reports_profit(
          AND o.created_at >= ?1 AND o.created_at <= ?2"),
         rusqlite::params![from, to], |r| r.get(0)
     ).unwrap_or(0.0);
-    let cost_of_sales: f64 = db.query_row("SELECT COALESCE(SUM(im.quantity * COALESCE(NULLIF(im.unit_cost,0), i.cost)),0) FROM inventory_movements im JOIN inventory i ON im.product_id = i.product_id WHERE im.type = 'venta' AND im.created_at >= ?1 AND im.created_at <= ?2", rusqlite::params![from, to], |r| r.get(0)).unwrap_or(0.0);
+    let cost_of_sales: f64 = db.query_row("SELECT COALESCE(SUM(im.quantity * COALESCE(NULLIF(im.unit_cost,0), i.cost)),0) FROM inventory_movements im JOIN inventory i ON im.product_id = i.product_id JOIN orders o ON o.id = im.order_id WHERE im.type = 'venta' AND o.created_at >= ?1 AND o.created_at <= ?2", rusqlite::params![from, to], |r| r.get(0)).unwrap_or(0.0);
     let total_expenses: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM cash_register_movements WHERE type = 'egreso_manual' AND created_at >= ?1 AND created_at <= ?2", rusqlite::params![from, to], |r| r.get(0)).unwrap_or(0.0);
     let total_manual_income: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM cash_register_movements WHERE type = 'ingreso_manual' AND created_at >= ?1 AND created_at <= ?2", rusqlite::params![from, to], |r| r.get(0)).unwrap_or(0.0);
     let gross = total_sales - cost_of_sales;
