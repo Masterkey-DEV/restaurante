@@ -207,16 +207,16 @@ pub async fn get_dashboard(
         ).unwrap_or((0.0, 0.0))
     };
 
-    // Cost of sales: inventory consumed by sales (matches reports/profit endpoint for consistency).
+    // Cost of sales: inventory consumed by sales. Use o.created_at to match the same date range as totalSales.
     let cost_of_sales: f64 = if has_range {
         db.query_row(
-            "SELECT COALESCE(SUM(im.quantity * COALESCE(NULLIF(im.unit_cost,0), i.cost)),0) FROM inventory_movements im JOIN inventory i ON im.product_id = i.product_id WHERE im.type = 'venta' AND im.created_at >= ?1 AND im.created_at <= ?2",
+            "SELECT COALESCE(SUM(im.quantity * COALESCE(NULLIF(im.unit_cost,0), i.cost)),0) FROM inventory_movements im JOIN inventory i ON im.product_id = i.product_id JOIN orders o ON o.id = im.order_id WHERE im.type = 'venta' AND o.created_at >= ?1 AND o.created_at <= ?2",
             [&from, &to],
             |r| r.get(0),
         ).unwrap_or(0.0)
     } else {
         db.query_row(
-            "SELECT COALESCE(SUM(im.quantity * COALESCE(NULLIF(im.unit_cost,0), i.cost)),0) FROM inventory_movements im JOIN inventory i ON im.product_id = i.product_id WHERE im.type = 'venta'",
+            "SELECT COALESCE(SUM(im.quantity * COALESCE(NULLIF(im.unit_cost,0), i.cost)),0) FROM inventory_movements im JOIN inventory i ON im.product_id = i.product_id JOIN orders o ON o.id = im.order_id WHERE im.type = 'venta'",
             [],
             |r| r.get(0),
         ).unwrap_or(0.0)
@@ -301,11 +301,12 @@ pub async fn get_dashboard(
     };
 
     // Pending invoices: invoices not yet marked as sent and not cancelled.
+    // Filter by the same date range so old invoices don't leak into new sessions.
     let mut pending_stmt = db.prepare(
-        "SELECT id, invoice_number, customer_name, total, status, created_at FROM invoices WHERE status = 'emitida' AND (email_sent IS NULL OR email_sent = 0) ORDER BY created_at DESC LIMIT 20"
+        "SELECT id, invoice_number, customer_name, total, status, created_at FROM invoices WHERE status = 'emitida' AND (email_sent IS NULL OR email_sent = 0) AND created_at >= ?1 AND created_at <= ?2 ORDER BY created_at DESC LIMIT 20"
     ).map_err(|e| err(&e))?;
     let pending_invoices: Vec<serde_json::Value> = pending_stmt
-        .query_map([], |row| {
+        .query_map(rusqlite::params![&from, &to], |row| {
             Ok(json!({
                 "id": row.get::<_, String>(0)?,
                 "invoice_number": row.get::<_, String>(1)?,
@@ -1262,9 +1263,15 @@ pub async fn get_reports_product_profitability(
         .filter_map(|r| r.ok())
         .collect();
 
-    let data: Vec<serde_json::Value> = rows.into_iter().map(|(id, name, category, qty, gross_revenue, item_discount, revenue, order_discount, delivery_fee, container_fee, cost)| {
+    let data: Vec<serde_json::Value> = rows.into_iter().map(|(_id, name, category, qty, gross_revenue, item_discount, revenue, order_discount, delivery_fee, container_fee, cost)| {
         let margin = revenue + delivery_fee + container_fee - order_discount - cost;
-        json!({ "product_id": id, "product": name, "category": category, "quantity_sold": qty, "gross_revenue": gross_revenue, "item_discount": item_discount, "revenue": revenue, "order_discount": order_discount, "delivery_fee": delivery_fee, "container_fee": container_fee, "cost": cost, "margin": margin, "margin_pct": if revenue > 0.0 { (margin / revenue * 100.0).round() } else { 0.0 } })
+        json!({
+            "producto": name, "categoria": category, "cantidad_vendida": qty,
+            "ingreso_bruto": gross_revenue, "desc_item": item_discount, "ingreso_neto": revenue,
+            "desc_orden": order_discount, "domicilio": delivery_fee, "recipiente": container_fee,
+            "costo": cost, "margen_bruto": margin,
+            "margen_pct": if revenue > 0.0 { (margin / revenue * 100.0).round() } else { 0.0 }
+        })
     }).collect();
     Ok(Json(json!({ "data": data, "from": from, "to": to })))
 }

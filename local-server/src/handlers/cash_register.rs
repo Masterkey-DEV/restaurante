@@ -102,13 +102,11 @@ pub async fn get_debug(
             _status,
             opened_at,
         )) => {
-            // Exclude tiquetera (prepaid subscriptions) and payments tied to cancelled/refunded/generated orders.
+            // Use same sales definition as dashboard: order totals excluding tiquetera-only orders.
+            const TIQ_ONLY: &str = "EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type = 'tiquetera') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type != 'tiquetera')";
             let sales: f64 = db
                 .query_row(
-                    "SELECT COALESCE(SUM(p.amount),0) FROM payments p \
-                 JOIN orders o ON p.order_id = o.id \
-                 WHERE o.created_at >= ?1 AND p.type != 'tiquetera' \
-                 AND o.status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO')",
+                    &format!("SELECT COALESCE(SUM(CASE WHEN NOT ({}) THEN o.total ELSE 0 END),0) FROM orders o WHERE o.created_at >= ?1 AND o.status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO')", TIQ_ONLY),
                     [&opened_at],
                     |r| r.get(0),
                 )
@@ -504,13 +502,11 @@ pub fn recalc_single(db: &rusqlite::Connection, reg_id: Option<&str>) {
         ),
     };
     if let Ok((initial, opened_at, id)) = reg {
-        // Exclude tiquetera (prepaid subscriptions) and payments tied to cancelled/refunded/generated orders.
+        // Use same sales definition as dashboard: order totals excluding tiquetera-only orders.
+        const TIQ_ONLY: &str = "EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type = 'tiquetera') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type != 'tiquetera')";
         let sales: f64 = db
             .query_row(
-                "SELECT COALESCE(SUM(p.amount),0) FROM payments p \
-             JOIN orders o ON p.order_id = o.id \
-             WHERE o.created_at >= ?1 AND p.type != 'tiquetera' \
-             AND o.status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO')",
+                &format!("SELECT COALESCE(SUM(CASE WHEN NOT ({}) THEN o.total ELSE 0 END),0) FROM orders o WHERE o.created_at >= ?1 AND o.status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO')", TIQ_ONLY),
                 [&opened_at],
                 |r| r.get(0),
             )
