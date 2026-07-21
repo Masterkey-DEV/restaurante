@@ -55,7 +55,9 @@ function DashboardPanel() {
     setLoading(true)
     setError(null)
     const d = date || todayLocal()
-    const { from, to } = localDayRange(d)
+    const isToday = d === todayLocal()
+    // When viewing today, pass empty dates so backend uses cash register session start
+    const { from, to } = isToday ? { from: '', to: '' } : localDayRange(d)
     api.getDashboardAnalytics(from, to).then(setData).catch((e) => setError(e.message)).finally(() => setLoading(false))
   }, [])
 
@@ -1794,7 +1796,9 @@ function MatrixReports() {
 function DailyReportPrinter() {
   const [date, setDate] = useState<string>(todayLocal())
   const [config, setConfig] = useState<RestaurantConfig | null>(null)
-  const { from, to } = useMemo(() => localDayRange(date), [date])
+  const isToday = date === todayLocal()
+  // When viewing today, pass empty dates so backend uses cash register session start
+  const { from, to } = useMemo(() => isToday ? { from: '', to: '' } : localDayRange(date), [date, isToday])
   const { sales, cashierReport, topProducts, dashboard, loading, refetch } = useReports(from, to)
 
   useEffect(() => {
@@ -1826,7 +1830,19 @@ function DailyReportPrinter() {
     let openingMap: Record<string, number> = {}
     let totalOpening = 0
     try {
-      const registers = await api.getRegisterHistoryFiltered({ from, to })
+      // When viewing today, use the current register's opened_at as the date filter
+      let fromForHistory = from
+      let toForHistory = to
+      if (isToday) {
+        try {
+          const currentReg = await api.getCurrentRegister()
+          if (currentReg?.opened_at) {
+            fromForHistory = currentReg.opened_at
+            toForHistory = new Date().toISOString()
+          }
+        } catch { /* si falla, usa fechas vacías */ }
+      }
+      const registers = await api.getRegisterHistoryFiltered({ from: fromForHistory, to: toForHistory })
       if (Array.isArray(registers)) {
         for (const r of registers) {
           const uid = r.user_id || ''
@@ -1878,7 +1894,7 @@ function DailyReportPrinter() {
     } catch (e: any) {
       toast.error(e.message || "Error al imprimir reporte")
     }
-  }, [sales, cashierReport, dashboard, topProducts, date, avgTicket, paymentBreakdown, config, from, to])
+  }, [sales, cashierReport, dashboard, topProducts, date, avgTicket, paymentBreakdown, config, from, to, isToday])
 
   const handlePrintTest = useCallback(async () => {
     if (!isTauri()) {

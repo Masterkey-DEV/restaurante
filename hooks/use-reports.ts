@@ -16,14 +16,13 @@ export function useReports(from?: string, to?: string) {
     try {
       setLoading(true)
       setError(null)
-      const fromIso = from || new Date(new Date().setHours(0, 0, 0, 0)).toISOString()
-      const toIso = to || new Date().toISOString()
-
+      // Pass empty strings so the backend uses the cash register session start
+      // instead of calendar midnight. Only pass explicit dates for historical reports.
       const [salesData, topData, cashierData, dashboardData] = await Promise.all([
-        apiOffline.getSalesReport(fromIso, toIso),
-        apiOffline.getTopProducts(fromIso, toIso),
-        apiOffline.getSalesByCashier(fromIso, toIso),
-        apiOffline.getDashboardAnalytics(fromIso, toIso),
+        apiOffline.getSalesReport(from, to),
+        apiOffline.getTopProducts(from, to),
+        apiOffline.getSalesByCashier(from, to),
+        apiOffline.getDashboardAnalytics(from || '', to || ''),
       ])
       setSales(salesData)
       setCashierReport(cashierData)

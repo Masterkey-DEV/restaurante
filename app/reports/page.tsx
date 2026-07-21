@@ -30,7 +30,9 @@ export default function ReportsPage() {
   const [exporting, setExporting] = useState(false)
   const [config, setConfig] = useState<Partial<RestaurantConfig> | null>(null)
 
-  const { from, to } = useMemo(() => localDayRange(date), [date])
+  const isToday = date === todayLocal()
+  // When viewing today, pass empty dates so backend uses cash register session start
+  const { from, to } = useMemo(() => isToday ? { from: '', to: '' } : localDayRange(date), [date, isToday])
   const { sales, cashierReport, topProducts, dashboard, loading, error, refetch, formatCurrency } = useReports(from, to)
 
   useEffect(() => {
@@ -98,7 +100,19 @@ export default function ReportsPage() {
     let openingMap: Record<string, number> = {}
     let totalOpening = 0
     try {
-      const registers = await api.getRegisterHistoryFiltered({ from, to })
+      // When viewing today, use the current register's opened_at as the date filter
+      let fromForHistory = from
+      let toForHistory = to
+      if (isToday) {
+        try {
+          const currentReg = await api.getCurrentRegister()
+          if (currentReg?.opened_at) {
+            fromForHistory = currentReg.opened_at
+            toForHistory = new Date().toISOString()
+          }
+        } catch { /* si falla, usa fechas vacías */ }
+      }
+      const registers = await api.getRegisterHistoryFiltered({ from: fromForHistory, to: toForHistory })
       if (Array.isArray(registers)) {
         for (const r of registers) {
           const uid = r.user_id || ''
@@ -146,7 +160,7 @@ export default function ReportsPage() {
       paymentBreakdown: dashboard?.paymentBreakdown,
       config: config || undefined,
     })
-  }, [sales, cashierReport, topProducts, dashboard, date, config, buildDailyPayload, from, to])
+  }, [sales, cashierReport, topProducts, dashboard, date, config, buildDailyPayload, from, to, isToday])
 
   const handlePrintTicket = useCallback(async () => {
     if (!isTauri()) {

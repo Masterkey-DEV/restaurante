@@ -577,7 +577,9 @@ export const apiOffline = {
     return { totalSales: 0, orderCount: 0, tiqueteraOrders: 0, tiqueteraTotal: 0, costOfSales: 0, totalExpenses: 0, totalManualIncome: 0, freeTables: 0, occupiedTables: 0, totalTables: 0, lowStock: [], pendingInvoices: [], from: new Date().toISOString(), to: new Date().toISOString() }
   },
   getDashboardAnalytics: (from: string, to: string) => {
-    return apiFetch<DashboardData>(`/dashboard?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`)
+    const sp = new URLSearchParams()
+    if (from) sp.set('from', from); if (to) sp.set('to', to)
+    return apiFetch<DashboardData>(`/dashboard?${sp}`)
   },
 
   // ── Manual cash movements ───────────────────────────

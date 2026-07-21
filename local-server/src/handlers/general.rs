@@ -16,6 +16,19 @@ use crate::models::*;
 use crate::ws::{broadcast_event, broadcast_register};
 use crate::AppState;
 
+/// Returns the `opened_at` of the current open cash register (session start).
+/// Falls back to today midnight if no register is open.
+fn get_current_session_start(db: &rusqlite::Connection) -> String {
+    let opened: Option<String> = db
+        .query_row(
+            "SELECT opened_at FROM cash_registers WHERE status = 'abierta' ORDER BY opened_at DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .ok();
+    opened.unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%dT00:00:00Z").to_string())
+}
+
 static START_TIME: OnceLock<Instant> = OnceLock::new();
 
 pub async fn health_check() -> Json<serde_json::Value> {
@@ -157,8 +170,8 @@ pub async fn get_dashboard(
     Query(q): Query<ReportQuery>,
 ) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
     let db = state.db.conn.lock().unwrap();
-    let from = q.from.unwrap_or_default();
-    let to = q.to.unwrap_or_default();
+    let from = q.from.filter(|s| !s.is_empty()).unwrap_or_else(|| get_current_session_start(&db));
+    let to = q.to.filter(|s| !s.is_empty()).unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
     let has_range = !from.is_empty() && !to.is_empty();
     const STATUS_FILTER: &str =
         "status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO')";
@@ -939,8 +952,9 @@ pub async fn get_reports_sales(
     let db = state.db.conn.lock().unwrap();
     let from = q
         .from
-        .unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%dT00:00:00Z").to_string());
-    let to = q.to.unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| get_current_session_start(&db));
+    let to = q.to.filter(|s| !s.is_empty()).unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
 
     // Tiquetera orders are prepaid monthly subscriptions; show them separately from real sales.
     const TIQ_ONLY: &str = "EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type = 'tiquetera') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type != 'tiquetera')";
@@ -1000,8 +1014,9 @@ pub async fn get_reports_by_cashier(
     let db = state.db.conn.lock().unwrap();
     let from = q
         .from
-        .unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%dT00:00:00Z").to_string());
-    let to = q.to.unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| get_current_session_start(&db));
+    let to = q.to.filter(|s| !s.is_empty()).unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
 
     // Exclude orders that were paid entirely with tiquetera (prepaid subscriptions).
     const TIQ_ONLY: &str = "EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type = 'tiquetera') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type != 'tiquetera')";
@@ -1038,16 +1053,19 @@ pub async fn get_reports_top_products(
     let db = state.db.conn.lock().unwrap();
     let from = q
         .from
-        .unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%dT00:00:00Z").to_string());
-    let to = q.to.unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| get_current_session_start(&db));
+    let to = q.to.filter(|s| !s.is_empty()).unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
 
+    const TIQ_ONLY: &str = "EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type = 'tiquetera') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type != 'tiquetera')";
     let mut stmt = db.prepare(
-        "SELECT oi.product_id, p.name, SUM(oi.quantity) FROM order_items oi \
+        &format!("SELECT oi.product_id, p.name, SUM(oi.quantity) FROM order_items oi \
          JOIN products p ON oi.product_id = p.id \
          JOIN orders o ON o.id = oi.order_id \
          WHERE o.status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO') \
+         AND NOT ({TIQ_ONLY}) \
          AND o.created_at >= ?1 AND o.created_at <= ?2 \
-         GROUP BY oi.product_id ORDER BY SUM(oi.quantity) DESC LIMIT 20"
+         GROUP BY oi.product_id ORDER BY SUM(oi.quantity) DESC LIMIT 20")
     ).map_err(|e| err(&e))?;
     let rows: Vec<(String, String, i64)> = stmt
         .query_map(rusqlite::params![from, to], |row| {
@@ -1100,8 +1118,9 @@ pub async fn get_reports_profit(
     let db = state.db.conn.lock().unwrap();
     let from = q
         .from
-        .unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%dT00:00:00Z").to_string());
-    let to = q.to.unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| get_current_session_start(&db));
+    let to = q.to.filter(|s| !s.is_empty()).unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
 
     // Exclude orders that were paid entirely with tiquetera (prepaid subscriptions) from profit.
     const TIQ_ONLY: &str = "EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type = 'tiquetera') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type != 'tiquetera')";
@@ -1132,8 +1151,9 @@ pub async fn get_reports_csv(
     let db = state.db.conn.lock().unwrap();
     let from = q
         .from
-        .unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%dT00:00:00Z").to_string());
-    let to = q.to.unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| get_current_session_start(&db));
+    let to = q.to.filter(|s| !s.is_empty()).unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
 
     // Exclude tiquetera-only and non-valid order statuses from CSV export.
     const TIQ_ONLY: &str = "EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type = 'tiquetera') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type != 'tiquetera')";
@@ -1181,8 +1201,9 @@ pub async fn get_reports_product_profitability(
     let db = state.db.conn.lock().unwrap();
     let from = q
         .from
-        .unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%dT00:00:00Z").to_string());
-    let to = q.to.unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| get_current_session_start(&db));
+    let to = q.to.filter(|s| !s.is_empty()).unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
     const STATUS_FILTER: &str =
         "o.status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO')";
     const TIQ_ONLY: &str = "EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type = 'tiquetera') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type != 'tiquetera')";
@@ -1237,8 +1258,9 @@ pub async fn get_reports_product_hour(
     let db = state.db.conn.lock().unwrap();
     let from = q
         .from
-        .unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%dT00:00:00Z").to_string());
-    let to = q.to.unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| get_current_session_start(&db));
+    let to = q.to.filter(|s| !s.is_empty()).unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
     const STATUS_FILTER: &str =
         "o.status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO')";
     const TIQ_ONLY: &str = "EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type = 'tiquetera') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type != 'tiquetera')";
@@ -1274,8 +1296,9 @@ pub async fn get_reports_category_payment(
     let db = state.db.conn.lock().unwrap();
     let from = q
         .from
-        .unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%dT00:00:00Z").to_string());
-    let to = q.to.unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| get_current_session_start(&db));
+    let to = q.to.filter(|s| !s.is_empty()).unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
     const STATUS_FILTER: &str =
         "o.status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO')";
 
@@ -1287,7 +1310,7 @@ pub async fn get_reports_category_payment(
          JOIN order_items oi ON oi.order_id = o.id \
          JOIN products pr ON pr.id = oi.product_id \
          LEFT JOIN categories c ON c.id = pr.category_id \
-         WHERE {} AND p.type != 'tiquetera' AND o.created_at >= ?1 AND o.created_at <= ?2 \
+         WHERE {} AND NOT (EXISTS (SELECT 1 FROM payments p2 WHERE p2.order_id = o.id AND p2.type = 'tiquetera') AND NOT EXISTS (SELECT 1 FROM payments p2 WHERE p2.order_id = o.id AND p2.type != 'tiquetera')) AND o.created_at >= ?1 AND o.created_at <= ?2 \
          GROUP BY category, p.type ORDER BY category, p.type",
         STATUS_FILTER
     )).map_err(|e| err(&e))?;
@@ -1313,8 +1336,9 @@ pub async fn get_reports_recipe_variance(
     let db = state.db.conn.lock().unwrap();
     let from = q
         .from
-        .unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%dT00:00:00Z").to_string());
-    let to = q.to.unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| get_current_session_start(&db));
+    let to = q.to.filter(|s| !s.is_empty()).unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
     const STATUS_FILTER: &str =
         "o.status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO')";
     const TIQ_ONLY: &str = "EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type = 'tiquetera') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type != 'tiquetera')";

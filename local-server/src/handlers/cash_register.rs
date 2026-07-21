@@ -107,8 +107,8 @@ pub async fn get_debug(
                 .query_row(
                     "SELECT COALESCE(SUM(p.amount),0) FROM payments p \
                  JOIN orders o ON p.order_id = o.id \
-                 WHERE p.created_at >= ?1 AND p.type != 'tiquetera' \
-                 AND o.status NOT IN ('CANCELADO','REEMBOLSADO','GENERADO')",
+                 WHERE o.created_at >= ?1 AND p.type != 'tiquetera' \
+                 AND o.status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO')",
                     [&opened_at],
                     |r| r.get(0),
                 )
@@ -509,8 +509,8 @@ pub fn recalc_single(db: &rusqlite::Connection, reg_id: Option<&str>) {
             .query_row(
                 "SELECT COALESCE(SUM(p.amount),0) FROM payments p \
              JOIN orders o ON p.order_id = o.id \
-             WHERE p.created_at >= ?1 AND p.type != 'tiquetera' \
-             AND o.status NOT IN ('CANCELADO','REEMBOLSADO','GENERADO')",
+             WHERE o.created_at >= ?1 AND p.type != 'tiquetera' \
+             AND o.status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO')",
                 [&opened_at],
                 |r| r.get(0),
             )
