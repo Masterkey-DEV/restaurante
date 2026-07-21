@@ -1097,6 +1097,7 @@ pub struct DailyReportPayload {
     pub payment_breakdown: DailyPaymentBreakdown,
     pub business_name: String,
     pub nit: String,
+    pub opening_amount: f64,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -1113,6 +1114,7 @@ pub struct DailyCashierRow {
     pub name: String,
     pub total: f64,
     pub count: i64,
+    pub opening_amount: Option<f64>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -1121,14 +1123,17 @@ pub struct DailyProductRow {
     pub quantity: i64,
 }
 
+fn line_label_val(buf: &mut Vec<u8>, label: &str, value: &str, width: usize) {
+    line(buf, label);
+    line(buf, &pad_left(value, width));
+}
+
 pub fn build_report_escpos(data: &DailyReportPayload) -> Vec<u8> {
-    // 48-column layout. val_w=15 permite montos grandes como $99.999.999.999
-    // sin que se corten. La etiqueta se ajusta automáticamente a width-val_w-1.
+    // 48-column layout. Los valores se imprimen en línea aparte (alineados a la derecha)
+    // para que montos grandes como $12.345.678.901 se vean completos en impresora 58mm.
     let width = 48;
-    let val_w = 15;
     let mut buf = Vec::new();
 
-    // Feed blank line + INIT so printer is in a known state
     cmd(&mut buf, &[LF]);
     cmd(&mut buf, INIT);
     cmd(&mut buf, CP1252);
@@ -1156,25 +1161,45 @@ pub fn build_report_escpos(data: &DailyReportPayload) -> Vec<u8> {
     if data.total == 0.0 && data.count == 0 {
         line(&mut buf, "NO HAY VENTAS REGISTRADAS");
     } else {
-        line(&mut buf, &format!("{} {}", pad_right("Total ventas", width - val_w - 1), pad_left(&fmt_money(data.total), val_w)));
-        line(&mut buf, &format!("{} {}", pad_right("Ordenes", width - val_w - 1), pad_left(&data.count.to_string(), val_w)));
+        line_label_val(&mut buf, "Total ventas", &fmt_money(data.total), width);
+        line_label_val(&mut buf, "Ordenes", &data.count.to_string(), width);
         if data.count > 0 {
-            line(&mut buf, &format!("{} {}", pad_right("Ticket promedio", width - val_w - 1), pad_left(&fmt_money(data.avg_ticket), val_w)));
+            line_label_val(&mut buf, "Ticket promedio", &fmt_money(data.avg_ticket), width);
         }
     }
     line(&mut buf, &"-".repeat(width));
 
-    // Payment breakdown (always show section so user sees values even if 0)
+    // Payment breakdown
     let pm = &data.payment_breakdown;
     cmd(&mut buf, BOLD_ON);
     line(&mut buf, "VENTAS POR METODO DE PAGO");
     cmd(&mut buf, BOLD_OFF);
-    line(&mut buf, &format!("{} {}", pad_right("Efectivo", width - val_w - 1), pad_left(&fmt_money(pm.cash), val_w)));
-    line(&mut buf, &format!("{} {}", pad_right("Transferencia", width - val_w - 1), pad_left(&fmt_money(pm.transfer), val_w)));
-    line(&mut buf, &format!("{} {}", pad_right("Tarjeta", width - val_w - 1), pad_left(&fmt_money(pm.card), val_w)));
-    line(&mut buf, &format!("{} {}", pad_right("Otros", width - val_w - 1), pad_left(&fmt_money(pm.other), val_w)));
-    line(&mut buf, &format!("{} {}", pad_right("Tiquetera", width - val_w - 1), pad_left(&fmt_money(pm.tiquetera), val_w)));
+    line_label_val(&mut buf, "Efectivo", &fmt_money(pm.cash), width);
+    line_label_val(&mut buf, "Transferencia", &fmt_money(pm.transfer), width);
+    line_label_val(&mut buf, "Tarjeta", &fmt_money(pm.card), width);
+    line_label_val(&mut buf, "Otros", &fmt_money(pm.other), width);
+    line_label_val(&mut buf, "Tiquetera", &fmt_money(pm.tiquetera), width);
     line(&mut buf, &"-".repeat(width));
+
+    // Opening cash per cashier
+    let has_opening = data.cashiers.iter().any(|c| c.opening_amount.unwrap_or(0.0) > 0.0);
+    if has_opening || data.opening_amount > 0.0 {
+        cmd(&mut buf, BOLD_ON);
+        line(&mut buf, "EFECTIVO INICIAL POR CAJERO");
+        cmd(&mut buf, BOLD_OFF);
+        for c in &data.cashiers {
+            let amt = c.opening_amount.unwrap_or(0.0);
+            if amt > 0.0 {
+                line_label_val(&mut buf, &c.name, &fmt_money(amt), width);
+            }
+        }
+        if data.opening_amount > 0.0 {
+            cmd(&mut buf, BOLD_ON);
+            line_label_val(&mut buf, "Total inicial", &fmt_money(data.opening_amount), width);
+            cmd(&mut buf, BOLD_OFF);
+        }
+        line(&mut buf, &"-".repeat(width));
+    }
 
     // Cashiers
     cmd(&mut buf, BOLD_ON);
@@ -1186,8 +1211,7 @@ pub fn build_report_escpos(data: &DailyReportPayload) -> Vec<u8> {
         for c in &data.cashiers {
             let name = c.name.chars().take(18).collect::<String>();
             let label = format!("{} ({} ord)", name, c.count);
-            let label_w = width - val_w - 1;
-            line(&mut buf, &format!("{} {}", pad_right(&label, label_w), pad_left(&fmt_money(c.total), val_w)));
+            line_label_val(&mut buf, &label, &fmt_money(c.total), width);
         }
     }
     line(&mut buf, &"-".repeat(width));
@@ -1202,8 +1226,7 @@ pub fn build_report_escpos(data: &DailyReportPayload) -> Vec<u8> {
         for (i, p) in data.top_products.iter().enumerate() {
             let name = p.name.chars().take(30).collect::<String>();
             let label = format!("{}. {}", i + 1, name);
-            let lbl_w = width - 8;
-            line(&mut buf, &format!("{} {}", pad_right(&label, lbl_w), pad_left(&format!("x{}", p.quantity), 6)));
+            line_label_val(&mut buf, &label, &format!("x{}", p.quantity), width);
         }
     }
     line(&mut buf, &"-".repeat(width));
@@ -1213,7 +1236,6 @@ pub fn build_report_escpos(data: &DailyReportPayload) -> Vec<u8> {
     cmd(&mut buf, &[0x1B, 0x64, 3]);
     cmd(&mut buf, CUT);
 
-    // Dump buffer to debug file for inspection
     if let Ok(mut p) = std::env::current_dir() {
         p.push("report_escpos.bin");
         let _ = std::fs::write(&p, &buf);
@@ -1230,8 +1252,8 @@ pub fn build_test_report_escpos() -> Vec<u8> {
         count: 42,
         avg_ticket: 29394.45,
         cashiers: vec![
-            DailyCashierRow { name: "Cajero A".into(), total: 800000.0, count: 25 },
-            DailyCashierRow { name: "Cajero B".into(), total: 434567.0, count: 17 },
+            DailyCashierRow { name: "Cajero A".into(), total: 800000.0, count: 25, opening_amount: Some(50000.0) },
+            DailyCashierRow { name: "Cajero B".into(), total: 434567.0, count: 17, opening_amount: Some(30000.0) },
         ],
         top_products: vec![
             DailyProductRow { name: "Hamburguesa".into(), quantity: 15 },
@@ -1247,5 +1269,6 @@ pub fn build_test_report_escpos() -> Vec<u8> {
         },
         business_name: "RestoPro - TEST".into(),
         nit: "123456789".into(),
+        opening_amount: 80000.0,
     })
 }

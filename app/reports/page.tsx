@@ -51,9 +51,8 @@ export default function ReportsPage() {
     )
   }
 
-  const buildDailyPayload = useCallback((): DailyReportPayload | null => {
+  const buildDailyPayload = useCallback((openingMap?: Record<string, number>, totalOpening?: number): DailyReportPayload | null => {
     if (!sales || !cashierReport) return null
-    // Usar los valores del dashboard para que coincidan con la pantalla.
     const displayTotal = dashboard?.totalSales ?? sales.total ?? 0
     const displayCount = dashboard?.orderCount ?? sales.count ?? 0
     const avgTicket = displayCount > 0 ? displayTotal / displayCount : 0
@@ -74,6 +73,7 @@ export default function ReportsPage() {
         name: String(c.name || ""),
         total: Number(c.total || 0),
         count: Number(c.count || 0),
+        opening_amount: openingMap?.[c.user_id] || 0,
       })),
       top_products: safeTop,
       payment_breakdown: {
@@ -85,6 +85,7 @@ export default function ReportsPage() {
       },
       business_name: config?.business_name || "RestoPro",
       nit: config?.nit || "",
+      opening_amount: totalOpening || 0,
     }
     console.log("[Reports] buildDailyPayload:", payload)
     return payload
@@ -93,8 +94,23 @@ export default function ReportsPage() {
   const handlePrint = useCallback(async () => {
     if (!sales || !cashierReport) return
 
+    // Fetch registro de caja para obtener montos iniciales
+    let openingMap: Record<string, number> = {}
+    let totalOpening = 0
+    try {
+      const registers = await api.getRegisterHistoryFiltered({ from, to })
+      if (Array.isArray(registers)) {
+        for (const r of registers) {
+          const uid = r.user_id || ''
+          const amt = Number(r.initial_amount || 0)
+          openingMap[uid] = (openingMap[uid] || 0) + amt
+          totalOpening += amt
+        }
+      }
+    } catch { /* si falla, opening sera 0 */ }
+
     if (isTauri()) {
-      const payload = buildDailyPayload()
+      const payload = buildDailyPayload(openingMap, totalOpening)
       if (!payload) return
       if (payload.total === 0 && payload.count === 0) {
         toast.warning("No hay ventas para imprimir en la fecha seleccionada")
@@ -130,7 +146,7 @@ export default function ReportsPage() {
       paymentBreakdown: dashboard?.paymentBreakdown,
       config: config || undefined,
     })
-  }, [sales, cashierReport, topProducts, dashboard, date, config, buildDailyPayload])
+  }, [sales, cashierReport, topProducts, dashboard, date, config, buildDailyPayload, from, to])
 
   const handlePrintTicket = useCallback(async () => {
     if (!isTauri()) {

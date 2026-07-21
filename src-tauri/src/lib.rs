@@ -102,8 +102,9 @@ fn print_daily_report(app: tauri::AppHandle, payload: print::DailyReportPayload)
     eprintln!("[print_daily_report] payments: cash={} transfer={} card={} other={} tiquetera={}",
         payload.payment_breakdown.cash, payload.payment_breakdown.transfer, payload.payment_breakdown.card, payload.payment_breakdown.other, payload.payment_breakdown.tiquetera);
     for c in &payload.cashiers {
-        eprintln!("[print_daily_report] cashier: name={} total={} count={}", c.name, c.total, c.count);
+        eprintln!("[print_daily_report] cashier: name={} total={} count={} opening={:?}", c.name, c.total, c.count, c.opening_amount);
     }
+    eprintln!("[print_daily_report] opening_total={}", payload.opening_amount);
     for p in &payload.top_products {
         eprintln!("[print_daily_report] product: name={} quantity={}", p.name, p.quantity);
     }

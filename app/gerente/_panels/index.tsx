@@ -33,6 +33,7 @@ import {
   syncKitchenPrinter,
   printDailyReportNative,
   printDailyReportTest,
+  type DailyReportPayload,
 } from "@/lib/tauri-print"
 import { useReports } from "@/hooks/use-reports"
 
@@ -1821,8 +1822,22 @@ function DailyReportPrinter() {
         quantity: Number(prod?.quantity || 0),
       }
     })
+    // Fetch registro de caja para obtener montos iniciales
+    let openingMap: Record<string, number> = {}
+    let totalOpening = 0
+    try {
+      const registers = await api.getRegisterHistoryFiltered({ from, to })
+      if (Array.isArray(registers)) {
+        for (const r of registers) {
+          const uid = r.user_id || ''
+          const amt = Number(r.initial_amount || 0)
+          openingMap[uid] = (openingMap[uid] || 0) + amt
+          totalOpening += amt
+        }
+      }
+    } catch { /* si falla, opening sera 0 */ }
     // Usar los mismos valores del dashboard para que el ticket coincida con la pantalla.
-    const payload = {
+    const payload: DailyReportPayload = {
       date,
       total: Number(totalSales || 0),
       count: Number(orderCount || 0),
@@ -1831,6 +1846,7 @@ function DailyReportPrinter() {
         name: String(c.name || ""),
         total: Number(c.total || 0),
         count: Number(c.count || 0),
+        opening_amount: openingMap[c.user_id] || 0,
       })),
       top_products: safeTop,
       payment_breakdown: {
@@ -1842,6 +1858,7 @@ function DailyReportPrinter() {
       },
       business_name: config?.business_name || "RestoPro",
       nit: config?.nit || "",
+      opening_amount: totalOpening,
     }
     if (payload.total === 0 && payload.count === 0) {
       toast.warning("No hay ventas para imprimir en la fecha seleccionada")
@@ -1861,7 +1878,7 @@ function DailyReportPrinter() {
     } catch (e: any) {
       toast.error(e.message || "Error al imprimir reporte")
     }
-  }, [sales, cashierReport, dashboard, topProducts, date, avgTicket, paymentBreakdown, config])
+  }, [sales, cashierReport, dashboard, topProducts, date, avgTicket, paymentBreakdown, config, from, to])
 
   const handlePrintTest = useCallback(async () => {
     if (!isTauri()) {

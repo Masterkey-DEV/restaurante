@@ -359,6 +359,7 @@ export interface CashierReportItem {
   name: string
   total: number
   count: number
+  opening_amount?: number
 }
 
 export interface CashierReport {

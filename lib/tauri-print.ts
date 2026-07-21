@@ -261,7 +261,7 @@ export interface DailyReportPayload {
   total: number
   count: number
   avg_ticket: number
-  cashiers: { name: string; total: number; count: number }[]
+  cashiers: { name: string; total: number; count: number; opening_amount?: number }[]
   top_products: { name: string; quantity: number }[]
   payment_breakdown: {
     cash: number
@@ -272,6 +272,7 @@ export interface DailyReportPayload {
   }
   business_name: string
   nit: string
+  opening_amount: number
 }
 
 export async function printDailyReportNative(payload: DailyReportPayload): Promise<PrintResult> {

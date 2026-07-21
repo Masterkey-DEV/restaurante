@@ -1007,21 +1007,24 @@ pub async fn get_reports_by_cashier(
     const TIQ_ONLY: &str = "EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type = 'tiquetera') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type != 'tiquetera')";
     let mut stmt = db.prepare(
         &format!("SELECT o.user_id, COALESCE(u.name, o.user_id), \
-         SUM(CASE WHEN NOT ({TIQ_ONLY}) THEN o.total ELSE 0 END), COUNT(CASE WHEN NOT ({TIQ_ONLY}) THEN 1 ELSE NULL END) \
+         SUM(CASE WHEN NOT ({TIQ_ONLY}) THEN o.total ELSE 0 END), COUNT(CASE WHEN NOT ({TIQ_ONLY}) THEN 1 ELSE NULL END), \
+         (SELECT cr.initial_amount FROM cash_registers cr \
+          WHERE cr.user_id = o.user_id AND cr.opened_at >= ?1 AND cr.opened_at <= ?2 \
+          ORDER BY cr.opened_at DESC LIMIT 1) \
          FROM orders o LEFT JOIN users u ON o.user_id = u.id \
          WHERE o.status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO') \
          AND o.created_at >= ?1 AND o.created_at <= ?2 GROUP BY o.user_id")
     ).map_err(|e| err(&e))?;
-    let rows: Vec<(String, String, f64, i64)> = stmt
+    let rows: Vec<(String, String, f64, i64, Option<f64>)> = stmt
         .query_map(rusqlite::params![from, to], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
         })
         .map_err(|e| err(&e))?
         .filter_map(|r| r.ok())
         .collect();
 
-    let cashiers: Vec<serde_json::Value> = rows.iter().map(|(user_id, name, total, count)| {
-        json!({ "user_id": user_id, "name": name, "total": total, "count": count })
+    let cashiers: Vec<serde_json::Value> = rows.iter().map(|(user_id, name, total, count, initial_amount)| {
+        json!({ "user_id": user_id, "name": name, "total": total, "count": count, "opening_amount": initial_amount.unwrap_or(0.0) })
     }).collect();
     Ok(Json(
         json!({ "cashiers": cashiers, "from": from, "to": to }),
