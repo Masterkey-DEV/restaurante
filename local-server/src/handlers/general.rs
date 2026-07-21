@@ -207,17 +207,17 @@ pub async fn get_dashboard(
         ).unwrap_or((0.0, 0.0))
     };
 
-    // Cost of sales: inventory consumed by sales. Use o.created_at to match the same date range as totalSales.
+    // Cost of sales: inventory consumed by sales. Use the same date/status/tiquetera filters as totalSales.
     let cost_of_sales: f64 = if has_range {
         db.query_row(
-            "SELECT COALESCE(SUM(im.quantity * COALESCE(NULLIF(im.unit_cost,0), i.cost)),0) FROM inventory_movements im JOIN inventory i ON im.product_id = i.product_id JOIN orders o ON o.id = im.order_id WHERE im.type = 'venta' AND o.created_at >= ?1 AND o.created_at <= ?2",
+            &format!("SELECT COALESCE(SUM(im.quantity * COALESCE(NULLIF(im.unit_cost,0), i.cost)),0) FROM inventory_movements im JOIN inventory i ON im.product_id = i.product_id JOIN orders o ON o.id = im.order_id WHERE im.type = 'venta' AND o.{} AND NOT ({}) AND o.created_at >= ?1 AND o.created_at <= ?2", STATUS_FILTER, TIQ_ONLY),
             [&from, &to],
             |r| r.get(0),
         ).unwrap_or(0.0)
     } else {
         db.query_row(
-            "SELECT COALESCE(SUM(im.quantity * COALESCE(NULLIF(im.unit_cost,0), i.cost)),0) FROM inventory_movements im JOIN inventory i ON im.product_id = i.product_id JOIN orders o ON o.id = im.order_id WHERE im.type = 'venta'",
-            [],
+            &format!("SELECT COALESCE(SUM(im.quantity * COALESCE(NULLIF(im.unit_cost,0), i.cost)),0) FROM inventory_movements im JOIN inventory i ON im.product_id = i.product_id JOIN orders o ON o.id = im.order_id WHERE im.type = 'venta' AND o.{} AND NOT ({}) AND o.created_at >= ?1 AND o.created_at <= ?2", STATUS_FILTER, TIQ_ONLY),
+            [&from, &to],
             |r| r.get(0),
         ).unwrap_or(0.0)
     };
@@ -1136,7 +1136,10 @@ pub async fn get_reports_profit(
          AND o.created_at >= ?1 AND o.created_at <= ?2"),
         rusqlite::params![from, to], |r| r.get(0)
     ).unwrap_or(0.0);
-    let cost_of_sales: f64 = db.query_row("SELECT COALESCE(SUM(im.quantity * COALESCE(NULLIF(im.unit_cost,0), i.cost)),0) FROM inventory_movements im JOIN inventory i ON im.product_id = i.product_id JOIN orders o ON o.id = im.order_id WHERE im.type = 'venta' AND o.created_at >= ?1 AND o.created_at <= ?2", rusqlite::params![from, to], |r| r.get(0)).unwrap_or(0.0);
+    let cost_of_sales: f64 = db.query_row(
+        &format!("SELECT COALESCE(SUM(im.quantity * COALESCE(NULLIF(im.unit_cost,0), i.cost)),0) FROM inventory_movements im JOIN inventory i ON im.product_id = i.product_id JOIN orders o ON o.id = im.order_id WHERE im.type = 'venta' AND o.status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO') AND NOT ({}) AND o.created_at >= ?1 AND o.created_at <= ?2", TIQ_ONLY),
+        rusqlite::params![from, to], |r| r.get(0)
+    ).unwrap_or(0.0);
     let total_expenses: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM cash_register_movements WHERE type = 'egreso_manual' AND created_at >= ?1 AND created_at <= ?2", rusqlite::params![from, to], |r| r.get(0)).unwrap_or(0.0);
     let total_manual_income: f64 = db.query_row("SELECT COALESCE(SUM(amount),0) FROM cash_register_movements WHERE type = 'ingreso_manual' AND created_at >= ?1 AND created_at <= ?2", rusqlite::params![from, to], |r| r.get(0)).unwrap_or(0.0);
     let gross = total_sales - cost_of_sales;

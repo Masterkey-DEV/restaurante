@@ -504,10 +504,11 @@ pub fn recalc_single(db: &rusqlite::Connection, reg_id: Option<&str>) {
     if let Ok((initial, opened_at, id)) = reg {
         // Use same sales definition as dashboard: order totals excluding tiquetera-only orders.
         const TIQ_ONLY: &str = "EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type = 'tiquetera') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.type != 'tiquetera')";
+        let now = chrono::Utc::now().to_rfc3339();
         let sales: f64 = db
             .query_row(
-                &format!("SELECT COALESCE(SUM(CASE WHEN NOT ({}) THEN o.total ELSE 0 END),0) FROM orders o WHERE o.created_at >= ?1 AND o.status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO')", TIQ_ONLY),
-                [&opened_at],
+                &format!("SELECT COALESCE(SUM(CASE WHEN NOT ({}) THEN o.total ELSE 0 END),0) FROM orders o WHERE o.created_at >= ?1 AND o.created_at <= ?2 AND o.status IN ('PAGADO','EN_COLA_COCINA','EN_PREPARACION','LISTO','ENTREGADO','FINALIZADO')", TIQ_ONLY),
+                rusqlite::params![&opened_at, &now],
                 |r| r.get(0),
             )
             .unwrap_or(0.0);
