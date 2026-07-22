@@ -274,31 +274,47 @@ pub async fn get_dashboard(
         )
         .unwrap_or(0);
 
-    // Payment breakdown: filter by valid order status and exclude tiquetera from normal methods.
-    let payment_filter = |range: bool| {
-        let base = format!(
-            "FROM payments p INNER JOIN orders o ON o.id = p.order_id WHERE o.{} AND p.type NOT IN ('tiquetera')",
-            STATUS_FILTER
-        );
-        if range {
-            format!("{} AND o.created_at >= ?1 AND o.created_at <= ?2", base)
+    // Payment breakdown: allocate the actual sale amount (order total) to each payment
+    // method proportionally. When a customer overpays, the change is distributed across
+    // methods so Efectivo/Tarjeta/Transferencia do not exceed the real sale total.
+    let payment_breakdown_sql = |range: bool| {
+        let order_filter = if range {
+            "o.created_at >= ?1 AND o.created_at <= ?2"
         } else {
-            base
-        }
+            "1=1"
+        };
+        format!(
+            "WITH order_payment_totals AS ( \
+             SELECT o.id AS order_id, o.total AS order_total, SUM(p.amount) AS paid_total \
+             FROM orders o JOIN payments p ON p.order_id = o.id \
+             WHERE o.{STATUS_FILTER} AND {order_filter} \
+             GROUP BY o.id), \
+             effective_payments AS ( \
+             SELECT p.type, \
+             CASE WHEN opt.paid_total > opt.order_total THEN p.amount * opt.order_total / opt.paid_total ELSE p.amount END AS effective_amount \
+             FROM payments p JOIN order_payment_totals opt ON opt.order_id = p.order_id \
+             WHERE p.type NOT IN ('tiquetera')) \
+             SELECT COALESCE(SUM(CASE WHEN type = 'efectivo' THEN effective_amount ELSE 0 END),0), \
+             COALESCE(SUM(CASE WHEN type IN ('tarjeta_debito','tarjeta_credito') THEN effective_amount ELSE 0 END),0), \
+             COALESCE(SUM(CASE WHEN type = 'transferencia' THEN effective_amount ELSE 0 END),0), \
+             COALESCE(SUM(CASE WHEN type NOT IN ('efectivo','tarjeta_debito','tarjeta_credito','transferencia','tiquetera') THEN effective_amount ELSE 0 END),0) \
+             FROM effective_payments"
+        )
     };
     let (cash, card, transfer, other): (f64, f64, f64, f64) = if has_range {
         db.query_row(
-            &format!("SELECT COALESCE(SUM(CASE WHEN p.type = 'efectivo' THEN p.amount ELSE 0 END),0), COALESCE(SUM(CASE WHEN p.type IN ('tarjeta_debito','tarjeta_credito') THEN p.amount ELSE 0 END),0), COALESCE(SUM(CASE WHEN p.type = 'transferencia' THEN p.amount ELSE 0 END),0), COALESCE(SUM(CASE WHEN p.type NOT IN ('efectivo','tarjeta_debito','tarjeta_credito','transferencia') THEN p.amount ELSE 0 END),0) {}", payment_filter(true)),
+            &payment_breakdown_sql(true),
             [&from, &to],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         ).unwrap_or((0.0, 0.0, 0.0, 0.0))
     } else {
         db.query_row(
-            &format!("SELECT COALESCE(SUM(CASE WHEN p.type = 'efectivo' THEN p.amount ELSE 0 END),0), COALESCE(SUM(CASE WHEN p.type IN ('tarjeta_debito','tarjeta_credito') THEN p.amount ELSE 0 END),0), COALESCE(SUM(CASE WHEN p.type = 'transferencia' THEN p.amount ELSE 0 END),0), COALESCE(SUM(CASE WHEN p.type NOT IN ('efectivo','tarjeta_debito','tarjeta_credito','transferencia') THEN p.amount ELSE 0 END),0) {}", payment_filter(false)),
+            &payment_breakdown_sql(false),
             [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         ).unwrap_or((0.0, 0.0, 0.0, 0.0))
     };
+    let total_payments = cash + card + transfer + other;
 
     // Pending invoices: invoices not yet marked as sent and not cancelled.
     // Filter by the same date range so old invoices don't leak into new sessions.
@@ -329,7 +345,7 @@ pub async fn get_dashboard(
         "costOfSales": cost_of_sales, "totalExpenses": total_expenses, "totalManualIncome": total_income,
         "freeTables": free, "occupiedTables": occupied, "totalTables": total_t, "lowStock": low_stock, "pendingInvoices": pending_invoices,
         "from": if has_range { &from } else { &now }, "to": if has_range { &to } else { &now },
-        "paymentBreakdown": { "cash": cash, "card": card, "transfer": transfer, "other": other, "tiquetera": tiquetera_total },
+        "paymentBreakdown": { "cash": cash, "card": card, "transfer": transfer, "other": other, "tiquetera": tiquetera_total, "total": total_payments },
         "openRegisters": open_regs, "openRegistersStale": stale_regs,
         "trends": trends
     })))

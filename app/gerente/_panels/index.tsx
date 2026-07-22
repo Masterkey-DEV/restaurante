@@ -141,7 +141,7 @@ function DashboardPanel() {
 
       {/* KPIs */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
-        <Card>
+        <Card title="Total facturado hoy (todos los métodos de pago, sin tiquetera). Debe coincidir con Ventas del Turno del cajero.">
           <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">Ventas del Día</CardTitle></CardHeader>
           <CardContent>
             <div className="text-xl font-bold text-green-600">{formatCurrency(data.totalSales)}</div>
@@ -172,7 +172,7 @@ function DashboardPanel() {
             <p className="text-xs text-muted-foreground mt-1">{formatCurrency(data.tiqueteraTotal || 0)} consumidos</p>
           </CardContent>
         </Card>
-        <Card>
+        <Card title="Ventas del Día menos Costo de Ventas. Es la ganancia bruta, no el total vendido.">
           <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">Margen Bruto $</CardTitle></CardHeader>
           <CardContent>
             <div className={cn("text-xl font-bold",
@@ -201,7 +201,7 @@ function DashboardPanel() {
       {/* Charts row */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* Payment method breakdown */}
-        <Card>
+        <Card title="Desglose por método de pago. El Total Pagos (sin tiquetera) ya excluye el vuelto, por lo que debe ser igual a Ventas del Día.">
           <CardHeader className="pb-2">
             <CardTitle className="text-sm font-medium flex items-center gap-2">
               <CreditCard className="h-4 w-4 text-muted-foreground" />
@@ -213,6 +213,12 @@ function DashboardPanel() {
               <p className="text-sm text-muted-foreground text-center py-8">Sin datos de pago</p>
             ) : (
               <div className="space-y-3">
+                <div className="flex items-center gap-2 text-sm border-b border-border pb-2 mb-2" title="Suma de todos los pagos (sin tiquetera). Ahora ya excluye el vuelto/cambio, por eso debe coincidir con Ventas del Día.">
+                  <span className="w-2.5 h-2.5 rounded-full shrink-0 bg-primary" />
+                  <span className="flex-1 font-semibold">Total Pagos</span>
+                  <span className="font-semibold tabular-nums">{formatCurrency(payment.total || 0)}</span>
+                  <span className="text-muted-foreground text-xs tabular-nums w-10 text-right">100%</span>
+                </div>
                 {[
                   { label: "Efectivo", value: payment.cash, color: "bg-green-500" },
                   { label: "Tarjeta", value: payment.card, color: "bg-blue-500" },
@@ -220,10 +226,10 @@ function DashboardPanel() {
                   { label: "Otros", value: payment.other, color: "bg-orange-500" },
                   { label: "Tiquetera", value: payment.tiquetera, color: "bg-amber-500" },
                 ].filter((pm) => pm.value > 0).map((pm) => {
-                  const totalPayments = payment.cash + payment.card + payment.transfer + payment.other + payment.tiquetera
+                  const totalPayments = payment.total || (payment.cash + payment.card + payment.transfer + payment.other)
                   const pct = totalPayments > 0 ? (pm.value / totalPayments) * 100 : 0
                   return (
-                    <div key={pm.label} className="flex items-center gap-2 text-sm">
+                    <div key={pm.label} className="flex items-center gap-2 text-sm" title={pm.label === "Efectivo" ? "Solo pagos en efectivo (sin contar el vuelto devuelto)." : undefined}>
                       <span className={cn("w-2.5 h-2.5 rounded-full shrink-0", pm.color)} />
                       <span className="flex-1">{pm.label}</span>
                       <span className="font-medium tabular-nums">{formatCurrency(pm.value)}</span>
@@ -239,7 +245,7 @@ function DashboardPanel() {
 
       {/* Additional KPIs row */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
-        <Card>
+        <Card title="Costo de los ingredientes/productos vendidos hoy. Resta del total para obtener el margen.">
           <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">Costo de Ventas</CardTitle></CardHeader>
           <CardContent>
             <div className={cn("text-lg font-bold", (data.costOfSales || 0) > 0 ? "text-amber-600" : "text-muted-foreground")}>
@@ -247,7 +253,7 @@ function DashboardPanel() {
             </div>
           </CardContent>
         </Card>
-        <Card>
+        <Card title="Porcentaje de margen: (Ventas − Costo) / Ventas × 100.">
           <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">Margen Bruto</CardTitle></CardHeader>
           <CardContent>
             <div className={cn("text-lg font-bold",
@@ -263,15 +269,15 @@ function DashboardPanel() {
             </div>
           </CardContent>
         </Card>
-        <Card>
+        <Card title="Ingresos registrados manualmente en la caja (no provienen de ventas).">
           <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">Ingresos Manuales</CardTitle></CardHeader>
           <CardContent><div className="text-lg font-bold text-blue-600">{formatCurrency(data.totalManualIncome)}</div></CardContent>
         </Card>
-        <Card>
+        <Card title="Egresos o retiros de caja registrados manualmente.">
           <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">Egresos</CardTitle></CardHeader>
           <CardContent><div className="text-lg font-bold text-red-600">{formatCurrency(data.totalExpenses)}</div></CardContent>
         </Card>
-        <Card>
+        <Card title="Margen Bruto − Egresos + Ingresos Manuales. Es la ganancia neta final del día.">
           <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">Resultado Neto</CardTitle></CardHeader>
           <CardContent>
             <div className={cn("text-lg font-bold",

@@ -179,35 +179,45 @@ pub async fn refresh_analytics(
         0.0
     };
 
-    // Payment-method breakdowns still use payments.amount but constrained to valid orders.
-    let payment_base = format!(
-        "FROM payments p INNER JOIN orders o ON o.id = p.order_id WHERE date(o.created_at) = ?1 AND {} AND NOT ({})",
-        STATUS_FILTER, TIQ_ONLY
-    );
+    // Payment-method breakdowns: allocate the actual sale amount per order to each payment
+    // method, subtracting the change (vuelto) proportionally so totals match sales.
+    let payment_method_sql = |method_filter: &str| {
+        format!(
+            "WITH order_payment_totals AS ( \
+             SELECT o.id AS order_id, o.total AS order_total, SUM(p.amount) AS paid_total \
+             FROM orders o JOIN payments p ON p.order_id = o.id \
+             WHERE date(o.created_at) = ?1 AND o.{} AND NOT ({}) \
+             GROUP BY o.id), \
+             effective_payments AS ( \
+             SELECT p.id, p.type, \
+             CASE WHEN opt.paid_total > opt.order_total THEN p.amount * opt.order_total / opt.paid_total ELSE p.amount END AS effective_amount \
+             FROM payments p JOIN order_payment_totals opt ON opt.order_id = p.order_id \
+             WHERE {method_filter}) \
+             SELECT COUNT(DISTINCT id), COALESCE(SUM(effective_amount),0) FROM effective_payments",
+            STATUS_FILTER, TIQ_ONLY
+        )
+    };
 
     let cash_data: (i64, f64) = db
         .query_row(
-            &format!(
-                "SELECT COUNT(DISTINCT p.id), COALESCE(SUM(p.amount),0) {} AND p.type = 'efectivo'",
-                payment_base
-            ),
+            &payment_method_sql("p.type = 'efectivo'"),
             [&date],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap_or((0, 0.0));
 
     let card_data: (i64, f64) = db.query_row(
-        &format!("SELECT COUNT(DISTINCT p.id), COALESCE(SUM(p.amount),0) {} AND p.type IN ('tarjeta_debito','tarjeta_credito')", payment_base),
+        &payment_method_sql("p.type IN ('tarjeta_debito','tarjeta_credito')"),
         [&date], |r| Ok((r.get(0)?, r.get(1)?)),
     ).unwrap_or((0, 0.0));
 
     let transfer_data: (i64, f64) = db.query_row(
-        &format!("SELECT COUNT(DISTINCT p.id), COALESCE(SUM(p.amount),0) {} AND p.type = 'transferencia'", payment_base),
+        &payment_method_sql("p.type = 'transferencia'"),
         [&date], |r| Ok((r.get(0)?, r.get(1)?)),
     ).unwrap_or((0, 0.0));
 
     let other_data: (i64, f64) = db.query_row(
-        &format!("SELECT COUNT(DISTINCT p.id), COALESCE(SUM(p.amount),0) {} AND p.type NOT IN ('efectivo','tarjeta_debito','tarjeta_credito','transferencia','tiquetera')", payment_base),
+        &payment_method_sql("p.type NOT IN ('efectivo','tarjeta_debito','tarjeta_credito','transferencia','tiquetera')"),
         [&date], |r| Ok((r.get(0)?, r.get(1)?)),
     ).unwrap_or((0, 0.0));
 

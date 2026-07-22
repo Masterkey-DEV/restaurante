@@ -206,6 +206,7 @@ export interface DashboardData {
     transfer: number
     other: number
     tiquetera: number
+    total: number
   }
   dailySummary?: AnalyticsDailySummary
   previousDailySummary?: AnalyticsDailySummary

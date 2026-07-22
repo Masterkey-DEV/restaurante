@@ -555,7 +555,21 @@ fn write_resumen_sheet(
     let total_iva: f64 = 0.0;
 
     let (cash, card, transfer, other): (f64, f64, f64, f64) = db.query_row(
-        &format!("SELECT COALESCE(SUM(CASE WHEN p.type = 'efectivo' THEN p.amount ELSE 0 END),0), COALESCE(SUM(CASE WHEN p.type IN ('tarjeta_debito','tarjeta_credito') THEN p.amount ELSE 0 END),0), COALESCE(SUM(CASE WHEN p.type = 'transferencia' THEN p.amount ELSE 0 END),0), COALESCE(SUM(CASE WHEN p.type NOT IN ('efectivo','tarjeta_debito','tarjeta_credito','transferencia','tiquetera') THEN p.amount ELSE 0 END),0) FROM payments p JOIN orders o ON o.id = p.order_id WHERE {} AND p.type NOT IN ('tiquetera') AND o.created_at >= ?1 AND o.created_at <= ?2", STATUS_FILTER),
+        &format!("WITH order_payment_totals AS ( \
+         SELECT o.id AS order_id, o.total AS order_total, SUM(p.amount) AS paid_total \
+         FROM orders o JOIN payments p ON p.order_id = o.id \
+         WHERE o.{} AND o.created_at >= ?1 AND o.created_at <= ?2 \
+         GROUP BY o.id), \
+         effective_payments AS ( \
+         SELECT p.type, \
+         CASE WHEN opt.paid_total > opt.order_total THEN p.amount * opt.order_total / opt.paid_total ELSE p.amount END AS effective_amount \
+         FROM payments p JOIN order_payment_totals opt ON opt.order_id = p.order_id \
+         WHERE p.type NOT IN ('tiquetera')) \
+         SELECT COALESCE(SUM(CASE WHEN type = 'efectivo' THEN effective_amount ELSE 0 END),0), \
+         COALESCE(SUM(CASE WHEN type IN ('tarjeta_debito','tarjeta_credito') THEN effective_amount ELSE 0 END),0), \
+         COALESCE(SUM(CASE WHEN type = 'transferencia' THEN effective_amount ELSE 0 END),0), \
+         COALESCE(SUM(CASE WHEN type NOT IN ('efectivo','tarjeta_debito','tarjeta_credito','transferencia','tiquetera') THEN effective_amount ELSE 0 END),0) \
+         FROM effective_payments", STATUS_FILTER),
         rusqlite::params![from, to],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
     ).unwrap_or((0.0, 0.0, 0.0, 0.0));
