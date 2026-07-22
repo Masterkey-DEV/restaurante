@@ -125,8 +125,21 @@ pub async fn create_payment(
     }
 
     let new_paid = paid_so_far + req.amount;
+    let mut change = 0.0;
     if new_paid >= order_total {
         orders::recalc_order_total(&tx, &req.order_id);
+        let final_order_total: f64 = tx
+            .query_row(
+                "SELECT total FROM orders WHERE id = ?1",
+                [&req.order_id],
+                |r| r.get(0),
+            )
+            .unwrap_or(order_total);
+        change = if new_paid > final_order_total {
+            ((new_paid - final_order_total) * 100.0).round() / 100.0
+        } else {
+            0.0
+        };
         tx.execute(
             "UPDATE orders SET status = 'LISTO', ready_at = ?1 WHERE id = ?2",
             rusqlite::params![&now, &req.order_id],
@@ -154,7 +167,7 @@ pub async fn create_payment(
 
     tx.commit().map_err(|e| err(&e))?;
 
-    let new_values = json!({ "order_id": req.order_id, "type": req.payment_type, "amount": req.amount, "reference": payment_reference });
+    let new_values = json!({ "order_id": req.order_id, "type": req.payment_type, "amount": req.amount, "reference": payment_reference, "change": change });
     log_audit(
         &db,
         Some(&user.user_id),
@@ -170,7 +183,7 @@ pub async fn create_payment(
     broadcast_event(&state, "data_changed", "");
 
     Ok(Json(
-        json!({ "id": id, "order_id": req.order_id, "type": req.payment_type, "amount": req.amount, "reference": payment_reference, "user_id": user.user_id, "created_at": now }),
+        json!({ "id": id, "order_id": req.order_id, "type": req.payment_type, "amount": req.amount, "reference": payment_reference, "user_id": user.user_id, "created_at": now, "change": change }),
     ))
 }
 
@@ -265,14 +278,9 @@ pub async fn create_mixed_payment(
         ));
     }
 
-    let change = if new_paid > order_total {
-        new_paid - order_total
-    } else {
-        0.0
-    };
-
     // Atomic transaction: payments, tiquetera usages, stock, invoice.
     let tx = db.transaction().map_err(|e| err(&e))?;
+    let mut change = 0.0;
 
     let mut payments = Vec::new();
     for split in &req.splits {
@@ -319,6 +327,18 @@ pub async fn create_mixed_payment(
 
     if new_paid >= order_total {
         orders::recalc_order_total(&tx, &req.order_id);
+        let final_order_total: f64 = tx
+            .query_row(
+                "SELECT total FROM orders WHERE id = ?1",
+                [&req.order_id],
+                |r| r.get(0),
+            )
+            .unwrap_or(order_total);
+        change = if new_paid > final_order_total {
+            ((new_paid - final_order_total) * 100.0).round() / 100.0
+        } else {
+            0.0
+        };
         tx.execute(
             "UPDATE orders SET status = 'LISTO', ready_at = ?1 WHERE id = ?2",
             rusqlite::params![&now, &req.order_id],
@@ -394,11 +414,17 @@ fn create_invoice(
     if exists {
         return;
     }
-    let (order_subtotal, order_iva, order_discount, order_delivery_fee, order_container_fee, order_total): (f64, f64, f64, f64, f64, f64) = db.query_row(
+    let (order_subtotal, order_iva, order_discount, order_delivery_fee, order_container_fee, order_total): (f64, f64, f64, f64, f64, f64) = match db.query_row(
         "SELECT subtotal, iva, discount, delivery_fee, container_fee, total FROM orders WHERE id = ?1",
         [order_id],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
-    ).unwrap_or((0.0, 0.0, 0.0, 0.0, 0.0, 0.0));
+    ) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("create_invoice: no se pudo leer orden {}: {}", order_id, e);
+            return;
+        }
+    };
     let invoice_id = Database::generate_id();
     let invoice_num = format!("INV-{}", chrono::Utc::now().timestamp_millis());
 

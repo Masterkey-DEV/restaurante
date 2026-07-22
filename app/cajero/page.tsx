@@ -310,6 +310,7 @@ function CajeroContent() {
   const [showInvoiceFields, setShowInvoiceFields] = useState(false)
   const [paymentModalOpen, setPaymentModalOpen] = useState(false)
   const [processing, setProcessing] = useState(false)
+  const [pendingChange, setPendingChange] = useState<number | null>(null)
   const [tableMap, setTableMap] = useState<Record<number, string>>({})
   const [invoiceData, setInvoiceData] = useState<InvoiceData>({
     clientName: "", docType: "NIT", docNumber: "222222222", clientEmail: "", clientPhone: "", clientAddress: "",
@@ -722,6 +723,7 @@ function CajeroContent() {
         invoiceId = invoice.id
       }
       const change = (paymentResult as any)?.change || 0
+      setPendingChange(change > 0 ? change : null)
       const kitchenPayload: KitchenPrintPayload = {
         business_name: config?.business_name || "Restaurante",
         nit: config?.nit || "",
@@ -868,6 +870,18 @@ function CajeroContent() {
         <div className="bg-amber-950/30 border-b border-amber-800/50 px-4 py-2.5 flex items-center text-sm">
           <WifiOff className="h-4 w-4 text-amber-400 mr-2" />
           <span className="text-amber-300">Modo offline — Solo pagos en efectivo. {pendingCount > 0 ? `${pendingCount} operaciones pendientes de sincronizar.` : ''}</span>
+        </div>
+      )}
+      {pendingChange !== null && pendingChange > 0 && (
+        <div className="bg-green-900/40 border-b border-green-600/50 px-4 py-2.5 flex items-center justify-between text-sm">
+          <span className="text-green-300 font-semibold flex items-center gap-2">
+            <DollarSign className="h-4 w-4" />
+            Devolver cambio al cliente: {formatCOP(pendingChange)}
+          </span>
+          <button onClick={() => setPendingChange(null)}
+            className="px-3 py-1 text-xs rounded bg-green-700/50 text-green-100 hover:bg-green-700/80 transition-colors">
+            Entregado
+          </button>
         </div>
       )}
       <div className="flex h-full w-full overflow-hidden">

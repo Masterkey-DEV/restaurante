@@ -964,11 +964,17 @@ fn create_auto_invoice(
         return;
     }
 
-    let (order_subtotal, order_iva, order_discount, order_delivery_fee, order_container_fee, order_total): (f64, f64, f64, f64, f64, f64) = db.query_row(
+    let (order_subtotal, order_iva, order_discount, order_delivery_fee, order_container_fee, order_total): (f64, f64, f64, f64, f64, f64) = match db.query_row(
         "SELECT subtotal, iva, discount, delivery_fee, container_fee, total FROM orders WHERE id = ?1",
         [order_id],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
-    ).unwrap_or((0.0, 0.0, 0.0, 0.0, 0.0, 0.0));
+    ) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("create_auto_invoice: no se pudo leer orden {}: {}", order_id, e);
+            return;
+        }
+    };
     let invoice_id = Database::generate_id();
     let invoice_num = format!("INV-{}", chrono::Utc::now().timestamp_millis());
 
