@@ -506,6 +506,7 @@ pub async fn split_bill(
         )
         .unwrap_or(0.0);
     if total_paid >= order_total - 50.0 {
+        recalc_order_total(&db, &req.order_id);
         db.execute(
             "UPDATE orders SET status = 'LISTO', ready_at = ?1 WHERE id = ?2",
             rusqlite::params![&now, &req.order_id],
@@ -668,6 +669,52 @@ pub async fn add_items_to_order(
     Ok(Json(
         json!({ "success": true, "subtotal": subtotal, "iva": iva, "total": total }),
     ))
+}
+
+// Recalculate an order's total from its actual items + fees. Call this
+// right before completing payment so o.total always matches reality.
+pub fn recalc_order_total(db: &rusqlite::Connection, order_id: &str) {
+    let include_iva: bool = false;
+    let mut is = match db.prepare(
+        "SELECT oi.product_id, oi.quantity, oi.unit_price, oi.discount FROM order_items oi WHERE oi.order_id = ?1"
+    ) {
+        Ok(s) => s,
+        Err(_) => return,
+    };
+    let items_data: Vec<(String, i32, f64, f64)> = match is.query_map([&order_id], |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+    }) {
+        Ok(rows) => rows.filter_map(|r| r.ok()).collect(),
+        Err(_) => return,
+    };
+
+    let product_ids: Vec<String> = items_data.iter().map(|(pid, _, _, _)| pid.clone()).collect();
+    let iva_map = get_iva_map(db, &product_ids);
+
+    let mut subtotal = 0.0;
+    let mut iva = 0.0;
+    for (pid, qty, price, disc) in &items_data {
+        let item_sub = *qty as f64 * price - disc;
+        subtotal += item_sub;
+        let pct = if include_iva { iva_map.get(pid).copied().unwrap_or(0.0) } else { 0.0 };
+        iva += item_sub * (pct / 100.0);
+    }
+    let subtotal = round_money(subtotal);
+    let iva = round_money(iva);
+
+    let (discount, delivery_fee, container_fee): (f64, f64, f64) = db
+        .query_row(
+            "SELECT discount, delivery_fee, container_fee FROM orders WHERE id = ?1",
+            [&order_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap_or((0.0, 0.0, 0.0));
+    let total = round_money(subtotal + iva - discount + delivery_fee + container_fee);
+
+    db.execute(
+        "UPDATE orders SET subtotal = ?1, iva = ?2, total = ?3 WHERE id = ?4",
+        rusqlite::params![subtotal, iva, total, order_id],
+    ).ok();
 }
 
 pub async fn update_order(

@@ -126,6 +126,7 @@ pub async fn create_payment(
 
     let new_paid = paid_so_far + req.amount;
     if new_paid >= order_total {
+        orders::recalc_order_total(&tx, &req.order_id);
         tx.execute(
             "UPDATE orders SET status = 'LISTO', ready_at = ?1 WHERE id = ?2",
             rusqlite::params![&now, &req.order_id],
@@ -317,6 +318,7 @@ pub async fn create_mixed_payment(
     }
 
     if new_paid >= order_total {
+        orders::recalc_order_total(&tx, &req.order_id);
         tx.execute(
             "UPDATE orders SET status = 'LISTO', ready_at = ?1 WHERE id = ?2",
             rusqlite::params![&now, &req.order_id],
