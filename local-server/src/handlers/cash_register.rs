@@ -249,6 +249,31 @@ pub async fn open_register(
     require_role(&user, &["gerente", "cajero"])?;
     let db = state.db.conn.lock().unwrap();
 
+    // Check if there's an open register that is stale (>24h old).
+    // Auto-close it so a new register can be opened after a crash/power outage.
+    let stale_cutoff = (chrono::Utc::now() - chrono::Duration::hours(24)).to_rfc3339();
+    let stale_open: Option<(String, String)> = db
+        .query_row(
+            "SELECT id, opened_at FROM cash_registers WHERE status = 'abierta' AND opened_at < ?1 ORDER BY opened_at DESC LIMIT 1",
+            [&stale_cutoff],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .ok();
+    if let Some((stale_id, stale_opened_at)) = stale_open {
+        println!("[Recovery] Auto-cerrando caja obsoleta {} (abierta {})", stale_id, stale_opened_at);
+        recalc_single(&db, Some(&stale_id));
+        // Finalize all orders from the stale shift
+        db.execute(
+            "UPDATE orders SET status = 'FINALIZADO' WHERE status NOT IN ('FINALIZADO','CANCELADO','REEMBOLSADO','GENERADO') AND created_at >= ?1",
+            [&stale_opened_at],
+        ).ok();
+        // Close the stale register
+        db.execute(
+            "UPDATE cash_registers SET status = 'cerrada', closed_at = ?1 WHERE id = ?2",
+            rusqlite::params![&chrono::Utc::now().to_rfc3339(), &stale_id],
+        ).ok();
+    }
+
     // Check no register already open
     let already_open: bool = db
         .query_row(
@@ -438,7 +463,7 @@ pub async fn auto_close(
     State(state): State<AppState>,
     user: AuthUser,
 ) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<ErrorResponse>)> {
-    require_role(&user, &["gerente"])?;
+    require_role(&user, &["gerente", "cajero"])?;
     let db = state.db.conn.lock().unwrap();
     let now = Database::now();
     let day_ago = (chrono::Utc::now() - chrono::Duration::hours(24)).to_rfc3339();
