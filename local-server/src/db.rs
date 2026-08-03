@@ -412,6 +412,9 @@ impl Database {
         // Add tiquetera (meal subscription) tables
         let _ = conn.execute("CREATE TABLE IF NOT EXISTS tiquetera_users (id TEXT PRIMARY KEY, name TEXT NOT NULL, document TEXT, monthly_fee REAL NOT NULL DEFAULT 0, meals_total INTEGER NOT NULL DEFAULT 0, meals_used INTEGER NOT NULL DEFAULT 0, meal_max_price REAL NOT NULL DEFAULT 0, start_date TEXT, end_date TEXT, active INTEGER NOT NULL DEFAULT 1, notes TEXT, created_at TEXT NOT NULL)", []);
         let _ = conn.execute("CREATE TABLE IF NOT EXISTS tiquetera_usages (id TEXT PRIMARY KEY, tiquetera_user_id TEXT NOT NULL REFERENCES tiquetera_users(id), order_id TEXT REFERENCES orders(id), meal_date TEXT NOT NULL, created_at TEXT NOT NULL)", []);
+        // Add principle/soup columns to order_items for multiple selections
+        let _ = conn.execute("ALTER TABLE order_items ADD COLUMN principle TEXT", []);
+        let _ = conn.execute("ALTER TABLE order_items ADD COLUMN soup TEXT", []);
         let _ = conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_tiquetera_users_active ON tiquetera_users(active)",
             [],

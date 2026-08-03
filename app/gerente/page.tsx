@@ -47,12 +47,12 @@ export default function GerentePage() {
   return (
     <div className="h-full w-full overflow-hidden flex flex-col p-4 md:p-6">
       <h1 className="text-xl md:text-2xl font-bold mb-4 md:mb-6 shrink-0">Panel de Administración</h1>
-      <div className="flex gap-2 mb-4 md:mb-6 flex-wrap shrink-0">
+      <div className="flex gap-2 mb-4 md:mb-6 overflow-x-auto pb-1 shrink-0">
         {TABS.map((t) => {
           const Icon = t.icon
           return (
             <button key={t.key} onClick={() => setTab(t.key)}
-              className={cn("flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors",
+              className={cn("flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap shrink-0",
                 tab === t.key ? "bg-primary text-primary-foreground" : "bg-card text-foreground border border-border hover:bg-accent")}>
               <Icon className="h-4 w-4" /> {t.label}
             </button>

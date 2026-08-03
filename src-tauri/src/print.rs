@@ -584,6 +584,8 @@ pub struct KitchenItem {
     #[serde(default = "default_one")]
     pub quantity: i32,
     pub notes: Option<String>,
+    pub principle: Option<String>,
+    pub soup: Option<String>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -1006,6 +1008,17 @@ pub fn build_escpos_kitchen(payload: &KitchenPrintPayload) -> Vec<u8> {
         cmd(&mut buf, BOLD_ON);
         line(&mut buf, &format!("{} x {}", item.quantity, item.name));
         cmd(&mut buf, BOLD_OFF);
+        // Print principle and soup for each item
+        if let Some(principle) = &item.principle {
+            if !principle.trim().is_empty() {
+                line(&mut buf, &format!("  P: {}", principle));
+            }
+        }
+        if let Some(soup) = &item.soup {
+            if !soup.trim().is_empty() {
+                line(&mut buf, &format!("  S: {}", soup));
+            }
+        }
         if let Some(notes) = &item.notes {
             if !notes.trim().is_empty() {
                 for note_line in wrap(notes, width.saturating_sub(2)) {

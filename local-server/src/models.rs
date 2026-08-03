@@ -75,6 +75,10 @@ pub struct OrderItem {
     pub notes: Option<String>,
     pub status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub principle: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub soup: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub product_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub products: Option<ProductNameRef>,
@@ -435,6 +439,10 @@ pub struct CreateOrderItem {
     pub unit_price: f64,
     pub notes: Option<String>,
     pub discount: Option<f64>,
+    #[serde(default)]
+    pub principle: Option<String>,
+    #[serde(default)]
+    pub soup: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

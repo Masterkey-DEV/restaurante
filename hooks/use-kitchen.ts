@@ -25,6 +25,8 @@ export interface KitchenOrder {
     notes?: string
     status: string
     completed?: boolean
+    principle?: string
+    soup?: string
   }[]
 }
 

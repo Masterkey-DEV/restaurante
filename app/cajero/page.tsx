@@ -15,11 +15,13 @@ import { useOnlineStatus } from "@/hooks/use-online-status"
 import MixedPaymentModal from "@/components/mixed-payment-modal"
 import { apiOffline as api } from "@/lib/api-offline"
 import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog"
 import { Suspense } from "react"
 import { createRealtime } from "@/lib/realtime"
 import { getNetworkState } from "@/lib/network"
+import { useStaleRegisterAlert } from "@/hooks/use-stale-register-alert"
 import { isTauri, printKitchenOrderNative, getKitchenPrinter, setKitchenPrinter, checkKitchenPrinterStatus, syncKitchenPrinter, tauriErrorMessage, type KitchenPrintPayload, type PrinterConfig } from "@/lib/tauri-print"
-import type { TiqueteraUser, RestaurantConfig } from "@/lib/types"
+import type { TiqueteraUser, RestaurantConfig, CashRegister } from "@/lib/types"
 
 interface ProductoDisplay {
   id: string
@@ -27,22 +29,26 @@ interface ProductoDisplay {
   price: number
   category: string
   image?: string
+  description?: string
 }
 
 interface ItemOrden {
   product: ProductoDisplay
   quantity: number
   notes?: string
+  // Multiple principle/soup per unit (each unit can have different selection)
+  unitSelections?: { principio?: string; sopa?: string }[]
+  // Legacy single selection (kept for backward compatibility)
   principio?: string
   sopa?: string
 }
 
 const isBeverageCategory = (category: string) => /bebida|jugo|gaseosa|licor/i.test(category)
 
-const ProductCard = memo(function ProductCard({ product, onAdd, hidePrice }: { product: ProductoDisplay; onAdd: () => void; hidePrice?: boolean }) {
+const ProductCard = memo(function ProductCard({ product, onAdd, onImageClick, hidePrice }: { product: ProductoDisplay; onAdd: () => void; onImageClick?: () => void; hidePrice?: boolean }) {
   return (
     <div className="group relative bg-card rounded-xl overflow-hidden border border-border hover:border-primary/50 hover:shadow-md transition-all duration-200">
-      <div className="aspect-[4/3] bg-muted relative">
+      <div className="aspect-[4/3] bg-muted relative cursor-pointer" onClick={onImageClick}>
         {product.image ? (
           <Image src={product.image} alt={product.name} fill className="object-cover group-hover:scale-105 transition-transform duration-300" />
         ) : (
@@ -72,8 +78,7 @@ function OrderItemRow({
   item,
   onUpdate,
   onNotesChange,
-  onPrincipioChange,
-  onSopaChange,
+  onUnitSelectionChange,
   principioOpts,
   sopaOpts,
   hidePrice,
@@ -81,12 +86,16 @@ function OrderItemRow({
   item: ItemOrden
   onUpdate: (delta: number) => void
   onNotesChange?: (notes: string) => void
-  onPrincipioChange?: (value: string) => void
-  onSopaChange?: (value: string) => void
+  onUnitSelectionChange?: (unitIndex: number, field: 'principio' | 'sopa', value: string) => void
   principioOpts: string[]
   sopaOpts: string[]
   hidePrice?: boolean
 }) {
+  const showSelections = !isBeverageCategory(item.product.category) && onUnitSelectionChange
+  const unitSelections = item.unitSelections || []
+  // Ensure unitSelections has enough entries
+  const selections = Array.from({ length: item.quantity }, (_, i) => unitSelections[i] || {})
+
   return (
     <div className="flex flex-col gap-1.5 py-2.5 border-b border-border/50 last:border-0">
       <div className="flex items-center gap-2">
@@ -104,22 +113,29 @@ function OrderItemRow({
           <span className="text-sm font-semibold w-20 text-right shrink-0 tabular-nums">{formatCOP(item.product.price * item.quantity)}</span>
         )}
       </div>
-      {(onPrincipioChange || onSopaChange) && (
-        <div className="flex gap-2">
-          {onPrincipioChange && (
-            <select value={item.principio || ""} onChange={(e) => onPrincipioChange(e.target.value)}
-              className="h-7 flex-1 min-w-0 px-2 text-xs rounded border border-border bg-muted/30 focus:outline-none focus:ring-1 focus:ring-primary/50">
-              <option value="">Principio...</option>
-              {principioOpts.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
-            </select>
-          )}
-          {onSopaChange && (
-            <select value={item.sopa || ""} onChange={(e) => onSopaChange(e.target.value)}
-              className="h-7 flex-1 min-w-0 px-2 text-xs rounded border border-border bg-muted/30 focus:outline-none focus:ring-1 focus:ring-primary/50">
-              <option value="">Sopa...</option>
-              {sopaOpts.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
-            </select>
-          )}
+      {showSelections && item.quantity > 0 && (
+        <div className="flex flex-col gap-1 mt-1">
+          {selections.map((sel, idx) => (
+            <div key={idx} className="flex items-center gap-1">
+              <span className="text-[10px] text-muted-foreground w-4 shrink-0">{idx + 1}.</span>
+              <select
+                value={sel.principio || ""}
+                onChange={(e) => onUnitSelectionChange(idx, 'principio', e.target.value)}
+                className="h-6 flex-1 min-w-0 px-1.5 text-[10px] rounded border border-border bg-muted/30 focus:outline-none focus:ring-1 focus:ring-primary/50"
+              >
+                <option value="">Principio...</option>
+                {principioOpts.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
+              </select>
+              <select
+                value={sel.sopa || ""}
+                onChange={(e) => onUnitSelectionChange(idx, 'sopa', e.target.value)}
+                className="h-6 flex-1 min-w-0 px-1.5 text-[10px] rounded border border-border bg-muted/30 focus:outline-none focus:ring-1 focus:ring-primary/50"
+              >
+                <option value="">Sopa...</option>
+                {sopaOpts.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
+              </select>
+            </div>
+          ))}
         </div>
       )}
       {onNotesChange && (
@@ -273,6 +289,7 @@ function CajeroContent() {
 
   const [registerOpen, setRegisterOpen] = useState<boolean | null>(null)
   const [registerId, setRegisterId] = useState<string | null>(null)
+  const [registerData, setRegisterData] = useState<CashRegister | null>(null)
   const [showOpenRegister, setShowOpenRegister] = useState(false)
   const [initialAmount, setInitialAmount] = useState("")
   const [openingRegister, setOpeningRegister] = useState(false)
@@ -318,6 +335,9 @@ function CajeroContent() {
   const [config, setConfig] = useState<RestaurantConfig | null>(null)
   const orderEndRef = useRef<HTMLDivElement>(null)
   const realtimeRef = useRef<any>(null)
+  const [detailProduct, setDetailProduct] = useState<ProductoDisplay | null>(null)
+
+  useStaleRegisterAlert(registerData)
 
   const refreshConfig = useCallback(() => {
     api.getConfig().then((cfg) => {
@@ -327,6 +347,7 @@ function CajeroContent() {
 
   const updateRegisterState = (reg: any) => {
     setRegisterId(reg.id)
+    setRegisterData(reg as CashRegister)
     const init = Number(reg.initial_amount ?? 0)
     const sales = Number(reg.total_sales ?? 0)
     const inc = Number(reg.total_manual_income ?? 0)
@@ -340,6 +361,7 @@ function CajeroContent() {
   const handleRegisterClosed = () => {
     setRegisterOpen(false)
     setRegisterId(null)
+    setRegisterData(null)
     setShowOpenRegister(true)
     setStaleRegisterWarning(false)
     setLiveExpect(null)
@@ -421,7 +443,7 @@ function CajeroContent() {
   }, [])
 
   const products = useMemo(() =>
-    apiProducts.map((p) => ({ id: p.id, name: p.name, price: Number(p.price), category: p.categories?.name || "General", image: resolveImageUrl(p.image_url || p.image_path) })),
+    apiProducts.map((p) => ({ id: p.id, name: p.name, price: Number(p.price), category: p.categories?.name || "General", image: resolveImageUrl(p.image_url || p.image_path), description: p.description || "" })),
     [apiProducts]
   )
   const productIvaMap = useMemo(() => {
@@ -481,8 +503,12 @@ function CajeroContent() {
   const addToOrder = useCallback((product: ProductoDisplay) => {
     setOrderItems((prev) => {
       const existing = prev.find((i) => i.product.id === product.id)
-      if (existing) return prev.map((i) => i.product.id === product.id ? { ...i, quantity: i.quantity + 1 } : i)
-      return [...prev, { product, quantity: 1 }]
+      if (existing) {
+        // Add new unit to selections
+        const newUnitSelections = [...(existing.unitSelections || []), {}]
+        return prev.map((i) => i.product.id === product.id ? { ...i, quantity: i.quantity + 1, unitSelections: newUnitSelections } : i)
+      }
+      return [...prev, { product, quantity: 1, unitSelections: [{}] }]
     })
     setTimeout(() => orderEndRef.current?.scrollIntoView({ behavior: "smooth" }), 50)
   }, [])
@@ -535,7 +561,21 @@ function CajeroContent() {
 
   const updateQuantity = useCallback((productId: string, delta: number) => {
     setOrderItems((prev) =>
-      prev.map((i) => i.product.id === productId ? { ...i, quantity: Math.max(0, i.quantity + delta) } : i).filter((i) => i.quantity > 0)
+      prev.map((i) => {
+        if (i.product.id !== productId) return i
+        const newQuantity = Math.max(0, i.quantity + delta)
+        if (newQuantity === 0) return null
+        // Maintain unitSelections array size
+        let newUnitSelections = [...(i.unitSelections || [])]
+        if (delta > 0) {
+          // Adding unit: add empty selection
+          newUnitSelections.push({})
+        } else if (delta < 0 && newUnitSelections.length > newQuantity) {
+          // Removing unit: remove last selection
+          newUnitSelections = newUnitSelections.slice(0, newQuantity)
+        }
+        return { ...i, quantity: newQuantity, unitSelections: newUnitSelections }
+      }).filter(Boolean) as ItemOrden[]
     )
   }, [])
 
@@ -545,6 +585,19 @@ function CajeroContent() {
 
   const updateItemSopa = useCallback((productId: string, sopa: string) => {
     setOrderItems((prev) => prev.map((i) => i.product.id === productId ? { ...i, sopa } : i))
+  }, [])
+
+  const updateUnitSelection = useCallback((productId: string, unitIndex: number, field: 'principio' | 'sopa', value: string) => {
+    setOrderItems((prev) => prev.map((i) => {
+      if (i.product.id !== productId) return i
+      const unitSelections = [...(i.unitSelections || [])]
+      // Ensure array has enough entries
+      while (unitSelections.length <= unitIndex) {
+        unitSelections.push({})
+      }
+      unitSelections[unitIndex] = { ...unitSelections[unitIndex], [field]: value }
+      return { ...i, unitSelections }
+    }))
   }, [])
 
   const handleInvoiceField = (field: keyof InvoiceData, value: string) => setInvoiceData((prev) => ({ ...prev, [field]: value }))
@@ -631,15 +684,37 @@ function CajeroContent() {
     setSavingDraft(true)
     try {
       const tableId = activeTableNumber ? tableMap[Number(activeTableNumber)] : undefined
+      // Create items with individual unit selections (each unit becomes a separate item)
+      const items: { product_id: string; quantity: number; unit_price: number; notes?: string; principle?: string; soup?: string }[] = []
+      for (const i of orderItems) {
+        const unitSelections = i.unitSelections || []
+        if (unitSelections.length > 0 && !isBeverageCategory(i.product.category)) {
+          // Create one item per unit with individual principle/soup
+          for (let idx = 0; idx < i.quantity; idx++) {
+            const sel = unitSelections[idx] || {}
+            items.push({
+              product_id: i.product.id,
+              quantity: 1,
+              unit_price: i.product.price,
+              notes: i.notes || undefined,
+              principle: sel.principio || undefined,
+              soup: sel.sopa || undefined,
+            })
+          }
+        } else {
+          // Single item without principle/soup or beverage
+          items.push({
+            product_id: i.product.id,
+            quantity: i.quantity,
+            unit_price: i.product.price,
+            notes: i.notes || undefined,
+          })
+        }
+      }
       await api.createOrder({
         table_id: tableId || undefined,
         notes: additionalNotes || undefined,
-        items: orderItems.map((i) => ({
-          product_id: i.product.id,
-          quantity: i.quantity,
-          unit_price: i.product.price,
-          notes: [i.notes, i.principio && `Principio: ${i.principio}`, i.sopa && `Sopa: ${i.sopa}`].filter(Boolean).join(' | ') || undefined,
-        })),
+        items,
         discount: discountAmount,
         delivery_fee: deliveryFeeAmount,
         container_fee: containerFeeAmount,
@@ -681,15 +756,37 @@ function CajeroContent() {
     setProcessing(true)
     try {
       const tableId = activeTableNumber ? tableMap[Number(activeTableNumber)] : undefined
+      // Create items with individual unit selections (each unit becomes a separate item)
+      const items: { product_id: string; quantity: number; unit_price: number; notes?: string; principle?: string; soup?: string }[] = []
+      for (const i of orderItems) {
+        const unitSelections = i.unitSelections || []
+        if (unitSelections.length > 0 && !isBeverageCategory(i.product.category)) {
+          // Create one item per unit with individual principle/soup
+          for (let idx = 0; idx < i.quantity; idx++) {
+            const sel = unitSelections[idx] || {}
+            items.push({
+              product_id: i.product.id,
+              quantity: 1,
+              unit_price: i.product.price,
+              notes: i.notes || undefined,
+              principle: sel.principio || undefined,
+              soup: sel.sopa || undefined,
+            })
+          }
+        } else {
+          // Single item without principle/soup or beverage
+          items.push({
+            product_id: i.product.id,
+            quantity: i.quantity,
+            unit_price: i.product.price,
+            notes: i.notes || undefined,
+          })
+        }
+      }
       const order = await api.createOrder({
         table_id: tableId || undefined,
         notes: additionalNotes || undefined,
-        items: orderItems.map((i) => ({
-          product_id: i.product.id,
-          quantity: i.quantity,
-          unit_price: i.product.price,
-          notes: [i.notes, i.principio && `Principio: ${i.principio}`, i.sopa && `Sopa: ${i.sopa}`].filter(Boolean).join(' | ') || undefined,
-        })),
+        items,
         discount: discountAmount,
         delivery_fee: deliveryFeeAmount,
         container_fee: containerFeeAmount,
@@ -734,11 +831,31 @@ function CajeroContent() {
         table_number: activeTableNumber || undefined,
         customer_name: invoiceData.clientName || undefined,
           notes: additionalNotes || undefined,
-          items: orderItems.map((i) => ({
-            name: i.product.name,
-            quantity: i.quantity,
-            notes: [i.notes, i.principio && `Principio: ${i.principio}`, i.sopa && `Sopa: ${i.sopa}`].filter(Boolean).join(' | ') || undefined,
-          })),
+          items: (() => {
+            const kitchenItems: { name: string; quantity: number; notes?: string; principle?: string; soup?: string }[] = []
+            for (const i of orderItems) {
+              const unitSelections = i.unitSelections || []
+              if (unitSelections.length > 0 && !isBeverageCategory(i.product.category)) {
+                for (let idx = 0; idx < i.quantity; idx++) {
+                  const sel = unitSelections[idx] || {}
+                  kitchenItems.push({
+                    name: i.product.name,
+                    quantity: 1,
+                    notes: i.notes || undefined,
+                    principle: sel.principio || undefined,
+                    soup: sel.sopa || undefined,
+                  })
+                }
+              } else {
+                kitchenItems.push({
+                  name: i.product.name,
+                  quantity: i.quantity,
+                  notes: i.notes || undefined,
+                })
+              }
+            }
+            return kitchenItems
+          })(),
       }
       setLastKitchenTicket(kitchenPayload)
 
@@ -839,6 +956,7 @@ function CajeroContent() {
           <div>
             <label className="block text-sm font-medium mb-1.5">Monto inicial ({CURRENCY}) <span className="text-destructive">*</span></label>
             <input type="number" value={initialAmount} onChange={(e) => setInitialAmount(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') handleOpenRegister(); }}
               placeholder="Ej: 200000"
               min="1000" step="100"
               className="w-full h-11 px-3 text-lg font-bold text-center rounded-xl border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/50" />
@@ -947,12 +1065,14 @@ function CajeroContent() {
                     {showMovementForm === "ingreso" ? "Monto del ingreso" : "Monto del egreso"} ({CURRENCY})
                   </label>
                   <input type="number" value={movementAmount} onChange={(e) => setMovementAmount(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') handleManualMovement(); }}
                     placeholder="0" min="1"
                     className="w-full h-8 px-2 text-sm rounded border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/50" />
                 </div>
                 <div className="flex-[2] space-y-1">
                   <label className="block text-xs font-medium text-muted-foreground">Motivo</label>
                   <input value={movementDesc} onChange={(e) => setMovementDesc(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') handleManualMovement(); }}
                     placeholder={showMovementForm === "ingreso" ? "Ej: Recarga de efectivo" : "Ej: Pago a proveedor"}
                     className="w-full h-8 px-2 text-sm rounded border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/50" />
                 </div>
@@ -977,7 +1097,7 @@ function CajeroContent() {
               <div className="space-y-3">
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-3">
                   {paginatedProducts.map((product) => (
-                    <ProductCard key={product.id} product={product} onAdd={() => addToOrder(product)} hidePrice={!!selectedTiquetera} />
+                    <ProductCard key={product.id} product={product} onAdd={() => addToOrder(product)} onImageClick={() => setDetailProduct(product)} hidePrice={!!selectedTiquetera} />
                   ))}
                 </div>
                 {hasMoreProducts && (
@@ -1018,8 +1138,7 @@ function CajeroContent() {
                       item={item}
                       onUpdate={(delta) => updateQuantity(item.product.id, delta)}
                       onNotesChange={(notes) => setOrderItems((prev) => prev.map((i) => i.product.id === item.product.id ? { ...i, notes } : i))}
-                      onPrincipioChange={!isBeverageCategory(item.product.category) ? (principio) => updateItemPrincipio(item.product.id, principio) : undefined}
-                      onSopaChange={!isBeverageCategory(item.product.category) ? (sopa) => updateItemSopa(item.product.id, sopa) : undefined}
+                      onUnitSelectionChange={(unitIndex, field, value) => updateUnitSelection(item.product.id, unitIndex, field, value)}
                       principioOpts={principioOpts}
                       sopaOpts={sopaOpts}
                       hidePrice={!!selectedTiquetera}
@@ -1186,6 +1305,51 @@ function CajeroContent() {
         </div>
       </div>
       <MixedPaymentModal open={paymentModalOpen} onClose={() => setPaymentModalOpen(false)} total={selectedTiquetera ? tiqueteraRemaining : finalTotal} onConfirm={handleConfirmPayment} processing={processing} isOffline={isOffline} />
+
+      {/* Dialog de detalle de producto */}
+      <Dialog open={!!detailProduct} onOpenChange={(open) => { if (!open) setDetailProduct(null) }}>
+        <DialogContent className="sm:max-w-lg p-0 gap-0 overflow-hidden bg-card border-border">
+          {detailProduct && (
+            <>
+              <div className="relative aspect-[4/3] bg-muted">
+                {detailProduct.image ? (
+                  <Image src={detailProduct.image} alt={detailProduct.name} fill className="object-cover" priority />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center text-muted-foreground/30">
+                    <UtensilsCrossed className="h-16 w-16" />
+                  </div>
+                )}
+                <span className="absolute top-3 left-3 bg-black/60 text-white text-xs font-medium px-2.5 py-1 rounded-full backdrop-blur-sm">
+                  {detailProduct.category}
+                </span>
+              </div>
+              <div className="p-5 space-y-3">
+                <DialogHeader className="p-0">
+                  <DialogTitle className="text-xl">{detailProduct.name}</DialogTitle>
+                </DialogHeader>
+                {detailProduct.description ? (
+                  <DialogDescription className="text-sm text-muted-foreground leading-relaxed">
+                    {detailProduct.description}
+                  </DialogDescription>
+                ) : (
+                  <DialogDescription className="text-sm text-muted-foreground/50 italic">
+                    Sin descripción
+                  </DialogDescription>
+                )}
+                <div className="flex items-center justify-between pt-2 border-t border-border">
+                  {!selectedTiquetera && (
+                    <span className="text-lg font-bold text-primary">{formatCOP(detailProduct.price)}</span>
+                  )}
+                  <Button size="sm" onClick={() => { addToOrder(detailProduct); setDetailProduct(null) }}
+                    className="gap-1.5 ml-auto">
+                    <Plus className="h-4 w-4" /> Agregar
+                  </Button>
+                </div>
+              </div>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
     </>
   )
 }

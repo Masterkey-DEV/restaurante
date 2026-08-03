@@ -2,7 +2,7 @@
 
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
-import { Calendar, Utensils, ChefHat, Package, BarChart3, LogOut, User, Settings, DollarSign, FileText, Ticket } from "lucide-react"
+import { Calendar, Utensils, ChefHat, Package, BarChart3, LogOut, User, Settings, DollarSign, FileText, Ticket, Info } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { useAuth } from "@/components/auth-provider"
 import { ThemeToggle } from "@/components/theme-toggle"
@@ -26,6 +26,7 @@ export function Navbar() {
         return [
           { href: "/gerente", label: "Administrar", icon: Settings },
           { href: "/reports", label: "Reportes", icon: BarChart3 },
+          { href: "/configuracion/dosbit", label: "DOSBIT", icon: Info },
         ]
       case "cajero":
         return [

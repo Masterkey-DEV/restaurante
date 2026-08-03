@@ -360,7 +360,7 @@ export function openPrintWindow(data: TicketData, paperSize: PaperSize = "80mm")
 
 export function printKitchenOrder(data: {
   tableNumber?: string
-  items: { name: string; quantity: number; notes?: string }[]
+  items: { name: string; quantity: number; notes?: string; principle?: string; soup?: string }[]
   notes?: string
   accompaniments?: string
   businessName?: string
@@ -384,11 +384,12 @@ export function printKitchenOrder(data: {
   const date = `${String(now.getDate()).padStart(2, "0")}/${String(now.getMonth() + 1).padStart(2, "0")}/${now.getFullYear()}`
 
   const itemsHTML = data.items.map((item) => {
-    const notes = item.notes
-      ? `<div class="item-note">→ ${item.notes}</div>`
-      : ""
+    const extras = []
+    if (item.principle) extras.push(`<div class="item-note">P: ${item.principle}</div>`)
+    if (item.soup) extras.push(`<div class="item-note">S: ${item.soup}</div>`)
+    if (item.notes) extras.push(`<div class="item-note">→ ${item.notes}</div>`)
     return `<tr>
-  <td class="td-name"><span class="b">${item.name}</span>${notes}</td>
+  <td class="td-name"><span class="b">${item.name}</span>${extras.join("")}</td>
   <td class="td-qty">x ${item.quantity}</td>
 </tr>`
   }).join("\n")

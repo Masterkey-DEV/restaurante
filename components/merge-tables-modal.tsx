@@ -64,57 +64,59 @@ export function MergeTablesModal({ open, onOpenChange, onSuccess }: MergeTablesM
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>Unir Mesas</DialogTitle>
-          <DialogDescription>
-            Selecciona las mesas libres que deseas unir en un solo pedido.
-          </DialogDescription>
-        </DialogHeader>
+        <form onSubmit={(e) => { e.preventDefault(); handleMerge(); }}>
+          <DialogHeader>
+            <DialogTitle>Unir Mesas</DialogTitle>
+            <DialogDescription>
+              Selecciona las mesas libres que deseas unir en un solo pedido.
+            </DialogDescription>
+          </DialogHeader>
 
-        <div className="max-h-72 overflow-y-auto space-y-2">
-          {freeTables.length === 0 ? (
-            <p className="text-sm text-muted-foreground text-center py-8">No hay mesas libres disponibles.</p>
-          ) : freeTables.map((t) => {
-            const isChecked = selected.has(t.id)
-            return (
-              <label
-                key={t.id}
-                className={cn(
-                  "flex items-center gap-3 rounded-lg border p-3 cursor-pointer transition-colors",
-                  isChecked ? "border-primary bg-primary/5" : "border-border hover:bg-accent/50",
-                )}
-              >
-                <Checkbox
-                  checked={isChecked}
-                  onCheckedChange={() => toggleTable(t.id)}
-                />
-                <Table2 className="h-4 w-4 text-muted-foreground shrink-0" />
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium">Mesa {t.table_number}</p>
-                </div>
-                <div className="flex items-center gap-1 text-xs text-muted-foreground">
-                  <Users className="h-3 w-3" />
-                  {t.capacity}
-                </div>
-              </label>
-            )
-          })}
-        </div>
+          <div className="max-h-72 overflow-y-auto space-y-2">
+            {freeTables.length === 0 ? (
+              <p className="text-sm text-muted-foreground text-center py-8">No hay mesas libres disponibles.</p>
+            ) : freeTables.map((t) => {
+              const isChecked = selected.has(t.id)
+              return (
+                <label
+                  key={t.id}
+                  className={cn(
+                    "flex items-center gap-3 rounded-lg border p-3 cursor-pointer transition-colors",
+                    isChecked ? "border-primary bg-primary/5" : "border-border hover:bg-accent/50",
+                  )}
+                >
+                  <Checkbox
+                    checked={isChecked}
+                    onCheckedChange={() => toggleTable(t.id)}
+                  />
+                  <Table2 className="h-4 w-4 text-muted-foreground shrink-0" />
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium">Mesa {t.table_number}</p>
+                  </div>
+                  <div className="flex items-center gap-1 text-xs text-muted-foreground">
+                    <Users className="h-3 w-3" />
+                    {t.capacity}
+                  </div>
+                </label>
+              )
+            })}
+          </div>
 
-        <div className="text-xs text-muted-foreground text-center">
-          {selected.size < 2
-            ? "Selecciona al menos 2 mesas"
-            : `${selected.size} mesas seleccionadas`}
-        </div>
+          <div className="text-xs text-muted-foreground text-center">
+            {selected.size < 2
+              ? "Selecciona al menos 2 mesas"
+              : `${selected.size} mesas seleccionadas`}
+          </div>
 
-        <DialogFooter>
-          <DialogClose asChild>
-            <Button variant="outline">Cancelar</Button>
-          </DialogClose>
-          <Button onClick={handleMerge} disabled={selected.size < 2 || loading}>
-            {loading ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Uniendo...</> : "Unir y abrir mesa"}
-          </Button>
-        </DialogFooter>
+          <DialogFooter>
+            <DialogClose asChild>
+              <Button variant="outline" type="button">Cancelar</Button>
+            </DialogClose>
+            <Button type="submit" disabled={selected.size < 2 || loading}>
+              {loading ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Uniendo...</> : "Unir y abrir mesa"}
+            </Button>
+          </DialogFooter>
+        </form>
       </DialogContent>
     </Dialog>
   )

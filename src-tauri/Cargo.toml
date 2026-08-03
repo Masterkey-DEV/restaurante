@@ -26,6 +26,8 @@ encoding_rs = "0.8"
 chrono = "0.4"
 image = { version = "0.25", default-features = false, features = ["png"] }
 tauri-plugin-single-instance = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-notification = "2"
 uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(windows)'.dependencies]

@@ -1,8 +1,26 @@
 use std::sync::Arc;
 use restopro_local_server::{AppState, db::Database, handlers::backup, paths, router};
 use tauri::Manager;
+use tauri_plugin_dialog::DialogExt;
 
 mod print;
+
+#[tauri::command]
+fn save_excel_file(app: tauri::AppHandle, file_bytes: Vec<u8>, suggested_name: String) -> Result<String, String> {
+    let path = app
+        .dialog()
+        .file()
+        .add_filter("Excel", &["xlsx"])
+        .set_file_name(&suggested_name)
+        .blocking_save_file();
+    match path {
+        Some(p) => {
+            std::fs::write(p.as_path().unwrap(), &file_bytes).map_err(|e| e.to_string())?;
+            Ok(p.to_string())
+        }
+        None => Err("Guardado cancelado".to_string()),
+    }
+}
 
 #[tauri::command]
 fn get_printers() -> Result<Vec<String>, String> {
@@ -156,6 +174,8 @@ pub fn run() {
                 let _ = window.set_focus();
             }
         }))
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
             get_printers,
             get_default_printer,
@@ -169,7 +189,8 @@ pub fn run() {
             print_kitchen_order,
             print_test_page,
             print_daily_report,
-            print_test_report
+            print_test_report,
+            save_excel_file
         ])
         .setup(|app| {
             // 1. Resolve and create a stable data directory (C:\RestoProData by default).

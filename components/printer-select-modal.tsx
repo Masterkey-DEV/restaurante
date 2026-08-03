@@ -140,6 +140,7 @@ export default function PrinterSelectModal({ open, onSelected, onClose, printerK
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={onClose}>
       <div className="bg-card border border-border rounded-2xl shadow-2xl w-full max-w-sm mx-4 p-5" onClick={(e) => e.stopPropagation()}>
+        <form onSubmit={(e) => { e.preventDefault(); handleSave(); }}>
         <div className="flex items-center gap-2 mb-4">
           <Printer className="h-5 w-5 text-primary" />
           <h2 className="text-base font-bold">{title}</h2>
@@ -183,6 +184,7 @@ export default function PrinterSelectModal({ open, onSelected, onClose, printerK
                 type="text"
                 value={ip}
                 onChange={(e) => setIp(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') handleTest(); }}
                 placeholder="192.168.1.100"
                 className="w-full h-9 px-3 text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/50"
               />
@@ -193,6 +195,7 @@ export default function PrinterSelectModal({ open, onSelected, onClose, printerK
                 type="number"
                 value={port}
                 onChange={(e) => setPort(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') handleTest(); }}
                 placeholder="9100"
                 className="w-full h-9 px-3 text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/50"
               />
@@ -247,7 +250,7 @@ export default function PrinterSelectModal({ open, onSelected, onClose, printerK
             Cancelar
           </button>
           <button
-            onClick={handleSave}
+            type="submit"
             disabled={saving || (mode === "tcp" ? !ip.trim() || !port : !usbPrinter)}
             className="flex-1 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
           >
@@ -255,6 +258,7 @@ export default function PrinterSelectModal({ open, onSelected, onClose, printerK
             Guardar
           </button>
         </div>
+        </form>
       </div>
     </div>
   )

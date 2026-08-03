@@ -111,7 +111,7 @@ export interface KitchenPrintPayload {
   customer_name?: string
   notes?: string
   accompaniments?: string
-  items: { name: string; quantity: number; notes?: string }[]
+  items: { name: string; quantity: number; notes?: string; principle?: string; soup?: string }[]
   width_chars?: number
 }
 
@@ -126,7 +126,7 @@ export interface KitchenOrderLike {
   createdAt: string
   notes?: string
   accompaniments?: string
-  items: { name?: string; quantity: number; notes?: string }[]
+  items: { name?: string; quantity: number; notes?: string; principle?: string; soup?: string }[]
 }
 
 export async function printKitchenOrderNative(payload: KitchenPrintPayload): Promise<PrintResult> {
@@ -158,6 +158,8 @@ export function buildKitchenPrintPayload(
       name: item.name || "Producto",
       quantity: item.quantity,
       notes: item.notes,
+      principle: item.principle,
+      soup: item.soup,
     })),
     width_chars: widthChars,
   }

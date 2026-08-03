@@ -91,7 +91,7 @@ pub async fn get_order(
     ).map_err(|_| (axum::http::StatusCode::NOT_FOUND, Json(ErrorResponse { error: "Pedido no encontrado".into() })))?;
 
     let mut is = db.prepare(
-        "SELECT oi.id, oi.order_id, oi.product_id, oi.quantity, oi.unit_price, oi.discount, oi.notes, oi.status, p.name \
+        "SELECT oi.id, oi.order_id, oi.product_id, oi.quantity, oi.unit_price, oi.discount, oi.notes, oi.status, p.name, oi.principle, oi.soup \
          FROM order_items oi LEFT JOIN products p ON oi.product_id = p.id WHERE oi.order_id = ?1"
     ).map_err(|e| err(&e))?;
     let items: Vec<OrderItem> = is
@@ -106,6 +106,8 @@ pub async fn get_order(
                 discount: row.get(5)?,
                 notes: row.get(6)?,
                 status: row.get(7)?,
+                principle: row.get(9)?,
+                soup: row.get(10)?,
                 product_name: product_name.clone(),
                 products: product_name.map(|n| crate::models::ProductNameRef { name: n }),
             })
@@ -329,8 +331,8 @@ pub async fn create_order(
             }
             let iid = Database::generate_id();
             db.execute(
-                "INSERT INTO order_items (id, order_id, product_id, quantity, unit_price, discount, notes, status, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,'pendiente',?8)",
-                rusqlite::params![iid, order_id, item.product_id, item.quantity, item.unit_price, item.discount.unwrap_or(0.0), item.notes, now],
+                "INSERT INTO order_items (id, order_id, product_id, quantity, unit_price, discount, notes, status, principle, soup, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,'pendiente',?8,?9,?10)",
+                rusqlite::params![iid, order_id, item.product_id, item.quantity, item.unit_price, item.discount.unwrap_or(0.0), item.notes, item.principle, item.soup, now],
             ).ok();
             let item_sub = item.quantity as f64 * item.unit_price - item.discount.unwrap_or(0.0);
             real_subtotal += item_sub;
@@ -611,8 +613,8 @@ pub async fn add_items_to_order(
         }
         let iid = Database::generate_id();
         db.execute(
-            "INSERT INTO order_items (id, order_id, product_id, quantity, unit_price, discount, notes, status, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,'pendiente',?8)",
-            rusqlite::params![iid, order_id, item.product_id, item.quantity, item.unit_price, item.discount.unwrap_or(0.0), item.notes, now],
+            "INSERT INTO order_items (id, order_id, product_id, quantity, unit_price, discount, notes, status, principle, soup, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,'pendiente',?8,?9,?10)",
+            rusqlite::params![iid, order_id, item.product_id, item.quantity, item.unit_price, item.discount.unwrap_or(0.0), item.notes, item.principle, item.soup, now],
         ).map_err(|e| err(&e))?;
     }
 

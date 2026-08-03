@@ -6,7 +6,7 @@ import {
   Plus, Pencil, Trash2, Loader2, Search, AlertTriangle, DollarSign, ShoppingCart,
   TrendingUp, TrendingDown, Hash, CheckCircle2, XCircle, Clock, Eye, EyeOff, Ban, ChevronDown, ChevronUp,
   FileText, CreditCard, Calendar, PieChart, Activity, Layers,
-  Receipt, ArrowDownToLine, ArrowUpFromLine, Printer, Ticket, ArrowUpDown, RefreshCw,
+  Receipt, ArrowDownToLine, ArrowUpFromLine, Printer, Ticket, ArrowUpDown, RefreshCw, Globe,
 } from "lucide-react"
 import { apiOffline as api, getActiveApiUrl } from "@/lib/api-offline"
 import { cn, resolveImageUrl, todayLocal, localDayRange } from "@/lib/utils"
@@ -355,6 +355,32 @@ function DashboardPanel() {
       </div>
 
       <Button variant="outline" size="sm" onClick={() => fetch(selectedDate)}><Loader2 className="h-3 w-3 mr-1" /> Actualizar</Button>
+
+      {/* ── Footer de Contacto DOSBIT ── */}
+      <div className="mt-8 border-t border-border pt-6 pb-2">
+        <div className="flex flex-col sm:flex-row items-center justify-center gap-6">
+          <a href="https://wa.me/573024305243" target="_blank" rel="noopener noreferrer"
+            className="flex items-center gap-2 text-sm text-muted-foreground hover:text-[#25D366] transition-colors group">
+            <svg className="h-5 w-5 text-[#25D366] group-hover:scale-110 transition-transform" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z"/>
+            </svg>
+            <span>302 430 5243</span>
+          </a>
+          <a href="https://wa.me/573161562302" target="_blank" rel="noopener noreferrer"
+            className="flex items-center gap-2 text-sm text-muted-foreground hover:text-[#25D366] transition-colors group">
+            <svg className="h-5 w-5 text-[#25D366] group-hover:scale-110 transition-transform" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z"/>
+            </svg>
+            <span>316 156 2302</span>
+          </a>
+          <a href="https://pagina-about-restapro-x5xx.vercel.app/" target="_blank" rel="noopener noreferrer"
+            className="flex items-center gap-2 text-sm text-muted-foreground hover:text-primary transition-colors group">
+            <Globe className="h-5 w-5 group-hover:scale-110 transition-transform" />
+            <span>Sitio Web DOSBIT</span>
+          </a>
+        </div>
+        <p className="text-center text-xs text-muted-foreground mt-3">Desarrollado por DOSBIT Ingeniería de Software</p>
+      </div>
     </div>
   )
 }
@@ -554,6 +580,7 @@ function ProductosPanel() {
       {/* Product Dialog */}
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
+          <form onSubmit={(e) => { e.preventDefault(); handleSave(); }}>
           <DialogHeader>
             <DialogTitle>{editing ? "Editar Producto" : "Nuevo Producto"}</DialogTitle>
             <DialogDescription>Completa los datos del producto.</DialogDescription>
@@ -590,11 +617,12 @@ function ProductosPanel() {
             </Label>
           </div>
           <DialogFooter>
-            <DialogClose asChild><Button variant="outline">Cancelar</Button></DialogClose>
-            <Button onClick={handleSave} disabled={saving}>
+            <DialogClose asChild><Button variant="outline" type="button">Cancelar</Button></DialogClose>
+            <Button type="submit" disabled={saving}>
               {saving ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Guardando...</> : editing ? "Guardar cambios" : "Crear producto"}
             </Button>
           </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
 
@@ -639,20 +667,22 @@ function ProductosPanel() {
           {(catEditing || catForm.name || catOpen) && (
             <div className="border-t pt-3 mt-1 space-y-3">
               <p className="text-sm font-medium">{catEditing ? "Editar Categoría" : "Nueva Categoría"}</p>
-              <Label className="space-y-1 text-sm"><span>Nombre *</span>
-                <Input value={catForm.name} onChange={(e) => setCatForm((f) => ({ ...f, name: e.target.value }))} />
-              </Label>
-              <Label className="space-y-1 text-sm"><span>Descripción</span>
-                <Input value={catForm.description} onChange={(e) => setCatForm((f) => ({ ...f, description: e.target.value }))} />
-              </Label>
-              <div className="flex justify-end gap-2">
-                <Button variant="outline" size="sm" onClick={() => { setCatEditing(null); setCatForm({ name: "", description: "" }) }}>
-                  Cancelar
-                </Button>
-                <Button size="sm" onClick={handleSaveCat} disabled={catSaving}>
-                  {catSaving ? <><Loader2 className="h-4 w-4 mr-1 animate-spin" />Guardando...</> : catEditing ? "Guardar cambios" : "Crear categoría"}
-                </Button>
-              </div>
+               <form onSubmit={(e) => { e.preventDefault(); handleSaveCat(); }}>
+                <Label className="space-y-1 text-sm"><span>Nombre *</span>
+                  <Input value={catForm.name} onChange={(e) => setCatForm((f) => ({ ...f, name: e.target.value }))} />
+                </Label>
+                <Label className="space-y-1 text-sm"><span>Descripción</span>
+                  <Input value={catForm.description} onChange={(e) => setCatForm((f) => ({ ...f, description: e.target.value }))} />
+                </Label>
+                <div className="flex justify-end gap-2 mt-2">
+                  <Button variant="outline" size="sm" type="button" onClick={() => { setCatEditing(null); setCatForm({ name: "", description: "" }) }}>
+                    Cancelar
+                  </Button>
+                  <Button size="sm" type="submit" disabled={catSaving}>
+                    {catSaving ? <><Loader2 className="h-4 w-4 mr-1 animate-spin" />Guardando...</> : catEditing ? "Guardar cambios" : "Crear categoría"}
+                  </Button>
+                </div>
+              </form>
             </div>
           )}
         </DialogContent>
@@ -875,39 +905,42 @@ function InventarioPanel({ setTab }: { setTab?: (tab: string) => void }) {
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Editar Inventario</DialogTitle>
-            <DialogDescription>{editing?.products?.name || ""}</DialogDescription>
-          </DialogHeader>
-          <div className="grid gap-3 mt-2">
-            <Label className="space-y-1 text-sm"><span>Stock actual</span>
-              <Input type="number" value={form.stock_current} onChange={(e) => setForm((f) => ({ ...f, stock_current: e.target.value }))} />
-            </Label>
-            <Label className="space-y-1 text-sm"><span>Stock mínimo</span>
-              <Input type="number" value={form.stock_minimum} onChange={(e) => setForm((f) => ({ ...f, stock_minimum: e.target.value }))} />
-            </Label>
-            <Label className="space-y-1 text-sm"><span>Costo</span>
-              <Input type="number" value={form.cost} onChange={(e) => setForm((f) => ({ ...f, cost: e.target.value }))} />
-            </Label>
-            <Label className="space-y-1 text-sm"><span>Unidad de medida</span>
-              <Input value={form.unit_of_measure} onChange={(e) => setForm((f) => ({ ...f, unit_of_measure: e.target.value }))} />
-            </Label>
-          </div>
-          <DialogFooter>
-            <DialogClose asChild><Button variant="outline">Cancelar</Button></DialogClose>
-            <Button onClick={handleSave} disabled={saving}>
-              {saving ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Guardando...</> : "Guardar cambios"}
-            </Button>
-          </DialogFooter>
+          <form onSubmit={(e) => { e.preventDefault(); handleSave(); }}>
+            <DialogHeader>
+              <DialogTitle>Editar Inventario</DialogTitle>
+              <DialogDescription>{editing?.products?.name || ""}</DialogDescription>
+            </DialogHeader>
+            <div className="grid gap-3 mt-2">
+              <Label className="space-y-1 text-sm"><span>Stock actual</span>
+                <Input type="number" value={form.stock_current} onChange={(e) => setForm((f) => ({ ...f, stock_current: e.target.value }))} />
+              </Label>
+              <Label className="space-y-1 text-sm"><span>Stock mínimo</span>
+                <Input type="number" value={form.stock_minimum} onChange={(e) => setForm((f) => ({ ...f, stock_minimum: e.target.value }))} />
+              </Label>
+              <Label className="space-y-1 text-sm"><span>Costo</span>
+                <Input type="number" value={form.cost} onChange={(e) => setForm((f) => ({ ...f, cost: e.target.value }))} />
+              </Label>
+              <Label className="space-y-1 text-sm"><span>Unidad de medida</span>
+                <Input value={form.unit_of_measure} onChange={(e) => setForm((f) => ({ ...f, unit_of_measure: e.target.value }))} />
+              </Label>
+            </div>
+            <DialogFooter>
+              <DialogClose asChild><Button variant="outline" type="button">Cancelar</Button></DialogClose>
+              <Button type="submit" disabled={saving}>
+                {saving ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Guardando...</> : "Guardar cambios"}
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
 
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Agregar producto a inventario</DialogTitle>
-            <DialogDescription>Selecciona un producto que aún no tenga control de stock.</DialogDescription>
-          </DialogHeader>
+          <form onSubmit={(e) => { e.preventDefault(); handleCreate(); }}>
+            <DialogHeader>
+              <DialogTitle>Agregar producto a inventario</DialogTitle>
+              <DialogDescription>Selecciona un producto que aún no tenga control de stock.</DialogDescription>
+            </DialogHeader>
           <div className="grid gap-3 mt-2">
             <Label className="space-y-1 text-sm"><span>Producto</span>
               {(() => {
@@ -982,46 +1015,49 @@ function InventarioPanel({ setTab }: { setTab?: (tab: string) => void }) {
             </Label>
           </div>
           <DialogFooter>
-            <DialogClose asChild><Button variant="outline">Cancelar</Button></DialogClose>
-            <Button onClick={handleCreate} disabled={saving || !createForm.product_id}>
+            <DialogClose asChild><Button variant="outline" type="button">Cancelar</Button></DialogClose>
+            <Button type="submit" disabled={saving || !createForm.product_id}>
               {saving ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Guardando...</> : "Agregar"}
             </Button>
           </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
 
       <Dialog open={movementOpen} onOpenChange={setMovementOpen}>
         <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Registrar movimiento</DialogTitle>
-            <DialogDescription>{movementItem?.products?.name || ""} — Stock actual: {movementItem?.stock_current || 0} {movementItem?.unit_of_measure || ""}</DialogDescription>
-          </DialogHeader>
-          <div className="grid gap-3 mt-2">
-            <Label className="space-y-1 text-sm"><span>Tipo de movimiento</span>
-              <Select value={movementForm.type} onValueChange={(v) => setMovementForm((f) => ({ ...f, type: v }))}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Seleccionar tipo" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="compra">Compra / Entrada</SelectItem>
-                  <SelectItem value="salida">Salida</SelectItem>
-                  <SelectItem value="ajuste">Ajuste</SelectItem>
-                </SelectContent>
-              </Select>
-            </Label>
-            <Label className="space-y-1 text-sm"><span>Cantidad</span>
-              <Input type="number" min="0" step="0.01" value={movementForm.quantity} onChange={(e) => setMovementForm((f) => ({ ...f, quantity: e.target.value }))} />
-            </Label>
-            <Label className="space-y-1 text-sm"><span>Observación (opcional)</span>
-              <Input value={movementForm.observation} onChange={(e) => setMovementForm((f) => ({ ...f, observation: e.target.value }))} placeholder="Ej: Compra semanal, merma, ajuste físico..." />
-            </Label>
-          </div>
-          <DialogFooter>
-            <DialogClose asChild><Button variant="outline">Cancelar</Button></DialogClose>
-            <Button onClick={handleMovement} disabled={saving || !movementForm.quantity || Number(movementForm.quantity) <= 0}>
-              {saving ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Guardando...</> : "Registrar"}
-            </Button>
-          </DialogFooter>
+          <form onSubmit={(e) => { e.preventDefault(); handleMovement(); }}>
+            <DialogHeader>
+              <DialogTitle>Registrar movimiento</DialogTitle>
+              <DialogDescription>{movementItem?.products?.name || ""} — Stock actual: {movementItem?.stock_current || 0} {movementItem?.unit_of_measure || ""}</DialogDescription>
+            </DialogHeader>
+            <div className="grid gap-3 mt-2">
+              <Label className="space-y-1 text-sm"><span>Tipo de movimiento</span>
+                <Select value={movementForm.type} onValueChange={(v) => setMovementForm((f) => ({ ...f, type: v }))}>
+                  <SelectTrigger>
+                    <SelectValue placeholder="Seleccionar tipo" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="compra">Compra / Entrada</SelectItem>
+                    <SelectItem value="salida">Salida</SelectItem>
+                    <SelectItem value="ajuste">Ajuste</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Label>
+              <Label className="space-y-1 text-sm"><span>Cantidad</span>
+                <Input type="number" min="0" step="0.01" value={movementForm.quantity} onChange={(e) => setMovementForm((f) => ({ ...f, quantity: e.target.value }))} />
+              </Label>
+              <Label className="space-y-1 text-sm"><span>Observación (opcional)</span>
+                <Input value={movementForm.observation} onChange={(e) => setMovementForm((f) => ({ ...f, observation: e.target.value }))} placeholder="Ej: Compra semanal, merma, ajuste físico..." />
+              </Label>
+            </div>
+            <DialogFooter>
+              <DialogClose asChild><Button variant="outline" type="button">Cancelar</Button></DialogClose>
+              <Button type="submit" disabled={saving || !movementForm.quantity || Number(movementForm.quantity) <= 0}>
+                {saving ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Guardando...</> : "Registrar"}
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
     </div>
@@ -1132,38 +1168,40 @@ function RecetasPanel() {
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Vincular Insumo a Plato</DialogTitle>
-            <DialogDescription>Define qué insumo gasta este plato al venderse.</DialogDescription>
-          </DialogHeader>
-          <div className="grid gap-3 mt-2">
-            <Label className="space-y-1 text-sm"><span>Plato</span>
-              <select value={form.product_id} onChange={(e) => setForm((f) => ({ ...f, product_id: e.target.value }))}
-                className="w-full h-9 px-2 rounded-lg border border-border bg-background text-sm">
-                {products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-              </select>
-            </Label>
-            <Label className="space-y-1 text-sm"><span>Insumo</span>
-              <select value={form.inventory_id} onChange={(e) => setForm((f) => ({ ...f, inventory_id: e.target.value }))}
-                className="w-full h-9 px-2 rounded-lg border border-border bg-background text-sm">
-                {inventory.map((i) => <option key={i.id} value={i.id}>{i.products?.name || "—"} (Stock: {i.stock_current})</option>)}
-              </select>
-            </Label>
-            <div className="grid grid-cols-2 gap-3">
-              <Label className="space-y-1 text-sm"><span>Cantidad *</span>
-                <Input type="number" step="0.01" value={form.quantity} onChange={(e) => setForm((f) => ({ ...f, quantity: e.target.value }))} />
+          <form onSubmit={(e) => { e.preventDefault(); handleSave(); }}>
+            <DialogHeader>
+              <DialogTitle>Vincular Insumo a Plato</DialogTitle>
+              <DialogDescription>Define qué insumo gasta este plato al venderse.</DialogDescription>
+            </DialogHeader>
+            <div className="grid gap-3 mt-2">
+              <Label className="space-y-1 text-sm"><span>Plato</span>
+                <select value={form.product_id} onChange={(e) => setForm((f) => ({ ...f, product_id: e.target.value }))}
+                  className="w-full h-9 px-2 rounded-lg border border-border bg-background text-sm">
+                  {products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                </select>
               </Label>
-              <Label className="space-y-1 text-sm"><span>Unidad</span>
-                <Input value={form.unit_of_measure} onChange={(e) => setForm((f) => ({ ...f, unit_of_measure: e.target.value }))} />
+              <Label className="space-y-1 text-sm"><span>Insumo</span>
+                <select value={form.inventory_id} onChange={(e) => setForm((f) => ({ ...f, inventory_id: e.target.value }))}
+                  className="w-full h-9 px-2 rounded-lg border border-border bg-background text-sm">
+                  {inventory.map((i) => <option key={i.id} value={i.id}>{i.products?.name || "—"} (Stock: {i.stock_current})</option>)}
+                </select>
               </Label>
+              <div className="grid grid-cols-2 gap-3">
+                <Label className="space-y-1 text-sm"><span>Cantidad *</span>
+                  <Input type="number" step="0.01" value={form.quantity} onChange={(e) => setForm((f) => ({ ...f, quantity: e.target.value }))} />
+                </Label>
+                <Label className="space-y-1 text-sm"><span>Unidad</span>
+                  <Input value={form.unit_of_measure} onChange={(e) => setForm((f) => ({ ...f, unit_of_measure: e.target.value }))} />
+                </Label>
+              </div>
             </div>
-          </div>
-          <DialogFooter>
-            <DialogClose asChild><Button variant="outline">Cancelar</Button></DialogClose>
-            <Button onClick={handleSave} disabled={saving}>
-              {saving ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Guardando...</> : "Vincular"}
-            </Button>
-          </DialogFooter>
+            <DialogFooter>
+              <DialogClose asChild><Button variant="outline" type="button">Cancelar</Button></DialogClose>
+              <Button type="submit" disabled={saving}>
+                {saving ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Guardando...</> : "Vincular"}
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
     </div>
@@ -1258,24 +1296,26 @@ function MesasPanel() {
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{editing ? "Editar Mesa" : "Nueva Mesa"}</DialogTitle>
-            <DialogDescription>Configura la mesa.</DialogDescription>
-          </DialogHeader>
-          <div className="grid grid-cols-2 gap-3 mt-2">
-            <Label className="space-y-1 text-sm"><span>Número *</span>
-              <Input type="number" value={form.table_number} onChange={(e) => setForm((f) => ({ ...f, table_number: e.target.value }))} />
-            </Label>
-            <Label className="space-y-1 text-sm"><span>Capacidad *</span>
-              <Input type="number" value={form.capacity} onChange={(e) => setForm((f) => ({ ...f, capacity: e.target.value }))} />
-            </Label>
-          </div>
-          <DialogFooter>
-            <DialogClose asChild><Button variant="outline">Cancelar</Button></DialogClose>
-            <Button onClick={handleSave} disabled={saving}>
-              {saving ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Guardando...</> : editing ? "Guardar cambios" : "Crear mesa"}
-            </Button>
-          </DialogFooter>
+          <form onSubmit={(e) => { e.preventDefault(); handleSave(); }}>
+            <DialogHeader>
+              <DialogTitle>{editing ? "Editar Mesa" : "Nueva Mesa"}</DialogTitle>
+              <DialogDescription>Configura la mesa.</DialogDescription>
+            </DialogHeader>
+            <div className="grid grid-cols-2 gap-3 mt-2">
+              <Label className="space-y-1 text-sm"><span>Número *</span>
+                <Input type="number" value={form.table_number} onChange={(e) => setForm((f) => ({ ...f, table_number: e.target.value }))} />
+              </Label>
+              <Label className="space-y-1 text-sm"><span>Capacidad *</span>
+                <Input type="number" value={form.capacity} onChange={(e) => setForm((f) => ({ ...f, capacity: e.target.value }))} />
+              </Label>
+            </div>
+            <DialogFooter>
+              <DialogClose asChild><Button variant="outline" type="button">Cancelar</Button></DialogClose>
+              <Button type="submit" disabled={saving}>
+                {saving ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Guardando...</> : editing ? "Guardar cambios" : "Crear mesa"}
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
     </div>
@@ -1419,68 +1459,72 @@ function PersonalPanel() {
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{editing ? "Editar Usuario" : "Nuevo Usuario"}</DialogTitle>
-            <DialogDescription>{editing ? "Cambia nombre, rol o contraseña del usuario." : "Crea un nuevo empleado."}</DialogDescription>
-          </DialogHeader>
-          <div className="grid gap-3 mt-2">
-            <Label className="space-y-1 text-sm"><span>Nombre *</span>
-              <Input value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />
-            </Label>
-            <Label className="space-y-1 text-sm">
-              <span>{editing ? "Email" : "Email *"}</span>
-              <Input value={form.email} disabled={!!editing} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
-                type="email" />
-            </Label>
-            <Label className="space-y-1 text-sm">
-              <span>{editing ? "Nueva contraseña (dejar vacío para no cambiar, mín 6 caracteres)" : "Contraseña * (mínimo 6 caracteres)"}</span>
-              <div className="relative">
-                <Input
-                  type={showPassword ? "text" : "password"}
-                  value={form.password}
-                  onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))}
-                />
-                {form.password && (
-                  <button type="button" onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-muted-foreground hover:text-foreground">
-                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
-                )}
-              </div>
-            </Label>
-            <Label className="space-y-1 text-sm"><span>Rol</span>
-              <select value={form.role} onChange={(e) => setForm((f) => ({ ...f, role: e.target.value }))}
-                className="w-full h-9 px-2 rounded-lg border border-border bg-background text-sm">
-                <option value="cajero">Cajero</option>
-                <option value="cocinero">Cocinero</option>
-                <option value="gerente">Administrador</option>
-              </select>
-            </Label>
-          </div>
-          <DialogFooter>
-            <DialogClose asChild><Button variant="outline">Cancelar</Button></DialogClose>
-            <Button onClick={handleSave} disabled={saving}>
-              {saving ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Guardando...</> : editing ? "Guardar cambios" : "Crear usuario"}
-            </Button>
-          </DialogFooter>
+          <form onSubmit={(e) => { e.preventDefault(); handleSave(); }}>
+            <DialogHeader>
+              <DialogTitle>{editing ? "Editar Usuario" : "Nuevo Usuario"}</DialogTitle>
+              <DialogDescription>{editing ? "Cambia nombre, rol o contraseña del usuario." : "Crea un nuevo empleado."}</DialogDescription>
+            </DialogHeader>
+            <div className="grid gap-3 mt-2">
+              <Label className="space-y-1 text-sm"><span>Nombre *</span>
+                <Input value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />
+              </Label>
+              <Label className="space-y-1 text-sm">
+                <span>{editing ? "Email" : "Email *"}</span>
+                <Input value={form.email} disabled={!!editing} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
+                  type="email" />
+              </Label>
+              <Label className="space-y-1 text-sm">
+                <span>{editing ? "Nueva contraseña (dejar vacío para no cambiar, mín 6 caracteres)" : "Contraseña * (mínimo 6 caracteres)"}</span>
+                <div className="relative">
+                  <Input
+                    type={showPassword ? "text" : "password"}
+                    value={form.password}
+                    onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))}
+                  />
+                  {form.password && (
+                    <button type="button" onClick={() => setShowPassword(!showPassword)}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-muted-foreground hover:text-foreground">
+                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  )}
+                </div>
+              </Label>
+              <Label className="space-y-1 text-sm"><span>Rol</span>
+                <select value={form.role} onChange={(e) => setForm((f) => ({ ...f, role: e.target.value }))}
+                  className="w-full h-9 px-2 rounded-lg border border-border bg-background text-sm">
+                  <option value="cajero">Cajero</option>
+                  <option value="cocinero">Cocinero</option>
+                  <option value="gerente">Administrador</option>
+                </select>
+              </Label>
+            </div>
+            <DialogFooter>
+              <DialogClose asChild><Button variant="outline" type="button">Cancelar</Button></DialogClose>
+              <Button type="submit" disabled={saving}>
+                {saving ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Guardando...</> : editing ? "Guardar cambios" : "Crear usuario"}
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
 
       <Dialog open={!!deleteConfirm} onOpenChange={() => setDeleteConfirm(null)}>
         <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Eliminar Usuario</DialogTitle>
-            <DialogDescription>
-              Esta acción es permanente. ¿Estás seguro de eliminar a{" "}
-              <strong>{deleteConfirm?.name || deleteConfirm?.email}</strong>?
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setDeleteConfirm(null)}>Cancelar</Button>
-            <Button variant="destructive" onClick={handleDelete} disabled={deleting}>
-              {deleting ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Eliminando...</> : "Eliminar"}
-            </Button>
-          </DialogFooter>
+          <form onSubmit={(e) => { e.preventDefault(); handleDelete(); }}>
+            <DialogHeader>
+              <DialogTitle>Eliminar Usuario</DialogTitle>
+              <DialogDescription>
+                Esta acción es permanente. ¿Estás seguro de eliminar a{" "}
+                <strong>{deleteConfirm?.name || deleteConfirm?.email}</strong>?
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button variant="outline" type="button" onClick={() => setDeleteConfirm(null)}>Cancelar</Button>
+              <Button variant="destructive" type="submit" disabled={deleting}>
+                {deleting ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Eliminando...</> : "Eliminar"}
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
     </div>
@@ -1589,7 +1633,7 @@ function ConfigPanel() {
   if (loading) return <div className="flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin" /></div>
 
   return (
-    <div className="w-full max-w-4xl space-y-6">
+    <form onSubmit={(e) => { e.preventDefault(); handleSave(); }} className="w-full max-w-4xl space-y-6">
       <Card>
         <CardHeader><CardTitle>Datos del Negocio</CardTitle></CardHeader>
         <CardContent className="grid gap-4">
@@ -1688,7 +1732,7 @@ function ConfigPanel() {
         </CardContent>
       </Card>
 
-      <Button onClick={handleSave} disabled={saving}>
+      <Button type="submit" disabled={saving}>
         {saving ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Guardando...</> : "Guardar Configuración"}
       </Button>
 
@@ -1702,7 +1746,7 @@ function ConfigPanel() {
         }}
         printerKey="default"
       />
-    </div>
+    </form>
   )
 }
 

@@ -324,12 +324,12 @@ export function SplitBillPanel({ open, onClose, orderId, items, onSuccess }: Pro
 
         {error && <p className="px-5 pb-2 text-xs text-destructive">{error}</p>}
 
-        <div className="p-5 border-t border-border flex justify-end gap-2 shrink-0">
-          <Button variant="outline" onClick={onClose}>Cancelar</Button>
-          <Button onClick={handlePayAll} disabled={processing}>
+        <form onSubmit={(e) => { e.preventDefault(); handlePayAll(); }} className="p-5 border-t border-border flex justify-end gap-2 shrink-0">
+          <Button variant="outline" type="button" onClick={onClose}>Cancelar</Button>
+          <Button type="submit" disabled={processing}>
             {processing ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Procesando...</> : "Pagar cuentas divididas"}
           </Button>
-        </div>
+        </form>
       </div>
     </div>
   )

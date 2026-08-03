@@ -18,6 +18,7 @@ import {
   printDailyReportNative,
   type DailyReportPayload,
 } from "@/lib/tauri-print"
+import { saveFileWithDialog } from "@/lib/tauri-export"
 
 export default function ReportsPage() {
   const router = useRouter()
@@ -194,15 +195,28 @@ export default function ReportsPage() {
     setExporting(true)
     try {
       const blob = await api.getMonthlyExport(year, month)
-      const url = window.URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `reporte_${year}_${String(month).padStart(2, '0')}.xlsx`
-      document.body.appendChild(a)
-      a.click()
-      a.remove()
-      window.URL.revokeObjectURL(url)
-      toast.success('Reporte mensual descargado')
+      const filename = `reporte_${year}_${String(month).padStart(2, '0')}.xlsx`
+
+      if (isTauri()) {
+        const buffer = await blob.arrayBuffer()
+        const bytes = new Uint8Array(buffer)
+        const savedPath = await saveFileWithDialog(bytes, filename)
+        if (savedPath) {
+          toast.success(`Reporte guardado en: ${savedPath}`)
+        } else {
+          toast.info('Exportación cancelada')
+        }
+      } else {
+        const url = window.URL.createObjectURL(blob)
+        const a = document.createElement('a')
+        a.href = url
+        a.download = filename
+        document.body.appendChild(a)
+        a.click()
+        a.remove()
+        window.URL.revokeObjectURL(url)
+        toast.success('Reporte mensual descargado')
+      }
     } catch (e: any) {
       toast.error(e.message || 'Error al exportar reporte')
     } finally {

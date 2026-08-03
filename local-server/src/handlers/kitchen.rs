@@ -45,7 +45,7 @@ fn build_kitchen_order_json(
 
     // Items with id and status
     let mut is = db.prepare(
-        "SELECT oi.id, oi.product_id, oi.quantity, oi.unit_price, oi.notes, oi.status, p.name \
+        "SELECT oi.id, oi.product_id, oi.quantity, oi.unit_price, oi.notes, oi.status, p.name, oi.principle, oi.soup \
          FROM order_items oi LEFT JOIN products p ON oi.product_id = p.id WHERE oi.order_id = ?1",
     )?;
     let items: Vec<serde_json::Value> = is
@@ -59,7 +59,9 @@ fn build_kitchen_order_json(
                 "unit_price": row.get::<_, f64>(3)?,
                 "notes": row.get::<_, Option<String>>(4)?,
                 "status": status.clone(),
-                "completed": status == "listo" || status == "entregado" || status == "cancelado"
+                "completed": status == "listo" || status == "entregado" || status == "cancelado",
+                "principle": row.get::<_, Option<String>>(7)?,
+                "soup": row.get::<_, Option<String>>(8)?
             }))
         })?
         .filter_map(|r| r.ok())

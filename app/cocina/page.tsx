@@ -343,7 +343,13 @@ export default function CocinaPage() {
                     </span>
                     <div className="flex-1 min-w-0">
                       <p className={cn("font-medium text-sm", item.completed && "line-through")}>{item.name}</p>
-                      {item.notes && <p className="text-xs text-[#f97316] whitespace-pre-line">{item.notes}</p>}
+                      {(item.principle || item.soup) && (
+                        <div className="flex flex-wrap gap-1 mt-1">
+                          {item.principle && <span className="text-[10px] bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded font-medium">{item.principle}</span>}
+                          {item.soup && <span className="text-[10px] bg-orange-100 text-orange-800 px-1.5 py-0.5 rounded font-medium">{item.soup}</span>}
+                        </div>
+                      )}
+                      {item.notes && <p className="text-xs text-[#f97316] whitespace-pre-line mt-1">{item.notes}</p>}
                     </div>
                     {item.completed ? <Check className="h-4 w-4 text-muted-foreground" /> : <div className="h-4 w-4 rounded border border-muted-foreground/30" />}
                   </button>
